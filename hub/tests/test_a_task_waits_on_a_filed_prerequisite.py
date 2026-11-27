@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import func, select
 
-from hub import worktrees
+from hub import assigned_task_start, worktrees
 from hub.agent_auth import hash_run_token
 from hub.db.engine import async_session_factory
 from hub.db.models import Loop, Question, Run, Task, TaskDependency, TaskTransition
@@ -136,6 +136,39 @@ async def _blocked_on(app, auth_headers, bind_runner, status, waiting="task-w"):
     filed = await _file(app, qa, waiting)
     assert filed.status_code == 201, filed.text
     return filed.json()["id"], qa
+
+
+@pytest.fixture
+def starts(monkeypatch):
+    """The background start a release asks for outside a flow, recorded instead of run: it would
+    move W on to `in_progress` at a moment the test does not choose, racing what it reads."""
+    asked = []
+    monkeypatch.setattr(
+        assigned_task_start, "request", lambda task_id, by_run=None: asked.append(task_id)
+    )
+    return asked
+
+
+async def _assert_released(task_id, starts, builder="Developer"):
+    """*task_id* went from `blocked` to `assigned` with its builder, and its start was asked for."""
+    released = await _read(task_id)
+    assert (released.status, released.assignee, released.blocked_reason) == (
+        "assigned",
+        builder,
+        None,
+    )
+    assert released.waits_on_prerequisites is False
+    async with async_session_factory() as db:
+        last = (
+            await db.execute(
+                select(TaskTransition)
+                .where(TaskTransition.task_id == task_id)
+                .order_by(TaskTransition.sequence.desc())
+                .limit(1)
+            )
+        ).scalar_one()
+    assert (last.from_status, last.to_status) == ("blocked", "assigned")
+    assert task_id in starts
 
 
 # ---------------------------------------------------------------------------------------------
@@ -273,7 +306,7 @@ async def test_a_started_task_stops(app, auth_headers, bind_runner, status, monk
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", STARTED)
 async def test_blocked_names_its_prerequisites_until_the_last_is_approved(
-    app, auth_headers, bind_runner, status
+    app, auth_headers, bind_runner, status, starts
 ):
     first, qa = await _blocked_on(app, auth_headers, bind_runner, status)
     second = await _file(app, qa, "task-w", title="The second fix")
@@ -288,11 +321,7 @@ async def test_blocked_names_its_prerequisites_until_the_last_is_approved(
     assert second in waiting.blocked_reason and first not in waiting.blocked_reason
 
     await _approve(app, auth_headers, second)
-    released = await _read("task-w")
-    assert released.status == "assigned"
-    assert released.assignee == "Developer"
-    assert released.blocked_reason is None
-    assert released.waits_on_prerequisites is False
+    await _assert_released("task-w", starts)
 
 
 async def _question(question_id, task_id):
@@ -320,7 +349,7 @@ async def _answer(app, auth_headers, question_id):
 
 
 @pytest.mark.asyncio
-async def test_both_reasons_clear_question_first(app, auth_headers, bind_runner):
+async def test_both_reasons_clear_question_first(app, auth_headers, bind_runner, starts):
     await _people(app, auth_headers, bind_runner)
     await _task("task-w", "blocked")
     await _question("q-w", "task-w")
@@ -338,16 +367,11 @@ async def test_both_reasons_clear_question_first(app, auth_headers, bind_runner)
     assert fix in waiting.blocked_reason and "Which way" not in waiting.blocked_reason
 
     await _approve(app, auth_headers, fix)
-    released = await _read("task-w")
-    assert (released.status, released.assignee, released.blocked_reason) == (
-        "assigned",
-        "Developer",
-        None,
-    )
+    await _assert_released("task-w", starts)
 
 
 @pytest.mark.asyncio
-async def test_both_reasons_clear_prerequisite_first(app, auth_headers, bind_runner):
+async def test_both_reasons_clear_prerequisite_first(app, auth_headers, bind_runner, starts):
     fix, _ = await _blocked_on(app, auth_headers, bind_runner, "in_progress")
     # The builder's run, still going, then asks the operator (a block on a blocked task).
     await _question("q-w", "task-w")
@@ -358,12 +382,7 @@ async def test_both_reasons_clear_prerequisite_first(app, auth_headers, bind_run
     assert "Which way" in waiting.blocked_reason and fix not in waiting.blocked_reason
 
     await _answer(app, auth_headers, "q-w")
-    released = await _read("task-w")
-    assert (released.status, released.assignee, released.blocked_reason) == (
-        "assigned",
-        "Developer",
-        None,
-    )
+    await _assert_released("task-w", starts)
 
 
 # ---------------------------------------------------------------------------------------------
