@@ -954,6 +954,13 @@ class Task(Base):
     # in_progress column rather than moving to one of its own (R3), this text is most of what tells
     # the operator the card is waiting on *them*.
     blocked_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # A second, typed reason a `blocked` task waits for: prerequisites added after it started
+    # (`a-task-that-cannot-move-waits-instead-of-being-rebuilt-and-re-reviewed`, D1). Set when the
+    # task stops, cleared when it leaves `blocked`; while set, the task is released only once every
+    # prerequisite is approved and no question parks it, and goes back to its builder (`assigned`).
+    waits_on_prerequisites: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
     # Which workspace scheme this task's writing turns execute in: `task` (its own worktree on
     # `agentweave/task/<id>`, the scheme this product now uses) or `agent` (the shared per-agent
     # checkout, kept for tasks that already had work on one when per-task worktrees shipped).
