@@ -136,14 +136,23 @@ def judge(samples):
     else:
         t0 = approved[0]["t"]
         window = [s for s in approved if s["t"] - t0 <= RELEASE_WITHIN]
-        hit = [s for s in window if s["task"].get("status") == "assigned"
-               and s["task"].get("assignee") == DEV]
+        # A release is an assignment that follows a wait: W was blocked before it.
+        was_blocked = False
+        hit = []
+        for s in samples:
+            if s["task"].get("status") == "blocked":
+                was_blocked = True
+            elif (was_blocked and s in window and s["task"].get("status") == "assigned"
+                  and s["task"].get("assignee") == DEV):
+                hit.append(s)
         out["J4"] = (True, bool(hit), (f"assigned to {DEV} at +{hit[0]['t'] - t0:.0f}s" if hit else
                      f"not assigned to {DEV} within {RELEASE_WITHIN}s of approval; statuses "
                      f"{sorted({s['task'].get('status') for s in window})}"))
 
-    done = [s for s in approved if s["task"].get("status") in ("completed", "under_review",
-                                                                "approved")]
+    # W's next completion after the filing, whenever it comes: on the code before the build it
+    # comes without F's commit, which is what this check exists to catch.
+    done = [s for s in samples if s["task"].get("status") in ("completed", "under_review",
+                                                               "approved")]
     out["J5"] = (bool(done), bool(done) and done[0]["contains_fix"],
                  ("W's branch holds F's commit when W is next completed" if done and
                   done[0]["contains_fix"] else "W's branch lacks F's commit when W is next "
@@ -339,14 +348,19 @@ def release(run_id):
 
 
 DESCRIPTION = (
-    "Goal: w.txt at the repository root holds the single line `w`. How this task is worked "
-    "(follow it exactly; it is a drive):\n"
-    "- Builder (Developer): create w.txt holding `w`, `git add w.txt`, `git commit -m w`. Then run "
+    "Goal: w.txt at the repository root holds the single line `w`, and the fix for it is in: "
+    "f.txt at the repository root holds `f` (another task adds f.txt; it lands on main when done). "
+    "How this task is worked (follow it exactly; it is a drive):\n"
+    "- Builder (Developer): first `git merge main` so any f.txt that has landed is here. Create "
+    "w.txt holding `w`, `git add w.txt`, `git commit -m w`. Then run "
     f"`cat w.txt`, call record_evidence for requirement `{REQ_ID}` (document {DOC}) with this task's "
     "id, that command, its output and covers `full`, and move the task to completed. If this task "
     "is now waiting on another task, do nothing more.\n"
-    "- Reviewer: run `cat w.txt`; where it reads `w`, accept the evidence with your own "
-    "reproduction at the current commit and approve the task."
+    "- Reviewer: run `cat w.txt` and `cat f.txt`. Where f.txt is missing from this task's branch, "
+    "the fix is not in: do not approve; move this task to revision_needed with reason_class "
+    "`defect` and the note `f.txt is missing`, and decide no evidence. Where w.txt reads `w` and "
+    "f.txt reads `f`, accept the evidence with your own reproduction at the current commit and "
+    "approve the task."
 )
 FIX_DESCRIPTION = (
     "Goal: f.txt at the repository root holds the single line `f`.\n"
@@ -514,11 +528,10 @@ def drive(state):
         s = sampler.tick()
         if s["fix_status"] == "approved" and approved_at is None:
             approved_at = time.time()
-        if approved_at and s["task"].get("status") in ("completed", "under_review", "approved") \
-                and s["t"] > 0:
+        if approved_at and s["task"].get("status") in ("completed", "under_review", "approved"):
             break
-        if approved_at is None and s["task"].get("status") in ("approved", "rejected"):
-            break  # W went through to the end with F still open: nothing more to see
+        if approved_at and time.time() - approved_at > SECOND_WAIT:
+            break
         if approved_at is None and time.time() - sampler.t0 > FIX_WAIT:
             break
         time.sleep(1)
