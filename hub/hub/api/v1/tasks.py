@@ -86,6 +86,7 @@ from ...spec_lifecycle import Actor as SpecActor
 from ...sse import defer_broadcast, sse_manager
 from ...task_transition_service import (
     GateUnsatisfiedError,
+    HandedOver,
     TransitionRefusedError,
     apply_transition,
     ask_approval_git_first,
@@ -2331,6 +2332,7 @@ async def update_task_for_actor(
     # What an agent's completion found when it waited for the fast checks, or `None`.
     completion_checks: Any = None
     completion_note: Optional[str] = None
+    handed_over_blocker: Optional[str] = None
     # **Before the transition, not after it** (finding F70). `_guard_reviewer_is_not_the_author`
     # refuses `-> under_review` while the task still names the agent that completed it, and
     # reassigning to a different reviewer in the same PATCH is the most natural way past it.
@@ -2439,10 +2441,16 @@ async def update_task_for_actor(
             # staged for a run actor (the operator-only fields are refused above, notes are written
             # below), so a wait of up to two minutes never holds the database's write lock. Raises
             # `ChecksFailedError` (409, with the checks' output) when one fails.
-            completion_checks = await run_fast_checks_before_completion(session, task, actor)
+            completion_checks = await run_fast_checks_before_completion(
+                session, task, actor, blocker=body.blocker
+            )
             from ...project_checks import ChecksSkipped
 
-            if isinstance(completion_checks, ChecksSkipped):
+            if isinstance(completion_checks, HandedOver):
+                # FR-7: unchanged work handed to its checker naming a blocker; no check ran.
+                handed_over_blocker = completion_checks.blocker
+                completion_note, completion_checks = completion_checks.note, None
+            elif isinstance(completion_checks, ChecksSkipped):
                 # FR-2: a completion that records no check run says why on its history row.
                 completion_note, completion_checks = completion_checks.note, None
         # Raises TransitionRefusedError — an illegal move, or one this actor may not make — which the
@@ -2507,6 +2515,14 @@ async def update_task_for_actor(
         task.title = body.title
     if body.notes is not None:
         task.notes = body.notes
+    if handed_over_blocker is not None and task.status == "completed":
+        task.handover_blocker = handed_over_blocker
+        said = body.notes if isinstance(body.notes, str) and body.notes.strip() else ""
+        task.notes = (
+            f"BLOCKER handed over by {actor.agent or 'the builder'}, its own changes unchanged "
+            f"since it was sent back: {handed_over_blocker}"
+            + (f" Its notes: {said}" if said else "")
+        )
     if body.divergence_policy is not None or "escalation_agent" in body.model_fields_set:
         # The operator's, not the agent's. An agent able to set its own task's policy to `surface`
         # could disarm the check that exists to catch it dropping the work — the same reason no
