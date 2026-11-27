@@ -367,6 +367,7 @@ def create_task(
     depends_on: Optional[List[str]] = None,
     builder: Optional[str] = None,
     checker: Optional[str] = None,
+    precedes: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Create a task attributed to the bound profile.
 
@@ -394,6 +395,11 @@ def create_task(
             task in this project; an unknown id is refused, naming it, and no task is created.
         builder: The open profile that builds it, where it differs from its build's default.
         checker: The open profile that checks it, where it differs from its build's default.
+        precedes: Ids of existing tasks that must wait for this one. Only the checker of each, in
+            its current review, may name it: it then gains this task as a prerequisite, stops in
+            `blocked` naming it, and goes back to its builder once this task is approved. Filing
+            ends your review of it without a verdict, so do not then approve or send it back. This
+            task goes to that task's builder unless you name a builder.
     """
     return _hub_request(
         "POST",
@@ -411,6 +417,7 @@ def create_task(
             "acceptance_criteria": acceptance_criteria or [],
             "loop_id": loop_id,
             "depends_on": depends_on or [],
+            "precedes": precedes or [],
         },
     )
 
