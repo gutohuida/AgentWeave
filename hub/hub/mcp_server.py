@@ -477,6 +477,7 @@ def update_task(
     spec_document: Optional[str] = None,
     failing_pieces: Optional[List[Dict[str, str]]] = None,
     reason_class: Optional[SendBackClass] = None,
+    blocker: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Update a task's lifecycle status, notes, or the requirements it serves.
 
@@ -509,6 +510,12 @@ def update_task(
         reason_class: Required with "revision_needed": why the work goes back, one of "defect",
             "regression", "broken-check", "merge-needed", "evidence-only" or "flaky", with the
             sentence of reason in notes. A send-back without it is refused, naming the classes.
+        blocker: With "completed", by the builder of a task that was sent back: what stops it
+            from proceeding without other work. A task sent back whose own changes are unchanged
+            cannot be completed again (refused: commit a change, or name a blocker, or ask the
+            operator); naming a blocker hands it to its checker with no check run, and the checker
+            then files that work as a prerequisite of it (`create_task` with `precedes`) or sends
+            it back.
     """
     body: Dict[str, Any] = {}
     if status is not None:
@@ -523,6 +530,8 @@ def update_task(
         body["failing_pieces"] = failing_pieces
     if reason_class is not None:
         body["reason_class"] = reason_class
+    if blocker is not None:
+        body["blocker"] = blocker
     if status == "completed":
         # The Hub waits for the project's fast checks before it records a completion.
         return _hub_request(

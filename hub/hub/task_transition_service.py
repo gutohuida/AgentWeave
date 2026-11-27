@@ -177,6 +177,27 @@ class PrerequisitesPendingError(TransitionRefusedError):
         self.refusal = refusal
 
 
+class UnchangedCompletionError(TransitionRefusedError):
+    """A builder completing a sent-back task whose own changes against the main branch are what
+    they were at the send-back, naming no blocker (`a-task-that-cannot-move-waits-instead-of-being-
+    rebuilt-and-re-reviewed`, FR-4). 409: the work's state forbids it, not the asker."""
+
+    http_status = 409
+
+    def __init__(self, task: Task) -> None:
+        super().__init__(
+            f"Task {task.readable_id or task.id} was sent back and its own changes against the main "
+            "branch are unchanged since: completing it again would only send it round the same "
+            "loop, and no check run was started. Do one of these: (1) commit a change that "
+            "addresses why it was sent back, then complete it again; (2) if something else must be "
+            "done first, hand it to its checker naming the blocker -- "
+            f'`update_task("{task.display_id}", status="completed", blocker="<what blocks it>")` '
+            "-- and the checker can file that work as its prerequisite; (3) if you need a "
+            "decision, ask the operator with `ask_user`. Merging the main branch or an empty "
+            "commit does not change them."
+        )
+
+
 #: Reaching `approved`, `rejected` or `revision_needed` is a judgement on work someone else did.
 #: These are the moves author/reviewer separation guards.
 _REVIEW_OUTCOMES = frozenset({"approved", "rejected", "revision_needed"})
@@ -1298,7 +1319,21 @@ async def completion_refusal(
     return None
 
 
-async def run_fast_checks_before_completion(session: AsyncSession, task: Task, actor: Actor):
+class HandedOver:
+    """A builder's completion naming a blocker over unchanged work (FR-7): taken to its checker with
+    no check run. Duck-types `ChecksSkipped` so its note is what the history row carries."""
+
+    def __init__(self, blocker: str) -> None:
+        self.blocker = blocker
+        self.note = (
+            "Handed over to the checker naming a blocker, with its own changes unchanged since "
+            "the send-back: no check ran."
+        )
+
+
+async def run_fast_checks_before_completion(
+    session: AsyncSession, task: Task, actor: Actor, blocker: Optional[str] = None
+):
     """An agent's move to `completed` waits for the project's fast checks on the work its review
     would be given, and is refused with their output when one fails (FR-2..FR-4, D4).
 
@@ -1312,6 +1347,18 @@ async def run_fast_checks_before_completion(session: AsyncSession, task: Task, a
         return None
     if await completion_refusal(session, task, actor) is not None:
         return None
+    if task.send_back_changes is not None:
+        # FR-4: the task's own changes, not its tip, against what they were when it was sent back.
+        # Before any check run starts, so a refused completion starts nothing.
+        from . import own_changes
+
+        now = await own_changes.current(
+            session, task, snapshot_agent=actor.agent or task.assignee or "agent"
+        )
+        if now is not None and now == task.send_back_changes:
+            if (blocker or "").strip():
+                return HandedOver(blocker.strip())
+            raise UnchangedCompletionError(task)
     from . import project_checks
 
     outcome = await project_checks.fast_checks_at_completion(session, task, actor.agent)
@@ -1599,6 +1646,13 @@ async def apply_transition(
     # reviewer's fix. Read before the status write, so the lookup's autoflush cannot matter. An
     # operator completion names no agent; `_holder_of_sent_back_work` then asks the other records
     # of authorship before it leaves the assignee alone (F708).
+    if to_status == "revision_needed":
+        # Whoever sends it back, the baseline a later completion must differ from (FR-4, D4).
+        from . import own_changes
+
+        task.send_back_changes = await own_changes.current(session, task)
+    if to_status not in ("completed", "under_review"):
+        task.handover_blocker = None
     if to_status == "revision_needed" and not (holder_named and actor.is_operator):
         task.assignee = await _holder_of_sent_back_work(session, task, actor)
     if to_status in ("revision_needed", "rejected"):
