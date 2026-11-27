@@ -2268,15 +2268,23 @@ async def _redrain(project_id: str) -> None:
 STOPPABLE_STATUSES = frozenset({"in_progress", "completed", "under_review", "revision_needed"})
 
 
-def prerequisite_names(refusal) -> str:
-    """Each prerequisite a `dependency_gate` refusal holds, as `'title' (id, status)`."""
+def prerequisite_names(refusal, *, with_status: bool = True) -> str:
+    """Each prerequisite a `dependency_gate` refusal holds, as `'title' (id, status)`, or as
+    `'title' (id)` without *with_status*."""
     entries = list(refusal.unmet) + list(refusal.rejected)
+    if not with_status:
+        return ", ".join(f"{e['title']!r} ({e['id']})" for e in entries)
     return ", ".join(f"{e['title']!r} ({e['id']}, {e['status']})" for e in entries)
 
 
-def prerequisite_reason(refusal) -> str:
-    """The sentence a card shows for a task waiting on *refusal*'s prerequisites (FR-3)."""
-    return f"Waiting on prerequisites: {prerequisite_names(refusal)}."
+def prerequisite_reason(refusal, *, with_status: bool = False) -> str:
+    """The sentence a card shows for a task waiting on *refusal*'s prerequisites (FR-3).
+
+    No status by default: this is stored as `blocked_reason`, written when the wait begins and
+    rewritten only when a reason clears, so a prerequisite's status in it would go stale as that
+    prerequisite moves (TTCMW-6). The task's `prerequisites` carry each one's status live.
+    """
+    return f"Waiting on prerequisites: {prerequisite_names(refusal, with_status=with_status)}."
 
 
 async def open_question_parking(session: AsyncSession, task: Task):
@@ -2360,7 +2368,8 @@ async def stop_for_prerequisites(
         run_id=actor.run_id,
         actor_agent=actor.agent,
         origin=ORIGIN_RUNTIME,
-        note=f"Stopped: {prerequisite_reason(refusal)}",
+        # History is a record of this moment, so its note keeps the status each had then.
+        note=f"Stopped: {prerequisite_reason(refusal, with_status=True)}",
         level=task.level if task.build_id else None,
     )
     session.add(transition)

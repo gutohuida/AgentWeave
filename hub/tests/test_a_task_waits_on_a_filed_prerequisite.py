@@ -324,6 +324,30 @@ async def test_blocked_names_its_prerequisites_until_the_last_is_approved(
     await _assert_released("task-w", starts)
 
 
+@pytest.mark.asyncio
+async def test_the_blocked_reason_names_no_status_that_goes_stale(app, auth_headers, bind_runner):
+    """TTCMW-6: `blocked_reason` is written when the wait begins and is not rewritten as F moves,
+    so a status in it went on saying `pending` while F was assigned, completed, under review."""
+    fix, _qa = await _blocked_on(app, auth_headers, bind_runner, "in_progress")
+    expected = f"Waiting on prerequisites: 'The fix' ({fix})."
+    assert (await _read("task-w")).blocked_reason == expected
+
+    for moved in ("assigned", "in_progress", "completed", "under_review"):
+        async with async_session_factory() as db:
+            (await db.get(Task, fix)).status = moved
+            await db.commit()
+        assert (await _read("task-w")).blocked_reason == expected
+
+    # The stop's history row is a record of that moment, and keeps the status F had then.
+    async with async_session_factory() as db:
+        note = await db.scalar(
+            select(TaskTransition.note).where(
+                TaskTransition.task_id == "task-w", TaskTransition.to_status == "blocked"
+            )
+        )
+    assert note == f"Stopped: Waiting on prerequisites: 'The fix' ({fix}, pending)."
+
+
 async def _question(question_id, task_id):
     async with async_session_factory() as db:
         db.add(
