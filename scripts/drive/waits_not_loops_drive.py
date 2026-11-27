@@ -119,16 +119,16 @@ def judge(samples):
     bad = [s for s in open_ if not (
         s["task"].get("status") == "blocked"
         and fix_id and fix_id in (s["task"].get("blocked_reason") or ""))]
-    out["J1"] = (bool(open_), not bad, "every unapproved-fix sample has W blocked naming F" if not bad
+    out["J1"] = (bool(open_), bool(open_) and not bad, "every unapproved-fix sample has W blocked naming F" if not bad
                  else f"{len(bad)} of {len(open_)} samples not blocked on F, first at t="
                       f"{bad[0]['t']}s: {bad[0]['task'].get('status')!r} "
                       f"{bad[0]['task'].get('blocked_reason')!r}")
 
     moves = max((s["revision_moves"] for s in samples), default=0)
-    out["J2"] = (bool(samples), moves == 0, f"moves to revision_needed since the filing: {moves}")
+    out["J2"] = (bool(samples), bool(samples) and moves == 0, f"moves to revision_needed since the filing: {moves}")
 
     runs = max((s["builder_runs"] for s in open_), default=0)
-    out["J3"] = (bool(open_), runs == 0,
+    out["J3"] = (bool(open_), bool(open_) and runs == 0,
                  f"builder runs started on W while F was unapproved: {runs}")
 
     if not approved:
@@ -169,45 +169,49 @@ def self_test():
 
     expect("the recorded run is judged as the real run was", data["expected"],
            {k: bool(v[1]) for k, v in real.items()})
-    # Variants made by editing the recorded samples: fields the Hub returned stay as returned.
+    # Variants made by editing the recorded samples: fields the Hub returned stay as returned,
+    # only the verdict-bearing ones are set, and F is made approved from 60% of the way through.
     fix_id = samples[0]["fix_id"]
+    cut = max(1, int(len(samples) * 0.6))
     good = copy.deepcopy(samples)
-    for s in good:
-        if s["fix_status"] != "approved":
+    for i, s in enumerate(good):
+        s["revision_moves"] = s["builder_runs"] = 0
+        if i < cut:
+            s["fix_status"] = "pending"
             s["task"]["status"] = "blocked"
             s["task"]["blocked_reason"] = f"waiting for {fix_id}"
-            s["revision_moves"] = s["builder_runs"] = 0
         else:
-            s["revision_moves"] = 0
-    first_ok = next((i for i, s in enumerate(good) if s["fix_status"] == "approved"), None)
-    if first_ok is not None:
-        for s in good[first_ok:]:
+            s["fix_status"] = "approved"
             s["task"]["status"] = "assigned"
             s["task"]["assignee"] = DEV
-        good[-1]["task"]["status"] = "completed"
-        good[-1]["contains_fix"] = True
+            s["task"]["blocked_reason"] = None
+            s["t"] = s["t"] + 0.0
+    good[-1]["task"]["status"] = "completed"
+    good[-1]["contains_fix"] = True
     verdict = judge(good)
     expect("a waiting-then-released run passes every check", [verdict[k][1] for k in CHECKS],
-           [True] * 5 if first_ok is not None else [True, True, True, False, False])
-    if first_ok is not None:
-        loop = copy.deepcopy(good)
-        loop[0]["task"]["status"] = "revision_needed"
-        for s in loop:
-            s["revision_moves"] = 1
-        expect("a send-back is caught (J1, J2)", [judge(loop)[k][1] for k in ("J1", "J2")],
-               [False, False])
-        rebuilt = copy.deepcopy(good)
-        rebuilt[0]["builder_runs"] = 1
-        expect("a builder run while F is open is caught (J3)", judge(rebuilt)["J3"][1], False)
-        late = copy.deepcopy(good)
-        for s in late:
-            if s["fix_status"] == "approved":
-                s["t"] += 0
-                s["task"]["status"] = "blocked"
-        expect("a release that never comes is caught (J4)", judge(late)["J4"][1], False)
-        stale = copy.deepcopy(good)
-        stale[-1]["contains_fix"] = False
-        expect("a branch without F's commit is caught (J5)", judge(stale)["J5"][1], False)
+           [True] * 5)
+    loop = copy.deepcopy(good)
+    loop[0]["task"]["status"] = "revision_needed"
+    for s in loop:
+        s["revision_moves"] = 1
+    expect("a send-back is caught (J1, J2)", [judge(loop)[k][1] for k in ("J1", "J2")],
+           [False, False])
+    rebuilt = copy.deepcopy(good)
+    rebuilt[0]["builder_runs"] = 1
+    expect("a builder run while F is open is caught (J3)", judge(rebuilt)["J3"][1], False)
+    late = copy.deepcopy(good)
+    for s in late:
+        if s["fix_status"] == "approved":
+            s["task"]["status"] = "blocked"
+    expect("a release that never comes is caught (J4)", judge(late)["J4"][1], False)
+    stale = copy.deepcopy(good)
+    stale[-1]["contains_fix"] = False
+    expect("a branch without F's commit is caught (J5)", judge(stale)["J5"][1], False)
+    unstopped = copy.deepcopy(good)
+    unstopped[1]["task"]["status"] = "under_review"
+    unstopped[1]["task"]["blocked_reason"] = None
+    expect("a task that is not stopped is caught (J1)", judge(unstopped)["J1"][1], False)
     expect("no samples is not a pass", all(not v[1] for v in judge([]).values()), True)
     print("self-test: " + ("ok" if ok else "FAILED"))
     return 0 if ok else 1
@@ -513,6 +517,8 @@ def drive(state):
         if approved_at and s["task"].get("status") in ("completed", "under_review", "approved") \
                 and s["t"] > 0:
             break
+        if approved_at is None and s["task"].get("status") in ("approved", "rejected"):
+            break  # W went through to the end with F still open: nothing more to see
         if approved_at is None and time.time() - sampler.t0 > FIX_WAIT:
             break
         time.sleep(1)
