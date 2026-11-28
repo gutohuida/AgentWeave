@@ -175,7 +175,13 @@ async def test_setting_the_old_step_name_moves_to_build():
     from hub.db.models import SpecDocument
     from hub.spec_lifecycle import Actor
 
+    class _Sync:
+        def __init__(self):
+            self.info = {}
+
     class _Session:
+        sync_session = _Sync()
+
         def add(self, row):
             pass
 

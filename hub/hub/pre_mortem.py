@@ -8,9 +8,10 @@ it reads the code the change touches), and keeps what it answered as `findings` 
 `list_for_document` reads a document's firings, newest first.
 
 It fires when the operator presses Run a pre-mortem (`request`, only while the job is on with a
-runner) and, while the job is on with automatic firing, when a change document leaves the step that
-writes its acceptance criteria (`fire_after_commit`, staged by `spec_journey.set_step` and run after
-the move commits). One runs per document at a time. The findings reach the document's author in its
+runner) and, while the job is on with automatic firing, when a save or step move leaves a change document
+holding criteria at a step after its journey's criteria step (`fire_after_commit`, staged by
+`spec_journey.stage_pre_mortem` and run after the transaction commits; at most three automatic
+firings per document). One runs per document at a time. The findings reach the document's author in its
 next turn on the document (`briefing_lines`), which fixes what it can and asks the operator the rest.
 
 `the-spec-process-uses-what-the-hub-already-knows` (FR-3 to FR-6): the automatic firing happens only
@@ -46,13 +47,17 @@ logger = logging.getLogger(__name__)
 JOB = manager.PRE_MORTEM
 REQUESTED = "requested"
 CRITERIA_WRITTEN = "criteria_written"
-PROMPT_VERSION = "pre-mortem-1"
+PROMPT_VERSION = "pre-mortem-2"
 TIMEOUT_SECONDS = 15 * 60
 HEADING = "### Pre-mortem findings"
 ANSWER_EVENT = "pre_mortem_answered"
 #: The outcomes that count as the document's one automatic pre-mortem: the firing completed.
 COMPLETED = ("written", "empty")
 NOTE_CHARS = 4000
+#: Automatic firings a document gets in all, failed and no-runner ones included (D4).
+AUTOMATIC_CAP = 3
+#: The failure kinds the reading names, 1 to 7; a finding's kind outside them is stored as none.
+KINDS = range(1, 8)
 
 #: The steps that write a change document's acceptance criteria: leaving one fires the job.
 #: Named here, not imported, because `spec_journey` imports this module lazily inside `set_step`.
@@ -60,6 +65,7 @@ CRITERIA_STEPS = ("acceptance", "requirements-and-acceptance")
 
 
 class Finding(BaseModel):
+    kind: Any = Field(default=None, description="One of the failure kinds, 1 to 7, or null.")
     story: str = Field(description="How the shipped change failed, told as what happened.")
     requirement: Optional[str] = Field(
         default=None, description="The FR-n identifier of the requirement it breaks, or null."
@@ -116,8 +122,22 @@ _READING = (
     "checks. Name the requirement it breaks by its FR identifier where there is one, and cite "
     "what the story rests on (file:line, a criterion key). Prefer the three to six most likely "
     "failures to a long list; leave findings empty if you honestly find none.\n\n"
-    'Reply with one JSON object only: {"findings": [{"story": str, "requirement": "FR-n" or '
-    'null, "cites": [str]}]}.\n\n'
+    "Check the document against these known failure kinds, and name on each finding the kind it "
+    "is (a number from 1 to 7) or null when it is none of them:\n"
+    "1. A requirement that several surfaces or views must agree on, with no statement of how "
+    "each learns of a change.\n"
+    "2. A drive or end-to-end check that does not say where it runs, what happens when it "
+    "cannot run, any stage it must observe, or the minimum duration it can be sampled at.\n"
+    "3. A new argument, field or name that agents or callers use, which the document does not "
+    "name.\n"
+    "4. The files that must change with a new argument or tool (its description, fixtures, "
+    "snapshots), not named.\n"
+    "5. Existing behaviour the change replaces or overrides, not named, with the tests and "
+    "guidance that depend on it.\n"
+    "6. A check run before the build and one run after it, not told apart.\n"
+    "7. Two tasks that change the same wording, with no task named as its owner.\n\n"
+    'Reply with one JSON object only: {"findings": [{"kind": 1-7 or null, "story": str, '
+    '"requirement": "FR-n" or null, "cites": [str]}]}.\n\n'
     "The document:\n\n"
 )
 
@@ -228,6 +248,15 @@ def document_input(payload: Dict[str, Any], identifiers: Dict[str, str]) -> Dict
     }
 
 
+def _kind(value: Any) -> Optional[int]:
+    """A finding's kind as an integer 1 to 7, or None for anything else."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value.strip())
+    return value if isinstance(value, int) and value in KINDS else None
+
+
 def kept_findings(answer: PreMortemAnswer, identifiers: Dict[str, str]) -> List[Dict[str, Any]]:
     """The findings with a story, each naming a requirement only by one of the document's
     identifiers (a key is turned into its identifier; anything else is dropped to null)."""
@@ -242,6 +271,7 @@ def kept_findings(answer: PreMortemAnswer, identifiers: Dict[str, str]) -> List[
             requirement = identifiers.get(requirement or "")
         kept.append(
             {
+                "kind": _kind(finding.kind),
                 "story": story,
                 "requirement": requirement,
                 "cites": [cite.strip() for cite in finding.cites if cite and cite.strip()],
@@ -313,7 +343,7 @@ async def run(plan: Plan, *, trigger: str) -> str:
             duration_ms=(result.duration_ms or 0) if result is not None else 0,
             usage=manager.usage_record(result.usage) if result is not None else None,
             answer=manager.answer_record(result) if result is not None else None,
-            extra={"findings": findings},
+            extra={"findings": findings, "prompt_version": PROMPT_VERSION},
         )
     return outcome
 
@@ -417,6 +447,12 @@ async def _fire_claimed(project_id: str, document_id: str, subject: Dict[str, An
             # Automatic only until one has completed; after that a re-run is the button's (FR-6).
             if await has_completed(db, project_id, document_id):
                 return
+            if await automatic_firings(db, project_id, document_id) >= AUTOMATIC_CAP:
+                return
+            workspace = await project_workspace.resolve_project_workspace(db, project_id)
+            payload = spec_documents.read_payload(workspace, document.path)
+            if not (payload or {}).get("acceptance_criteria"):
+                return
             plan = _plan(document, job, runner)
     except CannotRunError as refusal:
         if refusal.no_runner:
@@ -438,16 +474,6 @@ async def _fire_claimed(project_id: str, document_id: str, subject: Dict[str, An
 
 
 _PENDING_KEY = "pre_mortem_pending"
-
-
-def leaves_criteria(move_from: Optional[str], move_to: str, order: List[str]) -> bool:
-    """Whether a step move leaves a criteria-writing step forward: moving back to rework the
-    requirements is not the criteria being written."""
-    if move_from not in CRITERIA_STEPS or move_to == move_from:
-        return False
-    if move_to not in order or move_from not in order:
-        return False
-    return order.index(move_to) > order.index(move_from)
 
 
 def fire_after_commit(session: AsyncSession, document: SpecDocument) -> None:
@@ -522,6 +548,15 @@ async def has_completed(db: AsyncSession, project_id: str, document_id: str) -> 
     return any(
         (row.data or {}).get("outcome") in COMPLETED
         for row in await _events(db, project_id, document_id)
+    )
+
+
+async def automatic_firings(db: AsyncSession, project_id: str, document_id: str) -> int:
+    """How many automatic firings the document has had, whatever their outcome (D4)."""
+    return sum(
+        1
+        for row in await _events(db, project_id, document_id)
+        if (row.data or {}).get("trigger") == CRITERIA_WRITTEN
     )
 
 
@@ -744,6 +779,8 @@ async def briefing_lines(
     for number in found.unanswered:
         finding = found.findings[number - 1]
         tag = f"{finding['requirement']}: " if finding.get("requirement") else ""
+        if finding.get("kind"):
+            tag = f"[kind {finding['kind']}] {tag}"
         cites = f" (cites: {', '.join(finding['cites'])})" if finding.get("cites") else ""
         lines.append(f"  {number}. {tag}{finding.get('story', '')}{cites}")
     lines.append(

@@ -147,7 +147,9 @@ async def test_the_button_fires_once_and_the_route_lists_it(
     assert firing["job"] == JOB and firing["outcome"] == "written"
     assert firing["subject"] == {"document": document_id, "path": PATH}
     assert firing["trigger"] == pre_mortem.REQUESTED
-    assert firing["findings"] == [{"story": STORY, "requirement": "FR-1", "cites": ["app.py:12"]}]
+    assert firing["findings"] == [
+        {"kind": None, "story": STORY, "requirement": "FR-1", "cites": ["app.py:12"]}
+    ]
     (listed,) = await _listed(app, auth_headers)
     assert listed["id"] == firing["id"] and listed["outcome"] == "written"
     assert listed["trigger"] == "requested" and listed["model"] == HAIKU
@@ -404,3 +406,132 @@ def test_a_finding_names_a_requirement_only_by_one_of_the_documents_identifiers(
         ("b", "FR-1"),
         ("c", None),
     ]
+
+
+def test_a_finding_keeps_its_kind_one_to_seven_and_anything_else_is_none():
+    answer = pre_mortem.PreMortemAnswer(
+        findings=[
+            pre_mortem.Finding(story=name, kind=kind)
+            for name, kind in (("a", 3), ("b", 7), ("c", None), ("d", 9), ("e", "x"))
+        ]
+    )
+
+    kept = pre_mortem.kept_findings(answer, {})
+
+    assert [f["kind"] for f in kept] == [3, 7, None, None, None]
+    assert pre_mortem.PROMPT_VERSION != "pre-mortem-1"
+    for number in range(1, 8):
+        assert f"\n{number}. " in pre_mortem._READING
+
+
+@pytest.mark.asyncio
+async def test_a_save_past_the_criteria_step_fires_once_and_a_failing_runner_is_capped(
+    app, auth_headers, run_headers, worker  # noqa: F811
+):
+    fake = worker(fail=True)
+    await _configure(app, auth_headers, mode="automatic")
+    await _drafted(app, auth_headers, run_headers)
+    await _move(app, auth_headers, size="large", step="approach")
+    await _firings()
+    for _ in range(5):
+        saved = await _submit(app, run_headers, _document(), path=PATH)
+        assert saved.status_code in (200, 201), saved.text
+        await pre_mortem.settled()
+
+    firings = await _firings()
+    assert len(firings) == 3 and len(fake.calls) == 3
+    assert all(f["outcome"] == "failed" for f in firings)
+
+
+async def _stand_at(path, step, size="large"):
+    """Put the stored document at *step* without a step move, as a document created there or
+    stored under a former name stands."""
+    async with async_session_factory() as session:
+        document = (
+            await session.execute(select(SpecDocument).where(SpecDocument.path == path))
+        ).scalar_one()
+        document.step = step
+        document.size = size
+        await session.commit()
+
+
+async def _save(app, run_headers):  # noqa: F811
+    saved = await _submit(app, run_headers, _document(), path=PATH)
+    assert saved.status_code in (200, 201), saved.text
+
+
+async def _fires_nothing_more(app, auth_headers, run_headers, fake):  # noqa: F811
+    await _move(app, auth_headers, step="tasks")
+    await _save(app, run_headers)
+    await _firings()
+    assert len(fake.calls) == 1
+
+
+# step-jump-fires
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["a", "c", "d", "e"])
+async def test_a_document_standing_past_the_criteria_step_fires_once_however_it_got_there(
+    app, auth_headers, run_headers, worker, case  # noqa: F811
+):
+    fake = worker()
+    await _configure(app, auth_headers, mode="automatic")
+    await _drafted(app, auth_headers, run_headers)
+    if case == "a":
+        await _move(app, auth_headers, size="large", step="intake")
+        assert await _firings() == []
+        await _move(app, auth_headers, step="build")
+    elif case == "c":
+        await _move(app, auth_headers, size="small", step="requirements-and-acceptance")
+        assert await _firings() == []
+        await _move(app, auth_headers, step="build")
+    elif case == "d":
+        await _stand_at(PATH, "build")
+        assert await _firings() == []
+        await _save(app, run_headers)
+    else:
+        await _stand_at(PATH, "delivery")
+        assert await _firings() == []
+        await _save(app, run_headers)
+    firings = await _firings()
+    assert len(firings) == 1 and len(fake.calls) == 1
+    await _fires_nothing_more(app, auth_headers, run_headers, fake)
+
+
+@pytest.mark.asyncio
+async def test_a_document_moving_through_acceptance_one_step_at_a_time_fires_once(
+    app, auth_headers, run_headers, worker  # noqa: F811
+):
+    fake = worker()
+    await _configure(app, auth_headers, mode="automatic")
+    await _drafted(app, auth_headers, run_headers)
+    await _move(app, auth_headers, size="large", step="requirements")
+    await _move(app, auth_headers, step="acceptance")
+    assert await _firings() == []
+    await _move(app, auth_headers, step="approach")
+    assert len(await _firings()) == 1
+    await _fires_nothing_more(app, auth_headers, run_headers, fake)
+
+
+@pytest.mark.asyncio
+async def test_a_move_back_to_requirements_fires_nothing(
+    app, auth_headers, run_headers, worker  # noqa: F811
+):
+    fake = worker()
+    await _configure(app, auth_headers, mode="automatic")
+    await _drafted(app, auth_headers, run_headers)
+    await _move(app, auth_headers, size="large", step="acceptance")
+    await _move(app, auth_headers, step="requirements")
+    await _save(app, run_headers)
+    assert await _firings() == [] and fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_two_quick_saves_past_the_criteria_step_fire_once(
+    app, auth_headers, run_headers, worker  # noqa: F811
+):
+    fake = worker()
+    await _configure(app, auth_headers, mode="automatic")
+    await _drafted(app, auth_headers, run_headers)
+    await _stand_at(PATH, "approach")
+    await asyncio.gather(_save(app, run_headers), _save(app, run_headers))
+    assert len(await _firings()) == 1 and len(fake.calls) == 1
