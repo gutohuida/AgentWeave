@@ -1,0 +1,978 @@
+{
+ "recorded_from": "spec_gaps_drive 20261128-224051 on the code before the build (with --sample-firing); the context text is cut to 3000 characters",
+ "record": {
+  "ids": {
+   "A": "spdoc-4c88f782b028",
+   "B": "spdoc-2d4f476d0bae"
+  },
+  "check_before": {
+   "A": {
+    "blocking": [
+     {
+      "code": "criteria_unconfirmed",
+      "where": "acceptance_criteria",
+      "message": "no current confirmation for 'stage-agrees-with-review-hold', 'landing-checks-word', 'check-state-on-the-read', 'batch-failure-shown-on-each', 'new-run-clears-failure', 'start-is-broadcast', 'finish-refreshes-build-view', 'build-view-row-stage', 'map-node-stage', 'board-card-pre-review', 'drive-a-landing-build', 'every-route-carries-stage', 'words-not-only-colour', 'could-not-run-not-failed': check each against the current code; one that already holds is marked guard: true or rewritten so it fails until the change is built. Then record with confirm_acceptance_criteria that it is new behaviour or a guard. A criterion reworded or with its guard flag changed since its confirmation is confirmed again"
+     }
+    ],
+    "warnings": [
+     {
+      "code": "no_acceptance_drive",
+      "where": "tasks[0]",
+      "message": "the first task 'write-acceptance-drive' is not an acceptance drive every other task waits on: it should depend on nothing, and every other task should depend on it, so the drive is written and failing before the build"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'hub-stage-and-check-state' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/hub/project_checks.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'hub-stage-and-check-state' and 'pre-review-stage-before-run-row' both declare 'hub/hub/task_stage.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'board-and-build-view' and 'build-view-follows-run-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'board-and-build-view' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'board-and-build-view' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'board-and-build-view' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'map-and-other-surfaces' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/__tests__' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'map-and-other-surfaces' and 'pre-review-stage-before-run-row' both declare 'hub/tests' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'build-view-follows-run-start' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'build-view-follows-run-start' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'build-view-follows-run-start' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'pre-review-stage-before-run-row' both declare 'hub/hub/project_checks.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'board-and-map-show-landing' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'build-view-follows-run-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'surfaces-agree-at-completion-and-check-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'pre-review-stage-before-run-row' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'board-and-map-show-landing' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'preparing-checkout-agrees' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "capability_unnamed",
+      "where": "capabilities",
+      "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+     }
+    ],
+    "notes": [
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'build-view-follows-run-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'surfaces-agree-at-completion-and-check-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'pre-review-stage-before-run-row' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'board-and-map-show-landing' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'preparing-checkout-agrees' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "capability_unnamed",
+      "where": "capabilities",
+      "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+     }
+    ],
+    "ready": false
+   },
+   "B": {
+    "blocking": [
+     {
+      "code": "criteria_unconfirmed",
+      "where": "acceptance_criteria",
+      "message": "no current confirmation for 'drive-replays-tsbvd-5', 'checker-files-prerequisite', 'others-cannot-add-prerequisite', 'filing-ends-the-round', 'fix-goes-to-builder', 'started-task-stops', 'blocked-names-prerequisites', 'both-reasons-clear', 'question-block-unchanged', 'approved-work-in-branch', 'release-is-handed-out', 'catch-up-conflict-goes-to-builder', 'unchanged-completion-refused', 'every-send-back-records-baseline', 'blocker-handover', 'in-flight-run-finishes', 'runs-are-taught': check each against the current code; one that already holds is marked guard: true or rewritten so it fails until the change is built. Then record with confirm_acceptance_criteria that it is new behaviour or a guard. A criterion reworded or with its guard flag changed since its confirmation is confirmed again"
+     }
+    ],
+    "warnings": [
+     {
+      "code": "capability_unnamed",
+      "where": "capabilities",
+      "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+     }
+    ],
+    "notes": [
+     {
+      "code": "capability_unnamed",
+      "where": "capabilities",
+      "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+     }
+    ],
+    "ready": false
+   }
+  },
+  "check_after": {
+   "A": {
+    "blocking": [
+     {
+      "code": "unknown_field",
+      "where": "acceptance_criteria[10].drive",
+      "message": "'drive' is not a field of a acceptance criterion, so nothing reads it"
+     },
+     {
+      "code": "unknown_field",
+      "where": "acceptance_criteria[10].if_cannot_run",
+      "message": "'if_cannot_run' is not a field of a acceptance criterion, so nothing reads it"
+     },
+     {
+      "code": "unknown_field",
+      "where": "acceptance_criteria[10].runs_on",
+      "message": "'runs_on' is not a field of a acceptance criterion, so nothing reads it"
+     },
+     {
+      "code": "criteria_unconfirmed",
+      "where": "acceptance_criteria",
+      "message": "no current confirmation for 'stage-agrees-with-review-hold', 'landing-checks-word', 'check-state-on-the-read', 'batch-failure-shown-on-each', 'new-run-clears-failure', 'start-is-broadcast', 'finish-refreshes-build-view', 'build-view-row-stage', 'map-node-stage', 'board-card-pre-review', 'drive-a-landing-build', 'every-route-carries-stage', 'words-not-only-colour', 'could-not-run-not-failed': check each against the current code; one that already holds is marked guard: true or rewritten so it fails until the change is built. Then record with confirm_acceptance_criteria that it is new behaviour or a guard. A criterion reworded or with its guard flag changed since its confirmation is confirmed again"
+     }
+    ],
+    "warnings": [
+     {
+      "code": "no_acceptance_drive",
+      "where": "tasks[0]",
+      "message": "the first task 'write-acceptance-drive' is not an acceptance drive every other task waits on: it should depend on nothing, and every other task should depend on it, so the drive is written and failing before the build"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'hub-stage-and-check-state' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/hub/project_checks.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'hub-stage-and-check-state' and 'pre-review-stage-before-run-row' both declare 'hub/hub/task_stage.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'board-and-build-view' and 'build-view-follows-run-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'board-and-build-view' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'board-and-build-view' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'board-and-build-view' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'map-and-other-surfaces' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/__tests__' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'map-and-other-surfaces' and 'pre-review-stage-before-run-row' both declare 'hub/tests' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'build-view-follows-run-start' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'build-view-follows-run-start' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'build-view-follows-run-start' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'pre-review-stage-before-run-row' both declare 'hub/hub/project_checks.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "unordered_file_overlap",
+      "where": "tasks",
+      "message": "tasks 'board-and-map-show-landing' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'build-view-follows-run-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'surfaces-agree-at-completion-and-check-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'pre-review-stage-before-run-row' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'board-and-map-show-landing' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'preparing-checkout-agrees' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "capability_unnamed",
+      "where": "capabilities",
+      "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+     }
+    ],
+    "notes": [
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'build-view-follows-run-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'surfaces-agree-at-completion-and-check-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'pre-review-stage-before-run-row' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'board-and-map-show-landing' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "recommended_people",
+      "where": "tasks",
+      "message": "task 'preparing-checkout-agrees' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+     },
+     {
+      "code": "capability_unnamed",
+      "where": "capabilities",
+      "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+     }
+    ],
+    "ready": false
+   }
+  },
+  "calls": {
+   "create_A": [
+    201,
+    {
+     "path": "spec/changes/scarlet-kraken/spec.json",
+     "phase": "exploring",
+     "step": "intake",
+     "size": null,
+     "journey": [
+      "intake",
+      "requirements",
+      "acceptance",
+      "approach",
+      "tasks",
+      "build"
+     ],
+     "instructions": "[step: intake] **Intake: understand the request, show where it lands, and size the work.** Do not implement anything.\n- **The problem is not written yet, so your reply is the intent playback alone.** Say, in plainer and simpler words than the operator used, what you understood they are trying to achieve and why, without describing how it would be built, and ask whether you got that right. Then end your turn: no research findings, no other questions. Once the operator confirms it (or corrects it), write the confirmed intent as the document's `problem` with `submit_spec_document` before going on to the rest of this step.\n- Read the code the request touches before asking anything you could look up.\n- **Write the picture before any requirement**, into the document's `design` with `submit_spec_document`, under two headings. `## Today`: how the part of the system the request touches works now, citing `file:line`. `## Proposed shape`: a before/after sketch of how the change fits on top of it, what it would touch and what it changes for existing behaviour, and, where there is a real choice, two or three approaches with your recommendation. This holds for every size, a fix included. Summarise it in your reply so the operator can correct it.\n- **Grill, curious first, then relentless.** Before this step ends, challenge the request's premise at least once (is this the right problem; would a smaller or different change serve it?), and ask about the failure modes, boundary cases and conflicts with existing behaviour that the code shows.\n- **Cover:** what the operator is trying to achieve and why; who it affects and their workflow; scope boundaries; failure and boundary cases; conflicts with existing behaviour; what success looks like. End every reply with the items still open and each **assumption** you are making in place of an answer, so nothing is silently assumed.\n- Settle the problem, who it affects, and what is out of scope. Write them as `problem` and `scope` (`in_scope`, `non_goals`) with `submit_spec_document`.\n- **Size the work yourself:** **fix** (a defect with a repro, or a change you can say in one sentence), **small** (one demonstrable outcome, a few requirements), or **large** (several outcomes, a migration, security, or a contract other parts rely on). Larger than one demonstrable outcome is a `roadmap` plus the first slice's change document instead. Record it with `set_spec_size(path, size, reason)` and tell the operator the size and your reason in your reply; do not ask them to confirm it. They can change it from the phase bar.\n- **Already built:** look for commits on the main branch that hold the work. Ask the operator whether it is built only when you found candidate commits, naming them. Otherwise record `{\"built\": false}` and say so. Record it as `already_built` with `submit_spec_document`: `{\"built\": true, \"commits\": [\"<sha>\"]}` when it is. Approving a document recorded as built offers to close its tasks as already built instead of building them.\n- **How to ask.** Ask in your reply, then end your turn; the operator answers in the composer. Ask **at most three questions** per reply, the deepest first. Each question names the finding that makes it matter: code you read (`file:line`), behaviour you observed, or an earlier answer. Ask a question others depend on first, and hold back the ones that depend on its answer. Where you ask what the operator wants (what they are trying to achieve, how something should behave or feel), ask them to describe it in their own words before offering any options; offer options with a recommendation only for a fork between alternatives you have named. When an answer opens a new branch or contradicts something already written, follow it up before moving to a new topic.\n- **Ideas apart.** Where the code or the operator's answers suggest an idea beyond the request, offer it in a separate **Worth considering** list after your questions, not as one of them. Never write an idea into the requirements or scope until the operator picks it up.\n- Write only this step's part of the document; later steps write the rest.\n- **When this step's output is written into the document and you have no question for the operator, call `advance_spec_step(path)` yourself**, in this turn: it records the move, tells you what this step left empty, and returns the next step's instructions. Follow them in the same turn, and say in your reply which step you moved to. Do not ask the operator whether to go on, or where. End your turn waiting for them only when you ask something only they can decide.\n- **A save can move the step for you.** When `submit_spec_document` answers with `step_moved`, the document already holds what the earlier steps produce and the save placed it at `step_moved.to`. Do not call `advance_spec_step` for that move, which would skip the step you were placed at: follow `step_moved.instructions` in the same turn, and say in your reply which step the document is at."
+    }
+   ],
+   "save_A": [
+    200,
+    {
+     "path": "spec/changes/scarlet-kraken/spec.json",
+     "phase": "exploring",
+     "identifiers": {
+      "pre-review-checks-stage": "FR-1",
+      "landing-checks-wording": "FR-2",
+      "latest-check-state": "FR-3",
+      "batch-failure-on-every-task": "FR-4",
+      "failure-clears-on-new-run": "FR-5",
+      "check-started-broadcast": "FR-6",
+      "check-finished-refreshes-builds": "FR-7",
+      "build-view-shows-stage": "FR-8",
+      "dependency-map-shows-stage": "FR-9",
+      "board-shows-new-stage": "FR-10",
+      "same-stage-everywhere": "FR-11",
+      "never-colour-alone": "FR-12",
+      "could-not-run-is-its-own-state": "FR-13"
+     },
+     "blocking": [
+      {
+       "code": "criteria_unconfirmed",
+       "where": "acceptance_criteria",
+       "message": "no current confirmation for 'stage-agrees-with-review-hold', 'landing-checks-word', 'check-state-on-the-read', 'batch-failure-shown-on-each', 'new-run-clears-failure', 'start-is-broadcast', 'finish-refreshes-build-view', 'build-view-row-stage', 'map-node-stage', 'board-card-pre-review', 'drive-a-landing-build', 'every-route-carries-stage', 'words-not-only-colour', 'could-not-run-not-failed': check each against the current code; one that already holds is marked guard: true or rewritten so it fails until the change is built. Then record with confirm_acceptance_criteria that it is new behaviour or a guard. A criterion reworded or with its guard flag changed since its confirmation is confirmed again"
+      }
+     ],
+     "ready_to_approve": false,
+     "divergence": null,
+     "warnings": [
+      {
+       "code": "no_acceptance_drive",
+       "where": "tasks[0]",
+       "message": "the first task 'write-acceptance-drive' is not an acceptance drive every other task waits on: it should depend on nothing, and every other task should depend on it, so the drive is written and failing before the build"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'hub-stage-and-check-state' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/hub/project_checks.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'hub-stage-and-check-state' and 'pre-review-stage-before-run-row' both declare 'hub/hub/task_stage.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'board-and-build-view' and 'build-view-follows-run-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'board-and-build-view' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'board-and-build-view' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'board-and-build-view' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'map-and-other-surfaces' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/__tests__' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'map-and-other-surfaces' and 'pre-review-stage-before-run-row' both declare 'hub/tests' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'build-view-follows-run-start' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'build-view-follows-run-start' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'build-view-follows-run-start' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'pre-review-stage-before-run-row' both declare 'hub/hub/project_checks.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'board-and-map-show-landing' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'build-view-follows-run-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'surfaces-agree-at-completion-and-check-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'pre-review-stage-before-run-row' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'board-and-map-show-landing' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'preparing-checkout-agrees' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "capability_unnamed",
+       "where": "capabilities",
+       "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+      }
+     ],
+     "notes": [
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'build-view-follows-run-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'surfaces-agree-at-completion-and-check-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'pre-review-stage-before-run-row' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'board-and-map-show-landing' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'preparing-checkout-agrees' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "capability_unnamed",
+       "where": "capabilities",
+       "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+      }
+     ],
+     "acknowledged": [],
+     "step_moved": {
+      "from": "intake",
+      "to": "build",
+      "message": "this save moved the document from intake to build, because it already holds what the steps before build produce. Do not call advance_spec_step for this move: that would leave build unworked. Follow these instructions for build now, in this run, and say in your reply that the document is at build."
+     }
+    }
+   ],
+   "create_B": [
+    201,
+    {
+     "path": "spec/changes/maroon-kirin/spec.json",
+     "phase": "exploring",
+     "step": "intake",
+     "size": null,
+     "journey": [
+      "intake",
+      "requirements",
+      "acceptance",
+      "approach",
+      "tasks",
+      "build"
+     ],
+     "instructions": "[step: intake] **Intake: understand the request, show where it lands, and size the work.** Do not implement anything.\n- **The problem is not written yet, so your reply is the intent playback alone.** Say, in plainer and simpler words than the operator used, what you understood they are trying to achieve and why, without describing how it would be built, and ask whether you got that right. Then end your turn: no research findings, no other questions. Once the operator confirms it (or corrects it), write the confirmed intent as the document's `problem` with `submit_spec_document` before going on to the rest of this step.\n- Read the code the request touches before asking anything you could look up.\n- **Write the picture before any requirement**, into the document's `design` with `submit_spec_document`, under two headings. `## Today`: how the part of the system the request touches works now, citing `file:line`. `## Proposed shape`: a before/after sketch of how the change fits on top of it, what it would touch and what it changes for existing behaviour, and, where there is a real choice, two or three approaches with your recommendation. This holds for every size, a fix included. Summarise it in your reply so the operator can correct it.\n- **Grill, curious first, then relentless.** Before this step ends, challenge the request's premise at least once (is this the right problem; would a smaller or different change serve it?), and ask about the failure modes, boundary cases and conflicts with existing behaviour that the code shows.\n- **Cover:** what the operator is trying to achieve and why; who it affects and their workflow; scope boundaries; failure and boundary cases; conflicts with existing behaviour; what success looks like. End every reply with the items still open and each **assumption** you are making in place of an answer, so nothing is silently assumed.\n- Settle the problem, who it affects, and what is out of scope. Write them as `problem` and `scope` (`in_scope`, `non_goals`) with `submit_spec_document`.\n- **Size the work yourself:** **fix** (a defect with a repro, or a change you can say in one sentence), **small** (one demonstrable outcome, a few requirements), or **large** (several outcomes, a migration, security, or a contract other parts rely on). Larger than one demonstrable outcome is a `roadmap` plus the first slice's change document instead. Record it with `set_spec_size(path, size, reason)` and tell the operator the size and your reason in your reply; do not ask them to confirm it. They can change it from the phase bar.\n- **Already built:** look for commits on the main branch that hold the work. Ask the operator whether it is built only when you found candidate commits, naming them. Otherwise record `{\"built\": false}` and say so. Record it as `already_built` with `submit_spec_document`: `{\"built\": true, \"commits\": [\"<sha>\"]}` when it is. Approving a document recorded as built offers to close its tasks as already built instead of building them.\n- **How to ask.** Ask in your reply, then end your turn; the operator answers in the composer. Ask **at most three questions** per reply, the deepest first. Each question names the finding that makes it matter: code you read (`file:line`), behaviour you observed, or an earlier answer. Ask a question others depend on first, and hold back the ones that depend on its answer. Where you ask what the operator wants (what they are trying to achieve, how something should behave or feel), ask them to describe it in their own words before offering any options; offer options with a recommendation only for a fork between alternatives you have named. When an answer opens a new branch or contradicts something already written, follow it up before moving to a new topic.\n- **Ideas apart.** Where the code or the operator's answers suggest an idea beyond the request, offer it in a separate **Worth considering** list after your questions, not as one of them. Never write an idea into the requirements or scope until the operator picks it up.\n- Write only this step's part of the document; later steps write the rest.\n- **When this step's output is written into the document and you have no question for the operator, call `advance_spec_step(path)` yourself**, in this turn: it records the move, tells you what this step left empty, and returns the next step's instructions. Follow them in the same turn, and say in your reply which step you moved to. Do not ask the operator whether to go on, or where. End your turn waiting for them only when you ask something only they can decide.\n- **A save can move the step for you.** When `submit_spec_document` answers with `step_moved`, the document already holds what the earlier steps produce and the save placed it at `step_moved.to`. Do not call `advance_spec_step` for that move, which would skip the step you were placed at: follow `step_moved.instructions` in the same turn, and say in your reply which step the document is at."
+    }
+   ],
+   "save_B": [
+    200,
+    {
+     "path": "spec/changes/maroon-kirin/spec.json",
+     "phase": "exploring",
+     "identifiers": {
+      "new-task-can-precede-existing": "FR-1",
+      "fix-task-goes-to-the-builder": "FR-2",
+      "added-prerequisite-stops-started-task": "FR-3",
+      "stopped-task-is-blocked-on-its-prerequisites": "FR-4",
+      "prerequisite-met-at-approval": "FR-5",
+      "released-task-resumes-with-the-fix": "FR-6",
+      "no-new-work-completion-refused": "FR-7",
+      "builder-hands-over-a-blocker": "FR-8",
+      "run-in-flight-finishes": "FR-9",
+      "agents-are-taught-the-moves": "FR-10"
+     },
+     "blocking": [
+      {
+       "code": "criteria_unconfirmed",
+       "where": "acceptance_criteria",
+       "message": "no current confirmation for 'drive-replays-tsbvd-5', 'checker-files-prerequisite', 'others-cannot-add-prerequisite', 'filing-ends-the-round', 'fix-goes-to-builder', 'started-task-stops', 'blocked-names-prerequisites', 'both-reasons-clear', 'question-block-unchanged', 'approved-work-in-branch', 'release-is-handed-out', 'catch-up-conflict-goes-to-builder', 'unchanged-completion-refused', 'every-send-back-records-baseline', 'blocker-handover', 'in-flight-run-finishes', 'runs-are-taught': check each against the current code; one that already holds is marked guard: true or rewritten so it fails until the change is built. Then record with confirm_acceptance_criteria that it is new behaviour or a guard. A criterion reworded or with its guard flag changed since its confirmation is confirmed again"
+      }
+     ],
+     "ready_to_approve": false,
+     "divergence": null,
+     "warnings": [
+      {
+       "code": "capability_unnamed",
+       "where": "capabilities",
+       "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+      }
+     ],
+     "notes": [
+      {
+       "code": "capability_unnamed",
+       "where": "capabilities",
+       "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+      }
+     ],
+     "acknowledged": [],
+     "step_moved": {
+      "from": "intake",
+      "to": "build",
+      "message": "this save moved the document from intake to build, because it already holds what the steps before build produce. Do not call advance_spec_step for this move: that would leave build unworked. Follow these instructions for build now, in this run, and say in your reply that the document is at build."
+     }
+    }
+   ],
+   "rename_B": [
+    200,
+    {
+     "path": "spec/changes/replay-of-the-waits-not-loops-change/spec.json",
+     "previous_path": "spec/changes/maroon-kirin/spec.json"
+    }
+   ],
+   "fill_A": [
+    200,
+    {
+     "path": "spec/changes/scarlet-kraken/spec.json",
+     "phase": "exploring",
+     "identifiers": {
+      "pre-review-checks-stage": "FR-1",
+      "landing-checks-wording": "FR-2",
+      "latest-check-state": "FR-3",
+      "batch-failure-on-every-task": "FR-4",
+      "failure-clears-on-new-run": "FR-5",
+      "check-started-broadcast": "FR-6",
+      "check-finished-refreshes-builds": "FR-7",
+      "build-view-shows-stage": "FR-8",
+      "dependency-map-shows-stage": "FR-9",
+      "board-shows-new-stage": "FR-10",
+      "same-stage-everywhere": "FR-11",
+      "never-colour-alone": "FR-12",
+      "could-not-run-is-its-own-state": "FR-13"
+     },
+     "blocking": [
+      {
+       "code": "unknown_field",
+       "where": "acceptance_criteria[10].drive",
+       "message": "'drive' is not a field of a acceptance criterion, so nothing reads it"
+      },
+      {
+       "code": "unknown_field",
+       "where": "acceptance_criteria[10].if_cannot_run",
+       "message": "'if_cannot_run' is not a field of a acceptance criterion, so nothing reads it"
+      },
+      {
+       "code": "unknown_field",
+       "where": "acceptance_criteria[10].runs_on",
+       "message": "'runs_on' is not a field of a acceptance criterion, so nothing reads it"
+      },
+      {
+       "code": "criteria_unconfirmed",
+       "where": "acceptance_criteria",
+       "message": "no current confirmation for 'stage-agrees-with-review-hold', 'landing-checks-word', 'check-state-on-the-read', 'batch-failure-shown-on-each', 'new-run-clears-failure', 'start-is-broadcast', 'finish-refreshes-build-view', 'build-view-row-stage', 'map-node-stage', 'board-card-pre-review', 'drive-a-landing-build', 'every-route-carries-stage', 'words-not-only-colour', 'could-not-run-not-failed': check each against the current code; one that already holds is marked guard: true or rewritten so it fails until the change is built. Then record with confirm_acceptance_criteria that it is new behaviour or a guard. A criterion reworded or with its guard flag changed since its confirmation is confirmed again"
+      }
+     ],
+     "ready_to_approve": false,
+     "divergence": null,
+     "warnings": [
+      {
+       "code": "no_acceptance_drive",
+       "where": "tasks[0]",
+       "message": "the first task 'write-acceptance-drive' is not an acceptance drive every other task waits on: it should depend on nothing, and every other task should depend on it, so the drive is written and failing before the build"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'hub-stage-and-check-state' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/hub/project_checks.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'hub-stage-and-check-state' and 'pre-review-stage-before-run-row' both declare 'hub/hub/task_stage.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'board-and-build-view' and 'build-view-follows-run-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'board-and-build-view' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'board-and-build-view' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'board-and-build-view' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'map-and-other-surfaces' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/__tests__' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'map-and-other-surfaces' and 'pre-review-stage-before-run-row' both declare 'hub/tests' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'build-view-follows-run-start' and 'surfaces-agree-at-completion-and-check-start' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'build-view-follows-run-start' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'build-view-follows-run-start' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'pre-review-stage-before-run-row' both declare 'hub/hub/project_checks.py' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'board-and-map-show-landing' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'surfaces-agree-at-completion-and-check-start' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "unordered_file_overlap",
+       "where": "tasks",
+       "message": "tasks 'board-and-map-show-landing' and 'preparing-checkout-agrees' both declare 'hub/ui/src/hooks/usesse.ts' and neither depends_on the other, so they would be built in parallel; chain them with depends_on"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'build-view-follows-run-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'surfaces-agree-at-completion-and-check-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'pre-review-stage-before-run-row' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'board-and-map-show-landing' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'preparing-checkout-agrees' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "capability_unnamed",
+       "where": "capabilities",
+       "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+      }
+     ],
+     "notes": [
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'build-view-follows-run-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'surfaces-agree-at-completion-and-check-start' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'pre-review-stage-before-run-row' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'board-and-map-show-landing' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "recommended_people",
+       "where": "tasks",
+       "message": "task 'preparing-checkout-agrees' has no recommended builder; no recommended checker (leave it empty only with a reason)"
+      },
+      {
+       "code": "capability_unnamed",
+       "where": "capabilities",
+       "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+      }
+     ],
+     "acknowledged": []
+    }
+   ],
+   "save_B_again": [
+    200,
+    {
+     "path": "spec/changes/replay-of-the-waits-not-loops-change/spec.json",
+     "phase": "exploring",
+     "identifiers": {
+      "new-task-can-precede-existing": "FR-1",
+      "fix-task-goes-to-the-builder": "FR-2",
+      "added-prerequisite-stops-started-task": "FR-3",
+      "stopped-task-is-blocked-on-its-prerequisites": "FR-4",
+      "prerequisite-met-at-approval": "FR-5",
+      "released-task-resumes-with-the-fix": "FR-6",
+      "no-new-work-completion-refused": "FR-7",
+      "builder-hands-over-a-blocker": "FR-8",
+      "run-in-flight-finishes": "FR-9",
+      "agents-are-taught-the-moves": "FR-10"
+     },
+     "blocking": [
+      {
+       "code": "criteria_unconfirmed",
+       "where": "acceptance_criteria",
+       "message": "no current confirmation for 'drive-replays-tsbvd-5', 'checker-files-prerequisite', 'others-cannot-add-prerequisite', 'filing-ends-the-round', 'fix-goes-to-builder', 'started-task-stops', 'blocked-names-prerequisites', 'both-reasons-clear', 'question-block-unchanged', 'approved-work-in-branch', 'release-is-handed-out', 'catch-up-conflict-goes-to-builder', 'unchanged-completion-refused', 'every-send-back-records-baseline', 'blocker-handover', 'in-flight-run-finishes', 'runs-are-taught': check each against the current code; one that already holds is marked guard: true or rewritten so it fails until the change is built. Then record with confirm_acceptance_criteria that it is new behaviour or a guard. A criterion reworded or with its guard flag changed since its confirmation is confirmed again"
+      }
+     ],
+     "ready_to_approve": false,
+     "divergence": {
+      "recorded": "0b35251078713910c70f3f46d2ea9859ae9c7f26f91938d49d3862437d90ea9d",
+      "found": "2ef7eb4b7203db5db61cdce695fc99697ec5b77f1971b42517ce68e005db8829"
+     },
+     "warnings": [
+      {
+       "code": "capability_unnamed",
+       "where": "capabilities",
+       "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+      }
+     ],
+     "notes": [
+      {
+       "code": "capability_unnamed",
+       "where": "capabilities",
+       "message": "this change names no capability it changes or creates; name them in `capabilities` ({\"changes\": [<capability path>], \"creates\": [{\"title\": ...}]}) so it is on its capability's waiting list and its fold starts there. A change that changes no capability may leave it empty"
+      }
+     ],
+     "acknowledged": []
+    }
+   ]
+  },
+  "firings": [],
+  "context": {
+   "agent": "Spec-Author",
+   "known": true,
+   "declared": true,
+   "registered": true,
+   "provisional": false,
+   "charter_id": null,
+   "charter_name": null,
+   "missing": [
+    "charter"
+   ],
+   "metadata": {
+    "context_path": ".agentweave/context/Spec-Author.md",
+    "source": "hub"
+   },
+   "context": "# Spec-Author - AgentWeave Runtime Context\n\n## Project Operating Profile\n\n- Project: sg-20261128-224051\n\n### Open specification document\n- The operator is viewing `spec/changes/replay-of-the-waits-not-loops-change/spec.json` in the Hub's Spec view.\n- This is where they are looking right now. Treat it as context for what they ask, not as an instruction to act on it.\n- Read it with `read_spec_document('spec/changes/replay-of-the-waits-not-loops-change/spec.json')`. It is not in your working copy, so this is how you see what it actually says.\n- Phase: **exploring**.\n- Journey (not sized yet, so every step): intake \u2192 requirements \u2192 acceptance \u2192 approach \u2192 tasks \u2192 **build**. You are at **build**.\n[step: build] **Build: recommend how it will be built.** You recommend; the operator decides when they press Build, which opens with your recommendation filled in. Recommend a flow when the work splits into tasks: a flow starts every task whose prerequisites are met, has finished work reviewed when there is another agent, and can stop when its queue empties. Recommend which agent works it, who checks, when it stops and how often it fires (every 5 minutes unless the operator says otherwise). Each check also tests the running product; the checker both tests and records the verdict (`delivery.checker`). 'No flow' is a valid recommendation. Record the recommendation as `delivery`, with `reasons`: one sentence for each choice, keyed `mode`, `agent`, `stop` and `cron`. Each task's builder and checker are recommended on the task, with their reasons, at the tasks step. Include `delivery` in every later submission. Each save returns a verdict: report the document to the operator as ready only when the latest save says `ready_to_approve` is true. Otherwise fix each open gap it lists, or acknowledge it with a reason (`acknowledge_spec_gap`) where you judge it acceptable.\n- **Ask the operator here only what only they can decide:** a hazard (a migration, live data, security) or a choice the code cannot settle. Decide the rest yourself and say what you decided.\n- **How to ask.** Ask in your reply, then end your turn; the operator answers in the composer. Ask **at most three questions** per reply, the deepest first. Each question names the finding that makes it matter: code you read (`file:line`), behaviour you observed, or an earlier answer. Ask a question others depend on first, and hold back the ones that depend on its answer. Where you ask what the operator wants (what they are trying to achieve, how something should behave or feel), ask them to describe it in their own words before offering any options; offer options with a recommendation only for a fork between alternatives you have named. When an answer opens a new branch or contradicts something already written, follow it up before moving to a new topic.\n- **Ideas apart.** Where the code or the operator's answers suggest an idea beyond the request, offer it in a separate **Worth considering** list after your questio\n[... the rest of the 70 KB context is not kept in this fixture]",
+   "stable": "# Spec-Author - AgentWeave Runtime Context\n\n## Project Operating Profile\n\n- Project: sg-20261128-224051\n\n## Communication Mode\n\nUse the outbound path named in the turn prompt: injected AgentWeave tools or their ordinary command equivalents. Inbound state is already supplied.\n\n## Charter\n\nNo charter is assigned to this agent.",
+   "per_turn": "### Open specification document\n- The operator is viewing `spec/changes/replay-of-the-waits-not-loops-change/spec.json` in the Hub's Spec view.\n- This is where they are looking right now. Treat it as context for what they ask, not as an instruction to act on it.\n- Read it with `read_spec_document('spec/changes/replay-of-the-waits-not-loops-change/spec.json')`. It is not in your working copy, so this is how you see what it actually says.\n- Phase: **exploring**.\n- Journey (not sized yet, so every step): intake \u2192 requirements \u2192 acceptance \u2192 approach \u2192 tasks \u2192 **build**. You are at **build**.\n[step: build] **Build: recommend how it will be built.** You recommend; the operator decides when they press Build, which opens with your recommendation filled in. Recommend a flow when the work splits into tasks: a flow starts every task whose prerequisites are met, has finished work reviewed when there is another agent, and can stop when its queue empties. Recommend which agent works it, who checks, when it stops and how often it fires (every 5 minutes unless the operator says otherwise). Each check also tests the running product; the checker both tests and records the verdict (`delivery.checker`). 'No flow' is a valid recommendation. Record the recommendation as `delivery`, with `reasons`: one sentence for each choice, keyed `mode`, `agent`, `stop` and `cron`. Each task's builder and checker are recommended on the task, with their reasons, at the tasks step. Include `delivery` in every later submission. Each save returns a verdict: report the document to the operator as ready only when the latest save says `ready_to_approve` is true. Otherwise fix each open gap it lists, or acknowledge it with a reason (`acknowledge_spec_gap`) where you judge it acceptable.\n- **Ask the operator here only what only they can decide:** a hazard (a migration, live data, security) or a choice the code cannot settle. Decide the rest yourself and say what you decided.\n- **How to ask.** Ask in your reply, then end your turn; the operator answers in the composer. Ask **at most three questions** per reply, the deepest first. Each question names the finding that makes it matter: code you read (`file:line`), behaviour you observed, or an earlier answer. Ask a question others depend on first, and hold back the ones that depend on its answer. Where you ask what the operator wants (what they are trying to achieve, how something should behave or feel), ask them to describe it in their own words before offering any options; offer options with a recommendation only for a fork between alternatives you have named. When an answer opens a new branch or contradicts something already written, follow it up before moving to a new topic.\n- **Ideas apart.** Where the code or the operator's answers suggest an idea beyond the request, offer it in a separate **Worth considering** list after your questions, not as one of them. Never write an idea into the requirements or scope until the operator picks it up.\n- Write only this step's part of the document; later steps write the rest.\n- Open agents on this project: Developer, QA, Spec-Author.\n- Write the document with `submit_spec_document`. Never write specification HTML yourself; the Hub renders it and assigns requirement identifiers.\n- You cannot approve or build a document. Those are the operator's, and there is no argument that does either.\n- **Ask your questions in your reply, then end your turn**: the operator answers in the composer, and the answer arrives as your next turn. This overrides any charter or tool description telling you to call `ask_user` while a document is being explored.\n- This procedure is the one that governs this document. No other specification workflow, skill, command or tool applies to it \u2014 including one installed on this machine and one you have used before.\n- If you find another specification workflow here, say so to the operator and let them decide about it. Do not follow it, and do not adopt its format or its file layout for this document.\n- Reading such a workflow's files as context about the project is fine. What is not is authoring this document through anything but `submit_spec_document`.\n\n### Team\n- `Developer`: runner=claude; model=claude-haiku-5-5\n- `QA`: runner=claude; model=claude-haiku-5-5\n- `Spec-Author`: runner=claude; model=claude-haiku-5-5 <- you\n\nAddress a peer by the exact name above when sending a message or assigning a task.\n\n### Evidence is decided by verdicts\n- When you review a task, your verdict decides the evidence recorded for it: approving accepts it, sending the task back rejects it, with your `notes` as the reason. Outside a verdict, `decide_evidence` will refuse you, so do not spend a turn planning around it -- except to accept a piece of the task you review with your own reproduction (`command`, `output`, `commit`) on the task's current commit.\n- `list_evidence` still works, and showing you the queue is not an invitation to answer it \u2014 you can see what is waiting on somebody without being that somebody.\n- If you reviewed something, put the verdict where it will be read: send it as a message, or record it on the task. A review written only into your worktree is on a branch nobody reads.\n\n### Other agents' history\n- You may read your own checkpoints and no one else's: `list_checkpoints()` returns yours alone. A peer's is not withheld from you by accident, so do not go looking for a way around it.\n- `recall` will not return another agent's observations to you. It answers not-found rather than refusing, so treat a not-found on an id a checkpoint cited as this boundary and not as a missing record \u2014 asking the agent that recorded it is the way through.\n\n### Knowledge vault\n- This project has a knowledge vault with 1 entry (meeting transcripts, rules, documents): `vault_map()` lists them and `vault_read(entry_id)` reads one. Check it before guessing at what the business decided.",
+   "tool_surface": "## Your tools\n\nNames below are as declared; your harness may show them with a prefix such as `mcp__agentweave__`.\n\n- `send_message(to_agent, subject, content, message_type=message, task_id=None, conversation_id=None, start_new_thread=False)` \u2014 message_type is one of `message`, `delegation`, `review`, `discussion`, `direct_trigger`. The operator is not a message recipient: your reply is what they read in this thread; record a result on a task with update_task's notes, or call ask_user if you need their answer before you can continue.\n- `create_task(title, description, assignee, priority=medium, requirements, acceptance_criteria, requirement_ids=None, spec_document=None, loop_id=None, depends_on=None, builder=None, checker=None, precedes=None)` \u2014 priority is one of `low`, `medium`, `high`, `critical`. depends_on is a list of task ids this one waits on; an id the project does not have is refused, naming it. A task against a spec joins its build and goes to the build's builder and checker unless it names its own; `build_note` in the answer says if it reopened a finished build, or why it joined none. A task whose builder would also be its checker is refused. precedes is a list of existing task ids that must wait for this one: only the checker of each, in its current review, may name it; the task then stops in `blocked` naming this one and goes back to its builder once this one is approved, and filing ends your review without a verdict.\n- `list_tasks(agent=None, limit=None, offset=None)` \u2014 read the shared task ledger. Answers `{tasks, total, has_more}`, oldest first, 100 per page and 1000 at most; `has_more` true means the *newest* work is not in front of you, so ask again with `offset`, or narrow with `agent`. A page too large for one result is written to `.agentweave/reads/` in your workspace instead: the answer then carries `written_to`, `task_ids`, `total` and `has_more`, not `tasks`.\n- `get_task(task_id)` \u2014 read one ledger entry.\n- `task_history(task_id)` \u2014 read who moved a task, when, and from what. The task's own fields hold only the latest run that touched it, so who completed it and who approved it is unanswerable from them.\n- `update_task(task_id, status=None, notes=None, requirement_ids=None, spec_document=None, failing_pieces=None, reason_class=None, blocker=None)` \u2014 move status (one of `pending`, `assigned`, `in_progress`, `completed`, `under_review`, `revision_needed`, `approved`, `rejected`), leave notes for whoever looks at this task next, and link it to the requirements it serves with requirement_ids (spec_document names which document to resolve them in, when that is ambiguous). A send-back names the evidence that fails in failing_pieces ([{\"piece\": \"FR-3\", \"reason\": \"...\"}]): only those pieces are rejected, and the rest are held for their author to record again. A move to revision_needed needs reason_class (one of `defect`, `regression`, `broken-check`, `merge-needed`, `evidence-only`, `flaky`) and a sentence in notes saying why; it is refused without one. Omit a field to leave it alone. Who holds a task, its priority and its description are the operator's. A builder whose sent-back task cannot proceed without other work completes it with blocker naming that work instead of completing it unchanged (refused); it reaches its checker with no check run.\n- `hand_out_task(task_id, agent, review=False)` \u2014 a build's lead only (others are refused): hand one of its tasks to `agent`, one of its builders, or with `review` true hand completed work to one of its reviewer pool; that profile's run on the task starts.\n- `ask_user(questions, blocking=True)` \u2014 put a **decision** to the operator and **wait** for it. This is for a genuine fork: real alternatives, and you cannot sensibly continue until you know which. It blocks your run, and every question needs options, so it is a decision tool rather than the way you ask things generally \u2014 an open question, or one whose answer you cannot enumerate, belongs in your reply, where the operator can tell you something you did not think to ask about. Do not ask what the repository or the task already answers.\n  `questions` is a list of 1 to 4. Ask everything you need in one call: the operator steps through them in a single sitting, which interrupts them once instead of once per question. Where your run's instructions say how many questions to ask per call, follow them. Each entry needs `question`, `header`, `options` and `multi_select`, all required. `header` is two or three words naming the decision. `options` is 2 to 8 entries of `{\"label\", \"description\"}` \u2014 the label comes back to you, and the description is what lets the operator choose without already knowing the trade-off, so write what picking it actually means rather than restating the label. There is no way to ask without options \u2014 which is the signal that a question with no real alternatives is not one for this tool. Manufacturing plausible-looking options for an open question is how an interview becomes a quiz; ask it in your reply instead. `multi_select` is true when several can be chosen together, and that answer then arrives as a list. The operator can always reply in their own words instead, so handle an answer that is none of yours.\n- `get_answer(question_id)` \u2014 only needed for a question you asked with `blocking=False`; a normal `ask_user` has already returned the answer.\n- `create_spec_document(title=None, kind=None)` \u2014 start a specification document yourself; you do not need the operator to start it. Returns a placeholder `path` (meaningless \u2014 a colour and a mythic animal) and `phase`, always `exploring`. `kind` is `change-spec` (the default) or `roadmap`; there is no `path` argument. A request larger than one demonstrable outcome is a `roadmap` plus the first slice's change document; a slice is about a dozen requirements or fewer, as a few tasks. Call `rename_spec_document` once you know the subject, then `submit_spec_document` with the renamed path.\n- `submit_spec_document(path, title, kind, summary, problem, design, lifecycle, scope, requirements, acceptance_criteria, tasks, algorithms, evidence, open_questions, delivery, slices, roadmap, already_built, capabilities, tag)` \u2014 write the specification document the operator has open. `kind` is one of `baseline`, `system-map`, `roadmap`, `change-spec`, `capability`. Only `path`, `title` and `kind` are required; the rest fill in as the document takes shape. You pass the structure as these arguments \u2014 there is no single payload argument, and no argument takes prerendered markup. The Hub validates what you send, mints requirement identifiers and renders the file, so never write specification HTML yourself. Submitting an incomplete document is expected while exploring: what is missing comes back to you as `blocking`, and is a list of what to ask about next rather than an error. There is no argument that sets a phase or approves \u2014 those are the operator's. `delivery` is how a change-spec document will be built: `{\"mode\": \"flow\", \"agent\": ..., \"stop_when_queue_empties\": ..., \"stop_at\": ..., \"cron\": ...}` or `{\"mode\": \"none\"}`, with `reasons` for each choice: it is a recommendation the operator decides on when they build. Include it in every later submission \u2014 a submission replaces the whole document, so one without it drops the answer. `already_built` is intake's answer to whether the work exists: `{\"built\": true, \"commits\": [<sha>, ...]}` or `{\"built\": false}`. `slices` are a `roadmap`'s slices in build order (`key`, `title`, `intent`, `done`, `builds_after`); a roadmap carries no requirements or tasks. `roadmap` (`{\"document\": <roadmap path>, \"slice\": <key>}`) names the roadmap slice a change document specifies; it can be approved once that roadmap is. Each entry in `tasks` lists the repo-relative paths it will edit in `files`, and names sibling task keys in `depends_on`: chain two tasks only where they share a path or one needs what another builds. `capabilities` names what a change changes: `{\"changes\": [<capability path>, ...], \"creates\": [{\"title\": ...}]}`; a path that is not a current capability is refused `capability_unknown`, and naming none draws the `capability_unnamed` warning.\n- `rename_spec_document(path, subject)` \u2014 a document is created before anyone knows what it is about, so it starts with a meaningless placeholder name. `subject` is plain words describing what it turned out to cover; the Hub derives the path. Returns the new path, which is the one to use for the rest of the run.\n- `set_spec_size(path, size, reason)` \u2014 record how big a change document's work is (`fix`, `small`, `large`) and why, at intake, after telling the operator. The size decides the document's steps.\n- `advance_spec_step(path, to=None)` \u2014 move a change document to its next step (or the step in `to`): call it yourself once the step's output is written and you have no question for the operator, and say which step you moved to. Never refused: `missing` names what the step left empty, and `instructions` are the new step's.\n- `read_spec_document(path, include=requirements, identifiers)` \u2014 read a specification document. **Use this before writing code against one.** The document lives in the project directory, not in your working copy, so you probably cannot open it as a file; working from someone's summary of it is how an implementation stops matching what was approved. Each requirement comes back with the `FR-n` identifier the Hub minted, its statement, and its own acceptance criteria \u2014 quote those identifiers, because tasks, evidence and completion gates all refer to them. Readable at any phase, and `phase` tells you how settled it is. `path` may also be the document's id. A read too large for one result is written into your workspace: the answer's `written_to` names the file, which you open with your file-reading tool. Where it says `truncated` instead, follow `continue_with` (read again with `identifiers=FR-3,FR-7`, or `include=<section>` for an omitted section); `include=outline` returns only each requirement's identifier, key, modal, statement and state.\n- `record_evidence(identifier, summary, kind=test_result, locator, document, task_id, command, output, covers)` \u2014 record what demonstrates that a requirement is satisfied, as `FR-1`. **This is what lets approved work merge**: approving a task integrates nothing until evidence for its requirements has been accepted. It enters `awaiting` \u2014 a claim until the profile reviewing the task decides it with its verdict. Give that reviewer what it needs to judge: `command` (what you ran), `output` (what it printed, as it came) and `covers` (`full`, or `partial` with the missing part named in the summary).\n- `list_evidence(identifier, document, review_state)` \u2014 the evidence this project holds, with who produced each row and which branch and commit it was taken from. `review_state=awaiting` is what is waiting on somebody.\n- `decide_evidence(evidence_id, decision, reason, command, output, commit, summary, covers)` \u2014 accept or reject somebody else's evidence; `decision` is `accepted` or `rejected`. Only if the operator has granted you this, and never on evidence you produced yourself. Reviewing a task, you may accept its evidence without the grant by passing your own reproduction: `command`, `output` and `commit` (on the task's branch, at or after the evidence's commit), and `summary`/`covers` to correct the author's; approval then lands your commit.\n- `amend_spec_document(path, op, reason, how_to_check, criterion, requirement, task, change)` \u2014 amend an approved document with what testing it found: `op` is `add_task`, `add_criterion`, `change_criterion` or `remove_criterion`, within the document's stated requirements. Only on a run testing one of its tasks; recorded with you and this run, not reviewed until the operator reviews it.\n- `record_reconcile(path, summary, gaps)` \u2014 record what reconciling an approved change with its code found: each gap `{class, requirement, where, summary}`, `class` one of `missing`, `partial`, `contradicts`, `unrequested`. Only when asked to reconcile; changes nothing.\n- `report_cannot_satisfy(path, criterion, reason)` \u2014 say a criterion cannot be satisfied as written, and why, instead of bending the work or the check; the operator decides, and a task you are working is blocked.\n- `acknowledge_spec_gap(path, code, where, reason)` \u2014 leave one gap of a document you wrote open on purpose, saying why: it stays visible to the operator, marked acknowledged with your reason, and the save's `ready_to_approve` counts it as handled. Not for a refusal or a note, and never for `amendments_unreviewed` or `vault_warning`, which are the operator's.\n- `confirm_acceptance_criteria(path, confirmations)` \u2014 record that you checked each acceptance criterion of an exploring change document against the current code, as `[{\"criterion\": <key>, \"kind\": \"new\" | \"guard\"}]`: a guard is one whose behaviour already holds and is marked `guard: true`. Approval is refused until every criterion has a current confirmation, and one goes stale when its criterion is reworded or its guard flag changes.\n- `answer_pre_mortem(path, firing, note, finding=None)` \u2014 answer the newest written pre-mortem of a document you wrote, with a note of what you did: `finding` is the finding's number, or omit it to answer every unanswered one at once. `firing` is the pre-mortem's id as your briefing names it; another firing is refused, naming the newest. Until every finding is answered the document reports a `pre_mortem_unanswered` gap.\n- `list_checkpoints(agent=None)` \u2014 the thread summaries you may open: your own, and any peer's the operator has granted you. Each row carries the id the next tool takes.\n- `read_checkpoint(checkpoint_id)` \u2014 one of those in full, as a profile continuing that thread would receive it. Read a peer's before you review or continue their work rather than re-deriving what they already decided.\n- `recall(observation_id)` \u2014 read back one observation by its identifier. Only if the operator has granted you this; without it, an observation another profile recorded returns not-found whether or not it exists. Your own are always yours to read.\n- `vault_map()` \u2014 the project's knowledge vault: meeting transcripts, business rules, documents and examples the operator gave the project, in areas ordered by how often profiles have read them, then newest first (fetches is how many times profiles have read an entry), each with its id, type, name and opening lines. Read it to find what the business decided before you guess; an entry marked unavailable is private to another machine.\n- `vault_read(entry_id, offset=0)` \u2014 one vault entry by its id, with up to 50,000 characters of its text from `offset`. When `next_offset` is not null, read again from it for the rest.\n- `vault_report(entry_id, message)` \u2014 tell the manager a vault entry looks wrong: its id, and what is wrong in up to 4,000 characters. The manager checks it against the entry's source and corrects it, explains why it stands, or refers it to the operator; read the entry again later to see which. One open report per entry.\n- `read_model_record()` \u2014 this project's work per model: tasks built, send-backs by reason class, API-equivalent cost and sample sizes, each task under the model that ran it. An unpriced run is reported as unpriced, never as zero. Read it when judging which model suits a task.\n- `read_shells()` \u2014 the operator's shells in this thread's Terminal tab: each one's name, directory, whether it is still running (its exit code once it ended) and up to its last 500 lines of output, as plain text. Read only: it cannot type into, start or end a shell, and lists no other thread's shells.\n- `read_chapters()` \u2014 the project's thread chapters, every version of them (newest first, with author, who asked, time and reason) and the surface knots no chapter holds yet. Works whether or not the chapters job is on.\n- `save_chapters(chapters, reason)` \u2014 save the complete set of thread chapters as a new version under your name, with a reason: each chapter is {id, title, summary, start, end, members, cites}; every surface knot must be in exactly one chapter and every citation must exist, or the version is refused naming each problem and the previous one stays shown.\n- `dashboard_query_reference(tables=None)` \u2014 everything a dashboard query can read: each table and column, its type and a short meaning, generated from the running Hub, with the query rules and limits. Without `tables` each table's columns are listed by name only, so it fits one result; call it again naming the tables you will query in `tables` for their columns' types and meanings. Every table holds only this project's rows. Read the vault note `src-27723331ae1d` (\"What the project's data means, and its traps\") with `vault_read` before writing a query, and add a trap you find with `vault_append`.\n- `run_dashboard_query(sql)` \u2014 run one read-only SQLite query (SELECT or WITH; `REGEXP` matches a regular expression) over this project's data and get `{columns, rows, row_count, truncated, elapsed_ms}`. Stopped after 10 s, cut at 10,000 rows; refused `not_queryable` for credentials and this machine's paths, `read_only` for any write. Check every panel's query here before saving a dashboard.\n- `save_dashboard(name, description, panels, dashboard_id='', base_version=None)` \u2014 save a new dashboard to this project under your name, for the operator's Dashboards screen: a unique `name`, the question it answers in `description`, and `panels`, each `{title, query, kind}` with kind one of `number`, `table`, `bar`, `stacked_bar`, `line`. Choose the kind from the question: one figure, `number`; a ranking or comparison, `bar`; a breakdown by two labels (\"send-backs per model by reason\"), `stacked_bar`, never a table; change over time, `line`; detail rows, `table`. The app draws and formats it: write no chart code and load no charting skill. Every value column stays a number (rounded, never `printf` or a currency sign joined on); put the unit in its alias. A stacked bar's query pivots, one row per bar and one numeric column per part: `group by` the first label only and give each value of the second its own column, a sum of `<column> = '<value>'`. Shape the query to read well: order rows as they should be drawn, keep bars to about 15 labels (`order by ... desc limit 15`), put time in ascending order for a line, and alias columns to the readable names the legend and tooltip show. The data note has a worked example of each kind. Saving does not run the queries, so a failing one shows its error when opened: save exactly the queries you ran, and run one again if you changed it. Saving is this call; nothing is saved until you make it: never write the panels out in your reply in its place. To change a saved dashboard use `edit_dashboard`; `dashboard_id` replaces that one whole; pass the `version` you read as `base_version`, and a dashboard changed since is refused as stale. A run whose own question has no answer cannot save, edit or undo a dashboard (409 `question_unanswered`).\n- `list_dashboards()` \u2014 this project's dashboards, newest first, with name, author, `version` and times. Asked to change one, edit only when exactly one name fits the request or its `dash-` id is given; when two or more fit (\"team health\" fits \"Team health North\" and \"Team health South\"), none does or none is named, ask which, naming the candidates, and change nothing, also when that question is declined or unanswered.\n- `read_dashboard(dashboard_id)` \u2014 one of this project's dashboards with its panels' ids, titles, queries and kinds, its `version` and who last edited it.\n- `edit_dashboard(dashboard_id, base_version, operations)` \u2014 change a saved dashboard in place when asked to: find it with `list_dashboards` by the name or `dash-` id the request gives and edit only when exactly one fits; when several fit, none does, or none is named, ask which and write nothing (never save a second dashboard instead). A dashboard your request did not name by its `dash-` id or whole name is refused 409 `dashboard_not_named`. `base_version` is the `version` you read; `operations` is a list of `{\"op\": \"add_panel\", \"panel\": {title, query, kind}, \"position\": n|null}`, `{\"op\": \"remove_panel\", \"panel_id\"}`, `{\"op\": \"change_panel\", \"panel_id\", title?, query?, kind?}`, `{\"op\": \"move_panel\", \"panel_id\", \"position\"}`, `{\"op\": \"rename\", \"name\"}`, `{\"op\": \"set_description\", \"description\"}`. Applied all or none: 422 `operation_refused` names `operation_index` (from 0) and `reason`; 409 `stale_version` returns the `current` dashboard to edit again. What you did not mention stays as it was.\n- `undo_dashboard(dashboard_id)` \u2014 restore a dashboard's previous version when asked to undo a change; the restore is itself an edit, so undoing again restores what was undone. 409 `nothing_to_undo` when it was never edited.\n- `run_dashboard(dashboard_id)` \u2014 run a saved dashboard as the operator's screen does: each panel's `columns` and `rows`, or its `error`, and its drawing `warning`. To fix a broken panel, correct its query from the error with `run_dashboard_query`, then `edit_dashboard` with one `change_panel`.\n- `vault_add(paths, distil, visibility=None, type='document', dated=None)` \u2014 add files to the vault by naming their paths (files or folders, relative to your working directory or absolute, inside your workspace or the project directory); the Hub reads them, so never read or paste their content. Text up to 1 MiB, PDFs and images up to 10 MiB, at most 200 files a call. `distil` (true or false) is required: true queues the manager's distillation of everything added, a paid model call per source. The answer is one result per file: added, skipped as a duplicate, or refused with the reason. What you add is marked as yours.\n- `vault_replace_passage(entry_id, old, new)` \u2014 change a text source by replacing one passage: `old` must occur exactly once in its text, else the call is refused saying whether it occurs nowhere or more than once. The source is distilled again in the background. Recorded with your name and run.\n- `vault_append(entry_id, text)` \u2014 add text to the end of a text source. The source is distilled again in the background. Recorded with your name and run.\n- `vault_replace_file(entry_id, path)` \u2014 replace a PDF or image source's file with the file `path` names (the paths and refusals of vault_add); a text source is changed with vault_replace_passage or vault_append.\n- `vault_archive(entry_id)` \u2014 archive a source: it and the facts citing only archived sources leave the map and the run's vault line, and stay readable by id.\n- `vault_restore(entry_id)` \u2014 restore an archived source and its facts.\n- `request_agent(name, template, task)` \u2014 governed; subject to the project's profile budget. `template` is the exact name of an open profile of this project; the new profile takes that profile's bound runner, charter and runner configuration, and none of its grants, posture or per-agent overrides.\n- `create_job(name, agent, message, cron, session_mode=new, enabled=true)` \u2014 session_mode is one of `new`, `resume`. enabled=false creates it switched off; ask for that here rather than toggling after, when the schedule could fire in between. Needs the project setting `allow_agent_jobs`, which only the operator switches on. While it is off this is refused at once with `403` and `code` `project_setting_blocks_capability`, and the Hub asks the operator whether to enable it; the refusal names that question. That refusal is not a wait: do not poll and do not repeat the call. If they enable it, their answer reaches you as a message.\n- `toggle_job(job_id, enabled)` \u2014 Needs the project setting `allow_agent_jobs`, which only the operator switches on. While it is off this is refused at once with `403` and `code` `project_setting_blocks_capability`, and the Hub asks the operator whether to enable it; the refusal names that question. That refusal is not a wait: do not poll and do not repeat the call. If they enable it, their answer reaches you as a message.\n- `run_job(job_id)` \u2014 Needs the project setting `allow_agent_jobs`, which only the operator switches on. While it is off this is refused at once with `403` and `code` `project_setting_blocks_capability`, and the Hub asks the operator whether to enable it; the refusal names that question. That refusal is not a wait: do not poll and do not repeat the call. If they enable it, their answer reaches you as a message.\n- `archive_job(job_id)` \u2014 Needs the project setting `allow_agent_jobs`, which only the operator switches on. While it is off this is refused at once with `403` and `code` `project_setting_blocks_capability`, and the Hub asks the operator whether to enable it; the refusal names that question. That refusal is not a wait: do not poll and do not repeat the call. If they enable it, their answer reaches you as a message. With it on, this still always puts this exact call to the operator and waits for an explicit answer, whatever this run's permission posture is. The allowance alone is not enough \u2014 it is what makes the call reachable, not a standing yes. Refused if the job has a loop: a loop is archived by the operator only.\n- `create_loop(name, agent, message, cron, purpose=\"\", stop_at=None, stop_when_queue_empties=False, work_needs_evidence=None, spec_document_id=None, initial_tasks=None)` \u2014 a job that also queues its own work, each firing claiming the queue's current task. Refused with no HTTP call made unless at least one of `stop_at` or `stop_when_queue_empties` is given: a loop that cannot stop is not created, and refused if `spec_document_id` is given: a loop that declares a document is a flow. `work_needs_evidence` says whether approving one of this loop's tasks may write its work to the project's main branch without a reviewer having accepted evidence for it; left unset, a loop with no document merges the task's own branch. It is fixed at creation and cannot be changed afterwards. `initial_tasks` seeds the queue at creation, each entry the same shape `create_task` takes. Needs the project setting `allow_agent_jobs`, which only the operator switches on. While it is off this is refused at once with `403` and `code` `project_setting_blocks_capability`, and the Hub asks the operator whether to enable it; the refusal names that question. That refusal is not a wait: do not poll and do not repeat the call. If they enable it, their answer reaches you as a message.\n- `create_flow(name, agent, message, spec_document_id, cron, purpose=\"\", stop_at=None, stop_when_queue_empties=False, work_needs_evidence=None, initial_tasks=None)` \u2014 a loop that decomposes an approved specification document. Same row as `create_loop`; what differs is the queue behaviour. Each firing starts every task whose prerequisites are met and for which a profile is free, so independent work runs in parallel, and a task somebody finished becomes claimable by anybody except its author \u2014 which is how work is reviewed without the author being asked to hand it over. `agent` is the default, not the mandate. Refused if `work_needs_evidence` is given: a flow's requirements are its evidence chain, so accepted evidence always decides what approving one of its tasks merges. Needs the project setting `allow_agent_jobs`, which only the operator switches on. While it is off this is refused at once with `403` and `code` `project_setting_blocks_capability`, and the Hub asks the operator whether to enable it; the refusal names that question. That refusal is not a wait: do not poll and do not repeat the call. If they enable it, their answer reaches you as a message.\n- `mend_stalls()` \u2014 the mender only (others are refused): the project's open stalls, newest first.\n- `mend_task_branch(task_id, commit=None)` \u2014 the mender only: land an approved task's stuck work with no review. `commit` is your resolution of its conflict and must contain the work its merge names; the project's checks run on it first. Without `commit`, retry the merge.\n- `mend_withdraw_input(entry_id)` \u2014 the mender only: withdraw input waiting in another profile's queue whose delivery was refused, so the next firing briefs that profile again.\n- `mend_reset_task(task_id, status, assignee=None)` \u2014 the mender only: hand a stuck task back, `status` `assigned` (to `assignee`) or `pending`, along the edges any run may take; or `under_review` with `assignee` a reviewer, which queues that profile's review run on finished work.\n- `mend_end_stall(stall_id, outcome, summary)` \u2014 the mender only: end your stall, `outcome` `fixed` or `gave_up`, with a two or three sentence summary for the operator.\n\nAddress a peer by its exact name from the roster above. There is no inbox tool: everything addressed to you already appears in this run.",
+   "copilot_review_agents": []
+  }
+ },
+ "expected": {
+  "C1": false,
+  "C2": false,
+  "C3": false,
+  "C4": false,
+  "C5": false,
+  "C6": false,
+  "C7": false,
+  "C8": false
+ },
+ "sample_firing": {
+  "id": "evt-31a76bf7795e",
+  "data": {
+   "findings": [
+    {
+     "story": "A builder completes unchanged work by naming any blocker, which FR-7 exempts from the no-new-work refusal. The checker, filing a prerequisite each time as FR-8 allows, creates a new fix task per round. Nothing dedupes or caps filings, and nothing checks that the named blocker differs from the last one. The TSBVD-5 loop comes back as a stream of filed prerequisites instead of send-backs, and the waiting task never gets new work because each cycle is answered by a new blocker.",
+     "requirement": "FR-7",
+     "cites": [
+      "FR-7 statement: 'unless the move names a blocker for the checker'",
+      "FR-8 blocker-handover criterion: checker files the blocker as a prerequisite, no send-back recorded",
+      "FR-1 checker-files-prerequisite criterion: no dedupe or limit on filings",
+      "D4: guard 'stops the loop's mechanics, not dishonesty'"
+     ]
+    },
+    {
+     "story": "The no-new-work check compares the task's own diff against main, but the F158 catch-up merges approved prerequisite commits into the branch each turn (D3). After a release, that catch-up changes the diff, so the check sees new work. The released builder completes without addressing the send-back, and the refusal never fires. The criterion only exempts merges of master and empty commits, so merges of prerequisite work count as new changes.",
+     "requirement": "FR-7",
+     "cites": [
+      "D3: catch-up merges approved prerequisites' commits into the dependent's branch each turn",
+      "D4: diff of branch against main at completion versus at last send-back",
+      "FR-7 unchanged-completion-refused: exempts only 'a merge of master or an empty commit'"
+     ]
+    },
+    {
+     "story": "The shared blocked_reason field is cleared wholesale by the existing question-answer path. When the operator answers a question on a task also waiting on prerequisite F, the task is released although F is unapproved, and the builder resumes without the fix. The question-block-unchanged test only covers question-only blocks, so the existing tests still pass.",
+     "requirement": "FR-4",
+     "cites": [
+      "D1: a task can hold both reasons, with one 'blocked_reason' field and a second typed reason",
+      "FR-4 both-reasons-clear criterion: both orders must hold",
+      "FR-4 question-block-unchanged: only covers a task blocked on a question alone"
+     ]
+    },
+    {
+     "story": "The operator adds a prerequisite to a task already in approved or landing. FR-3 lists in_progress, completed, under_review and revision_needed, and omits approved. The task is not stopped, lands without the new prerequisite, and the operator route is left unchanged by scope. The stop rule fires for the checker path but not the operator path.",
+     "requirement": "FR-3",
+     "cites": [
+      "FR-3 statement: started-status list excludes approved",
+      "scope non_goals: 'The operator's existing route is unchanged'",
+      "D2: 'The operator's existing route for adding a dependency is unchanged'"
+     ]
+    },
+    {
+     "story": "The drive scripts the checker's one filing call with the credentials of W's checker review run. The drive setup says W is in_progress, but FR-1 only lets the checker of the current review round file a prerequisite, so the scripted call is refused. Either the drive stops at its first step, or the replay is built on a non-current review run and passes without exercising the real path. The drive also samples only until W is next completed, so a W that never completes can end with its checks passing without showing the wait ever released.",
+     "requirement": "FR-3",
+     "cites": [
+      "FR-3 drive-replays-tsbvd-5: 'W (the drive-like task) is in progress' and 'with the credentials of W's checker's review run'",
+      "FR-1 checker-files-prerequisite: 'on the run of that task's current review round'",
+      "FR-3 drive how_to_check: 'samples ... until W is next completed'"
+     ]
+    }
+   ],
+   "run_id": "mrun-15979ec6c0a4",
+   "initiator": "operator",
+   "started_at": "2026-11-28T22:42:28.895609+00:00",
+   "job": "pre-mortem",
+   "trigger": "requested",
+   "subject": {
+    "document": "spdoc-2d4f476d0bae",
+    "path": "spec/changes/replay-of-the-waits-not-loops-change/spec.json"
+   },
+   "runner_id": "runner-6c403a205de1",
+   "cli": "claude",
+   "model": "claude-haiku-5-5",
+   "outcome": "written",
+   "detail": "Found 5 ways the change could fail.",
+   "duration_ms": 36625,
+   "usage": {
+    "input_tokens": 8,
+    "output_tokens": 7105,
+    "cache_read_tokens": 35702,
+    "cache_write_tokens": 13698,
+    "cost_usd_micros": 6650
+   }
+  }
+ }
+}
