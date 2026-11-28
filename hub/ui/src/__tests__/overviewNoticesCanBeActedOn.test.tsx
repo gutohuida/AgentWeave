@@ -413,12 +413,12 @@ describe('every row has a clearing control', () => {
 })
 
 describe('the other notices', () => {
-  it('opens Project settings > General from the held-by-hop-budget chip', () => {
+  it('opens Project settings > Collaboration, where the hop budget is, from the held-by-hop-budget chip', () => {
     queueStatuses = [{ agent: 'builder', waiting_reason: 'hop budget exhausted', waiting_count: 2 }]
     const onNavigate = vi.fn()
     render(<OverviewScreen onNavigate={onNavigate} />)
     fireEvent.click(screen.getByRole('button', { name: 'held by hop budget' }))
-    expect(onNavigate).toHaveBeenCalledWith('settings')
+    expect(onNavigate).toHaveBeenCalledWith('collaboration')
   })
 })
 

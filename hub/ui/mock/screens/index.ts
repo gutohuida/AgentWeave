@@ -10,6 +10,7 @@ const OverviewNext = React.lazy(() => import('./OverviewNext'))
 const OverviewBriefing = React.lazy(() => import('./OverviewBriefing'))
 const OverviewLanes = React.lazy(() => import('./OverviewLanes'))
 const OverviewLive = React.lazy(() => import('./OverviewLive'))
+const Needs = React.lazy(() => import('./Needs'))
 const Tasks = React.lazy(() => import('./Tasks'))
 const Spec = React.lazy(() => import('./Spec'))
 const SpecProcess = React.lazy(() => import('./SpecProcess'))
@@ -88,7 +89,7 @@ export function screenFor(route: MockRoute): ScreenComponent {
     case 'app-settings':
       return AppSettings
     case 'tab':
-      return { overview: Overview, tasks: Tasks, spec: Spec, vault: Vault, jobs: Jobs, activity: Activity, dashboards: Dashboards, thread: Thread, checkpoints: Checkpoints, profiles: Profiles }[route.tab]
+      return { overview: Overview, tasks: Tasks, spec: Spec, vault: Vault, jobs: Jobs, activity: Activity, dashboards: Dashboards, thread: Thread, checkpoints: Checkpoints, profiles: Profiles, needs: Needs }[route.tab]
   }
 }
 
@@ -103,6 +104,7 @@ export const SCREENS: Array<{ id: string; label: string; route: MockRoute }> = [
   { id: 'overview-briefing-quiet', label: 'Overview B, briefing: quiet', route: { kind: 'overview-briefing', state: 'quiet' } },
   { id: 'overview-live', label: 'Overview, live: tabs and the wired Dashboard', route: { kind: 'overview-live', state: 'busy' } },
   { id: 'overview-live-quiet', label: 'Overview, live: quiet', route: { kind: 'overview-live', state: 'quiet' } },
+  { id: 'needs', label: 'Needs you: every kind, with Dismiss', route: { kind: 'tab', tab: 'needs' } },
   { id: 'overview-live-trouble', label: 'Overview, live: trouble', route: { kind: 'overview-live', state: 'trouble' } },
   { id: 'overview-briefing-trouble', label: 'Overview B, briefing: trouble', route: { kind: 'overview-briefing', state: 'trouble' } },
   { id: 'overview-lanes', label: 'Overview C, team lanes', route: { kind: 'overview-lanes', state: 'busy' } },

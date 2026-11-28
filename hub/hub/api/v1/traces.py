@@ -240,7 +240,7 @@ class TraceSettingsUpdate(RequestModel):
 
 async def _settings_body(session: AsyncSession, project_id: str) -> dict:
     row = await session.get(TraceSettings, project_id)
-    counts = await traces.trace_counts(session, project_id)
+    counts = traces.cached_trace_counts(project_id)
     return {
         "otlp_endpoint": row.otlp_endpoint if row else None,
         "otlp_header_names": sorted((row.otlp_headers or {}).keys()) if row else [],

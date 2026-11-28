@@ -4,7 +4,7 @@ import { LoadingThread } from '@/components/common/LoadingThread'
 import { toast } from '@/lib/toast'
 import { useConfigStore } from '@/store/configStore'
 import { BACKGROUND_READ_DELAY_MS, useAfterDelay } from '@/hooks/useAfterDelay'
-import { useProjectEvidence, useSpecDocumentRename, useSpecEvents } from '@/api/spec'
+import { useEvidenceTotal, useSpecDocumentRename, useSpecEvents } from '@/api/spec'
 import type { LoopSummary } from '@/api/loops'
 import { useCorpusState } from '@/api/corpusStart'
 import { readableApiError } from '@/api/client'
@@ -51,7 +51,7 @@ const NEW_CHANGE_HINT = { title: 'Start a change from a thread', description: "O
 export function SpecPage({ document: openDocument, anchor, onOpenDocument, onOpenTasks, onOpenLoop, onOpenEvidence, evidenceOpen = false, children, onAddAgent }: SpecPageProps) {
   const list = useSpecListData()
   const later = useAfterDelay(BACKGROUND_READ_DELAY_MS)
-  const { data: evidence, isError: evidenceError } = useProjectEvidence(!!onOpenEvidence && later)
+  const { data: evidence, isError: evidenceError } = useEvidenceTotal(!!onOpenEvidence && later)
   useSpecEvents()
   /* The agent renames the document it is exploring, so the open path can move under this screen. */
   useSpecDocumentRename(openDocument, onOpenDocument)
@@ -130,7 +130,7 @@ export function SpecPage({ document: openDocument, anchor, onOpenDocument, onOpe
     <SpecListFooter
       onOpenEvidence={onOpenEvidence}
       evidenceOpen={evidenceOpen}
-      evidenceCount={evidence?.evidence?.length ?? null}
+      evidenceCount={evidence?.total ?? null}
       evidenceError={evidenceError}
       currentPath={openDocument ?? null}
       onSelect={(path) => onOpenDocument(path)}

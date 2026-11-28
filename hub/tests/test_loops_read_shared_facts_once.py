@@ -15,6 +15,7 @@ Two halves, the requirement's two:
   replaces, including an agent whose newest row is uninformative.
 """
 
+import contextvars
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -159,11 +160,17 @@ async def _seed(app, auth_headers, add_agent, bind_runner):
         await db.commit()
 
 
+_IN_REQUEST = contextvars.ContextVar("in_request", default=False)
+
+
 def _count_statements():
     statements: list = []
 
+    # Only this test's own task: a background task another test left running in the
+    # worker would otherwise be counted (CI saw 42 for a board of 25).
     def _capture(conn, cursor, statement, parameters, context, executemany):  # noqa: ANN001
-        statements.append(statement)
+        if _IN_REQUEST.get():
+            statements.append(statement)
 
     return statements, _capture
 
@@ -174,11 +181,14 @@ async def test_the_board_stays_within_25_statements(app, auth_headers, add_agent
     for route in ("loops", "jobs"):
         statements, capture = _count_statements()
         event.listen(engine.sync_engine, "before_cursor_execute", capture)
+        token = _IN_REQUEST.set(True)
         try:
             response = await app.get(f"{BASE}/{route}", headers=auth_headers)
         finally:
+            _IN_REQUEST.reset(token)
             event.remove(engine.sync_engine, "before_cursor_execute", capture)
         assert response.status_code == 200, response.text
+        assert statements, f"{route}: the counter saw no statement"
         assert len(response.json()) == len(LOOPS)
         assert len(statements) <= 25, (route, len(statements))
 

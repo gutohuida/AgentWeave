@@ -423,8 +423,8 @@ async def test_a_removed_artifact_leaves_its_record(app, auth_headers, builder, 
         await requirement_evidence.mark_artifact_removed(session, row)
         await session.commit()
 
-    listed = await app.get(f"{BASE}/spec/evidence", headers=auth_headers)
-    entry = listed.json()["evidence"][0]
+    listed = await app.get(f"{BASE}/spec/evidence/{recorded.json()['id']}", headers=auth_headers)
+    entry = listed.json()
     assert entry["artifact_removed"] is True
     assert entry["locator"] == "evidence/FR-1/run.txt"
 

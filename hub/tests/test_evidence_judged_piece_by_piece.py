@@ -179,7 +179,12 @@ async def listed(app, headers, task, review_state=None, *, agent=False):
     params = {"review_state": review_state} if review_state else None
     response = await app.get(url, params=params, headers=headers)
     assert response.status_code == 200, response.text
-    return [row for row in response.json()["evidence"] if row["task_id"] == task]
+    rows = [row for row in response.json()["evidence"] if row["task_id"] == task]
+    if agent:
+        return rows
+    # The operator's list is summaries; a piece's review is read from its own route.
+    full = [await app.get(f"{BASE}/spec/evidence/{row['id']}", headers=headers) for row in rows]
+    return [one.json() for one in full]
 
 
 async def status_of(task_id):

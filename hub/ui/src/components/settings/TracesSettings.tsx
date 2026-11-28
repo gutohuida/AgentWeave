@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch'
 import type { TraceSettings, TraceSettingsInput } from '@/api/traces'
 import { parseHeaderLines } from '@/components/environment/traceHeaders'
 import { formatCount, formatDateTime } from '@/lib/format'
+import { hubDate } from '@/lib/hubTime'
 import { CommittedInput } from './CommittedInput'
 import { wholeNumber } from './settingsOptions'
 
@@ -107,13 +108,20 @@ export function TracesSettings({
       <SettingsGroup title="Kept here">
         <SettingsRow
           label="Recorded"
-          description={settings.oldest_trace_at ? `Oldest from ${formatDateTime(settings.oldest_trace_at, now)}.` : 'Nothing recorded yet.'}
+          description={settings.oldest_trace_at ? `Oldest from ${formatDateTime(settings.oldest_trace_at, now)}.` : settings.counts_at === null ? '' : 'Nothing recorded yet.'}
           control={
             <span className="aw-row-value" data-testid="trace-counts">
-              {plural(settings.trace_count, 'trace')} · {plural(settings.span_count, 'span')}
+              {settings.trace_count === null || settings.span_count === null
+                ? 'counting…'
+                : `${plural(settings.trace_count, 'trace')} · ${plural(settings.span_count, 'span')}`}
             </span>
           }
         >
+          <p className="aw-row-note" data-testid="trace-counted">
+            {settings.counts_at === null
+              ? 'counting…'
+              : `counted ${hubDate(settings.counts_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`}
+          </p>
           {settings.dropped_spans > 0 ? (
             <p className="aw-row-note" data-tone="error" data-testid="trace-dropped">
               {plural(settings.dropped_spans, 'span')} could not be written since the Hub started.

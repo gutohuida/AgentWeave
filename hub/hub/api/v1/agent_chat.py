@@ -28,6 +28,7 @@ from ...auth import get_operator, get_project
 from ...checkpoint_cutover import handover_of
 from ...context_readings import context_reading_by_conversation
 from ...conversations import (
+    ARCHIVED_BY_OPERATOR,
     archivable,
     archive,
     backfill_titles,
@@ -883,7 +884,7 @@ async def archive_conversation(
     if obstruction is not None:
         raise HTTPException(status_code=409, detail=obstruction)
 
-    archive(conversation)
+    archive(conversation, by=ARCHIVED_BY_OPERATOR)
     await session.commit()
     await session.refresh(conversation)
     await _broadcast_conversation(project_id, conversation)

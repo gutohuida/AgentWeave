@@ -640,7 +640,10 @@ async def test_evidence_reports_the_work_it_describes(
 
     listed = await app.get(f"{BASE}/spec/evidence", headers=auth_headers)
     assert listed.status_code == 200, listed.text
-    footprint = listed.json()["evidence"][0]["footprint"]
+    one = listed.json()["evidence"][0]["id"]
+    footprint = (await app.get(f"{BASE}/spec/evidence/{one}", headers=auth_headers)).json()[
+        "footprint"
+    ]
     assert footprint["branch"] == "agentweave/builder"
     assert footprint["commit_sha"] == agent_commit
     assert footprint["reachable_from_main"] is False

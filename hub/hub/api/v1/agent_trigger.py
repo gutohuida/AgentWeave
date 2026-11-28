@@ -80,7 +80,7 @@ from ...conversations import (
     conversation_unavailable_reason,
     foreign_session_cli,
     get_conversation_by_id,
-    get_open_conversation,
+    get_deliverable_conversation,
     give_own_worktree_if_parallel,
     model_withheld_sentence,
     name_conversation,
@@ -1381,11 +1381,12 @@ async def _trigger_agent_directly(
     if folded_refusal:
         raise TriggerAgentError(status.HTTP_409_CONFLICT, folded_refusal, request_level=True)
 
-    conversation = await get_open_conversation(
+    conversation = await get_deliverable_conversation(
         session,
         project_id=project_id,
         agent=agent,
         conversation_id=conversation_id,
+        by="trigger",
     )
     if conversation is None:
         raise TriggerAgentError(
@@ -2814,11 +2815,12 @@ async def trigger_agent(
 
     conversation: Optional[Conversation] = None
     if body.conversation_id is not None:
-        conversation = await get_open_conversation(
+        conversation = await get_deliverable_conversation(
             session,
             project_id=project_id,
             agent=body.agent,
             conversation_id=body.conversation_id,
+            by="trigger",
         )
         if conversation is None:
             raise HTTPException(

@@ -34,6 +34,7 @@ from .conversations import (
     inherit_runtime_overrides,
     name_conversation,
     new_conversation,
+    sent_back_task_conversation,
     set_provider_session,
 )
 from .db.engine import async_session_factory
@@ -42,6 +43,7 @@ from .db.models import (
     Agent,
     AIJob,
     Checkpoint,
+    Conversation,
     InboundQueueEntry,
     JobRun,
     Loop,
@@ -1021,6 +1023,19 @@ async def _first_startable_candidate(
             continue
         return task, gated
     return None, gated
+
+
+async def _sent_back_thread(
+    session: AsyncSession, selection: "LoopSelection"
+) -> Optional[Conversation]:
+    """The conversation a sent-back task's builder last worked it in, reopened if the Hub archived
+    it (`sent_back_task_conversation`), or None for a fresh one: a review, or work not sent back."""
+    task = selection.task
+    if task is None or selection.is_review or task.status != "revision_needed":
+        return None
+    return await sent_back_task_conversation(
+        session, project_id=task.project_id, agent=selection.agent, task_id=task.id
+    )
 
 
 async def enter_selected_task(
@@ -4255,6 +4270,14 @@ def _briefing_completion_lines(task: Task, *, is_flow: bool) -> list[str]:
         " Nothing else moves it, and a turn that ends with the task unmoved leaves the next "
         "firing to claim the same task and ask somebody to do the same work again."
     )
+    if task.status == "revision_needed":
+        sentence += (
+            " It was sent back, so completing it with no change of its own is refused. If it "
+            "cannot proceed without other work, do not complete it unchanged: hand it to its "
+            f'checker naming the blocker with `update_task("{task.display_id}", '
+            'status="completed", blocker="<what blocks it>")` -- no check runs, and the checker '
+            "files that work as a prerequisite or sends it back."
+        )
     if is_flow:
         sentence += (
             " Record what whoever checks this work will need before you move it, with "
@@ -5308,6 +5331,9 @@ class JobScheduler:
                 )
                 content = f"{briefing}\n{job.message}"
 
+            if conversation is None and selection is not None:
+                # Work sent back is redone in the thread it was done in (FR-15).
+                conversation = await _sent_back_thread(session, selection)
             # Refused firings leave no conversation implying work happened. Resume lookup stays
             # above the refusal points so an existing conversation is still reused, but a new row
             # is created only once the firing is known to proceed.
@@ -5800,9 +5826,16 @@ class JobScheduler:
                 session, task, agent=agent, is_review=is_review, origin=ORIGIN_JOB, job_id=job.id
             )
 
-        conversation = new_conversation(project_id=job.project_id, agent=agent, origin="job")
-        session.add(conversation)
-        await inherit_runtime_overrides(session, conversation)
+        conversation = None
+        if not is_review and task.status == "revision_needed":
+            # Work sent back is redone in the thread it was done in (FR-15).
+            conversation = await sent_back_task_conversation(
+                session, project_id=job.project_id, agent=agent, task_id=task.id
+            )
+        if conversation is None:
+            conversation = new_conversation(project_id=job.project_id, agent=agent, origin="job")
+            session.add(conversation)
+            await inherit_runtime_overrides(session, conversation)
         turn = await earlier_turns_on_task(session, task.id, is_review) + 1
         name_conversation(
             conversation, job_conversation_title(job.name, agent, task, is_review, turn)

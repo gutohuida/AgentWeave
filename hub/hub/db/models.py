@@ -668,6 +668,10 @@ class Conversation(Base):
         UTCDateTime(), default=_now, onupdate=_now, nullable=False
     )
     archived_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    # Who archived it (migration `0195`): `operator` from the archive route, `hub` from the archive
+    # sweep (`conversation_archive`), NULL for one archived before the column or by a cutover or an
+    # agent's removal. Only a `hub` one is reopened when input comes back to it (FR-15).
+    archived_by: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
 
     project: Mapped["Project"] = relationship(back_populates="conversations")
 
@@ -690,6 +694,14 @@ class Conversation(Base):
             "agent",
             "provider_session_id",
             unique=True,
+        ),
+        # Migration 0196 (`screens-stop-repeating-work-on-every-read`, FR-13): the conversations
+        # started from a checkpoint, which `operator_thread_ids` reads on every conversations list.
+        Index(
+            "ix_conversations_project_started_from_checkpoint",
+            "project_id",
+            "id",
+            sqlite_where=text("started_from_checkpoint_id IS NOT NULL"),
         ),
     )
 
@@ -860,6 +872,18 @@ class InboundQueueEntry(Base):
         ),
         Index("ix_inbound_queue_delivered_run", "delivered_in_run_id"),
         Index("ix_inbound_queue_conversation_state", "conversation_id", "state", "sequence"),
+        # Migration 0196 (`screens-stop-repeating-work-on-every-read`, FR-13): the conversations
+        # the operator wrote in, which `operator_thread_ids` reads on every conversations list.
+        # Covering and partial: without it the read walked every entry's row, content and all.
+        Index(
+            "ix_inbound_queue_operator_threads",
+            "project_id",
+            "conversation_id",
+            sqlite_where=text(
+                "origin_type = 'operator' AND task_id IS NULL AND review_task_id IS NULL "
+                "AND conversation_id IS NOT NULL"
+            ),
+        ),
     )
 
 
@@ -954,6 +978,22 @@ class Task(Base):
     # in_progress column rather than moving to one of its own (R3), this text is most of what tells
     # the operator the card is waiting on *them*.
     blocked_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # A second, typed reason a `blocked` task waits for: prerequisites added after it started
+    # (`a-task-that-cannot-move-waits-instead-of-being-rebuilt-and-re-reviewed`, D1). Set when the
+    # task stops, cleared when it leaves `blocked`; while set, the task is released only once every
+    # prerequisite is approved and no question parks it, and goes back to its builder (`assigned`).
+    waits_on_prerequisites: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
+    # A digest of the task's own changes against the main branch as of its last send-back, written
+    # by every send-back whoever made it; a completion whose own changes are still this is refused
+    # (`a-task-that-cannot-move-waits-instead-of-being-rebuilt-and-re-reviewed`, FR-4, D4). Null:
+    # never sent back, or no repository to measure -- never refused.
+    send_back_changes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # The blocker a builder named when it handed unchanged work to its checker (FR-7): the work
+    # reaches review with no check run while this is set. Cleared by any move but into
+    # `completed` or `under_review`.
+    handover_blocker: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # Which workspace scheme this task's writing turns execute in: `task` (its own worktree on
     # `agentweave/task/<id>`, the scheme this product now uses) or `agent` (the shared per-agent
     # checkout, kept for tasks that already had work on one when per-task worktrees shipped).
@@ -1362,6 +1402,46 @@ class EventLog(Base):
             text("json_extract(data, '$.session_id')"),
             "timestamp",
             sqlite_where=text("event_type = 'context_warning'"),
+        ),
+        # Migration 0194 (`screens-stop-repeating-work-on-every-read`, FR-5): the data fields the
+        # retrospective, pre-mortem and task-stage reads filter by, each partial on its event type.
+        # Queries name them through `event_log_lookups`, whose expressions are these literally.
+        Index(
+            "ix_event_logs_data_fired_job_document",
+            "project_id",
+            text("json_extract(data, '$.job')"),
+            text("json_extract(data, '$.subject.document')"),
+            "timestamp",
+            sqlite_where=text("event_type = 'manager_job_fired'"),
+        ),
+        # A job's firings newest first (`manager.list_firings`), in the index's own order.
+        Index(
+            "ix_event_logs_data_fired_job_ts",
+            "project_id",
+            text("json_extract(data, '$.job')"),
+            "timestamp",
+            sqlite_where=text("event_type = 'manager_job_fired'"),
+        ),
+        Index(
+            "ix_event_logs_data_pre_mortem_answer_document",
+            "project_id",
+            text("json_extract(data, '$.document')"),
+            "timestamp",
+            sqlite_where=text("event_type = 'pre_mortem_answered'"),
+        ),
+        Index(
+            "ix_event_logs_data_unstaffed_task",
+            "project_id",
+            text("json_extract(data, '$.task_id')"),
+            "timestamp",
+            sqlite_where=text("event_type = 'review_unstaffed'"),
+        ),
+        Index(
+            "ix_event_logs_data_send_back_held_task",
+            "project_id",
+            text("json_extract(data, '$.task_id')"),
+            "timestamp",
+            sqlite_where=text("event_type = 'send_back_held'"),
         ),
     )
 
@@ -2464,6 +2544,15 @@ class Checkpoint(Base):
             "ix_checkpoints_one_handover_per_conversation",
             "conversation_id",
             unique=True,
+            sqlite_where=text("cut_over_to_conversation_id IS NOT NULL"),
+        ),
+        # Migration 0196 (FR-13): the project's cut-over chain, read on every conversations list.
+        # Covering, so the read never touches the checkpoint bodies.
+        Index(
+            "ix_checkpoints_project_cutovers",
+            "project_id",
+            "conversation_id",
+            "cut_over_to_conversation_id",
             sqlite_where=text("cut_over_to_conversation_id IS NOT NULL"),
         ),
     )

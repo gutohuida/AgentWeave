@@ -4,12 +4,11 @@ import userEvent from '@testing-library/user-event'
 import { EvidenceBrowser } from '@/components/evidence/EvidenceBrowser'
 import { EvidenceLink } from '@/components/evidence/EvidenceLink'
 import { useConfigStore } from '@/store/configStore'
-import type { EvidencePiece } from '@/api/spec'
+import type { EvidencePiece, EvidenceSummary } from '@/api/spec'
 
 /**
- * The evidence browser (slice evidence-browser). `EVIDENCE` is in the order `GET /spec/evidence`
- * returns — oldest first — and the browser deliberately shows newest first, so a renderer that
- * kept the route's order, or sorted by something else, fails the ordering test (CLAUDE.md: a
+ * The evidence browser (slice evidence-browser). `GET /spec/evidence` returns newest first and the
+ * mock serves summaries in that order, so a renderer that re-sorted fails the ordering test (CLAUDE.md: a
  * consumer's test uses the route's real order).
  *
  * Two documents each have an `FR-1`: the reason links focus a requirement by its durable id.
@@ -58,13 +57,62 @@ const EVIDENCE: EvidencePiece[] = [
   }),
 ]
 
+/** What the route returns: newest first, as summaries. */
+function summaries(pieces: EvidencePiece[]): EvidenceSummary[] {
+  return [...pieces]
+    .sort((x, y) => y.produced_at.localeCompare(x.produced_at))
+    .map((p) => ({
+      id: p.id,
+      requirement_id: p.requirement_id,
+      identifier: p.requirement?.identifier ?? null,
+      document: p.requirement?.document?.path ?? null,
+      kind: p.kind,
+      summary: p.summary,
+      actor_kind: p.actor_kind,
+      actor: p.actor,
+      review_state: p.review_state,
+      produced_at: p.produced_at,
+      task_id: p.task_id,
+      for_current_wording: p.for_current_wording,
+    }))
+}
+
 let served: EvidencePiece[] = EVIDENCE
+let moreAvailable = false
+const fetchNextPage = vi.fn()
+const pageCalls: Array<string | null> = []
+const focusCalls: Array<{ task?: string; requirement?: string }> = []
+const detailCalls: Array<{ id: string; enabled: boolean }> = []
 
 vi.mock('@/api/spec', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/spec')>()
   return {
     ...actual,
-    useProjectEvidence: () => ({ data: { evidence: served }, isLoading: false, isError: false }),
+    useEvidencePages: (
+      document: string | null,
+      _enabled?: boolean,
+      focus: { task?: string; requirement?: string } = {},
+    ) => {
+      pageCalls.push(document)
+      focusCalls.push(focus)
+      const rows = (document ? served.filter((p) => p.requirement?.document?.path === document) : served)
+        .filter((p) => !focus.task || p.task_id === focus.task)
+        .filter((p) => !focus.requirement || p.requirement_id === focus.requirement)
+      return {
+        data: { pages: [{ evidence: summaries(rows), next_before: null, total: rows.length }] },
+        isLoading: false,
+        isError: false,
+        hasNextPage: moreAvailable,
+        fetchNextPage,
+        isFetchingNextPage: false,
+      }
+    },
+    useEvidenceDetail: (id: string, enabled: boolean) => {
+      detailCalls.push({ id, enabled })
+      const found = served.find((p) => p.id === id)
+      return { data: enabled ? found : undefined, isError: false }
+    },
+    useSpecList: () => ({ data: { specs: [WATCH, TAGS] } }),
     useEvidenceReviews: () => ({ data: { reviews: [] }, isError: false }),
     useEvidenceDiff: () => ({ data: undefined, isLoading: false, isError: false }),
   }
@@ -110,6 +158,25 @@ describe('EvidenceBrowser', () => {
     expect(rowIds()).toEqual(['ev-3', 'ev-1', 'ev-2'])
   })
 
+  it('filters by spec document, asks for more, and reads a piece in full only when opened', async () => {
+    moreAvailable = true
+    try {
+      browse()
+      expect(detailCalls.every((c) => !c.enabled)).toBe(true)
+      await userEvent.selectOptions(screen.getByTestId('evidence-document'), TAGS.path)
+      expect(pageCalls[pageCalls.length - 1]).toBe(TAGS.path)
+      expect(rowIds()).toEqual(['ev-2'])
+      await userEvent.click(screen.getByTestId('evidence-more'))
+      expect(fetchNextPage).toHaveBeenCalledTimes(1)
+      detailCalls.length = 0
+      await userEvent.click(screen.getByTestId('evidence-row-toggle-ev-2'))
+      expect(detailCalls.some((c) => c.id === 'ev-2' && c.enabled)).toBe(true)
+      expect(screen.getByText('npm run tags')).toBeTruthy()
+    } finally {
+      moreAvailable = false
+    }
+  })
+
   it('counts and filters by state', async () => {
     browse()
     expect(screen.getByTestId('evidence-filter-all').textContent).toContain('3')
@@ -151,6 +218,12 @@ describe('EvidenceBrowser', () => {
     expect(onFocus).toHaveBeenCalledWith(null)
   })
 
+  it('a focus is asked of the route, so a piece older than the loaded pages is reachable', () => {
+    focusCalls.length = 0
+    browse('task-b')
+    expect(focusCalls[focusCalls.length - 1]).toEqual({ task: 'task-b', requirement: undefined })
+  })
+
   it('a task focus narrows to the task and groups by task', () => {
     browse('task-b')
     expect(rowIds()).toEqual(['ev-2'])
@@ -158,9 +231,9 @@ describe('EvidenceBrowser', () => {
     expect(screen.getByTestId('evidence-group-task-b')).toBeTruthy()
   })
 
-  it('searches commands and filters by agent', async () => {
+  it('searches summaries and filters by agent', async () => {
     browse()
-    await userEvent.type(screen.getByTestId('evidence-search'), 'npm run')
+    await userEvent.type(screen.getByTestId('evidence-search'), 'tag list')
     expect(rowIds()).toEqual(['ev-2'])
     await userEvent.clear(screen.getByTestId('evidence-search'))
     await userEvent.selectOptions(screen.getByTestId('evidence-agent'), 'Builder')

@@ -37,7 +37,7 @@ ALEMBIC_INI = Path(__file__).parent.parent / "hub" / "alembic.ini"
 # The revision `alembic upgrade head` must land on. Named once so the assertion and its failure
 # message cannot disagree — they did, for two head bumps, telling anyone debugging a failure to go
 # read the wrong migration.
-HEAD_REVISION = "0191"
+HEAD_REVISION = "0196"
 
 
 # ---------------------------------------------------------------------------
@@ -3677,6 +3677,7 @@ def _database_at_0105(tmp_path, name: str) -> tuple:
     _run(_create_all_at(db_url))
     with sqlite3.connect(db_file) as conn:
         conn.execute("DROP INDEX ix_checkpoints_one_handover_per_conversation")
+        conn.execute("DROP INDEX ix_checkpoints_project_cutovers")  # 0196's, over the column
         conn.execute("ALTER TABLE checkpoints DROP COLUMN cut_over_to_conversation_id")
         conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
         conn.execute("INSERT INTO alembic_version (version_num) VALUES ('0105')")
@@ -6230,3 +6231,108 @@ def test_migration_0185_adds_and_drops_only_the_confirmations_table(tmp_path) ->
             "run_id",
             "created_at",
         } <= columns
+
+
+_EVENT_LOG_DATA_INDEXES = (
+    "ix_event_logs_data_fired_job_document",
+    "ix_event_logs_data_fired_job_ts",
+    "ix_event_logs_data_pre_mortem_answer_document",
+    "ix_event_logs_data_unstaffed_task",
+    "ix_event_logs_data_send_back_held_task",
+)
+
+
+def _event_log_index_sql(db_file) -> dict:
+    with sqlite3.connect(db_file) as conn:
+        return {
+            name: " ".join(sql.split()).lower()
+            for name, sql in conn.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'event_logs'"
+            )
+            if sql
+        }
+
+
+def test_migration_0194_indexes_the_event_log_fields_as_the_models_declare(tmp_path) -> None:
+    """`screens-stop-repeating-work-on-every-read` FR-5: 0194 builds the five partial expression
+    indexes exactly as `create_all` does (SQLite matches an expression index only against the
+    identical expression), the downgrade drops only those five, and upgrading again restores
+    them."""
+    migrated = tmp_path / "migrated.db"
+    _run_alembic_with(f"sqlite+aiosqlite:///{migrated}")
+    built = tmp_path / "built.db"
+    _run(_create_all_at(f"sqlite+aiosqlite:///{built}"))
+
+    from_migration = _event_log_index_sql(migrated)
+    from_models = _event_log_index_sql(built)
+    for name in _EVENT_LOG_DATA_INDEXES:
+        assert name in from_migration, name
+        assert from_migration[name] == from_models[name], name
+        assert "where event_type = '" in from_migration[name], name
+
+    db_url = f"sqlite+aiosqlite:///{migrated}"
+    _downgrade_to(db_url, "0193")
+    after_downgrade = _event_log_index_sql(migrated)
+    assert not set(_EVENT_LOG_DATA_INDEXES) & set(after_downgrade)
+    assert set(after_downgrade) == set(from_migration) - set(_EVENT_LOG_DATA_INDEXES)
+
+    _upgrade_to(db_url, "0194")
+    assert _event_log_index_sql(migrated) == from_migration
+
+
+def test_migration_0195_adds_conversations_archived_by_and_drops_it_on_downgrade(tmp_path) -> None:
+    """`screens-stop-repeating-work-on-every-read` FR-11/FR-15: 0195 adds the nullable
+    `conversations.archived_by`, an archived row survives the round trip, and the downgrade drops
+    only that column."""
+    path = tmp_path / "archived_by.db"
+    db_url = f"sqlite+aiosqlite:///{path}"
+    _run_alembic_with(db_url)
+    _downgrade_to(db_url, "0194")
+    with sqlite3.connect(path) as conn:
+        before = {row[1] for row in conn.execute("PRAGMA table_info(conversations)")}
+        assert "archived_by" not in before
+        conn.execute(
+            "INSERT INTO conversations (id, project_id, agent, lifecycle, origin, "
+            "title_set_by_operator, own_worktree, created_at, updated_at, archived_at) VALUES "
+            "('conv-0195', 'proj-0195', 'a', 'archived', 'job', 0, 0, '2026-11-28', "
+            "'2026-11-28', '2026-11-28')"
+        )
+
+    _upgrade_to(db_url, "0195")
+    with sqlite3.connect(path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(conversations)")}
+        assert columns == before | {"archived_by"}
+        assert conn.execute(
+            "SELECT lifecycle, archived_by FROM conversations WHERE id = 'conv-0195'"
+        ).fetchone() == ("archived", None)
+
+    _downgrade_to(db_url, "0194")
+    with sqlite3.connect(path) as conn:
+        assert {row[1] for row in conn.execute("PRAGMA table_info(conversations)")} == before
+
+
+def test_migration_0196_indexes_the_conversation_list_reads_and_drops_them_on_downgrade(
+    tmp_path,
+) -> None:
+    """`screens-stop-repeating-work-on-every-read` FR-13: 0196 adds the three partial indexes
+    `operator_thread_ids` reads through, and the downgrade drops exactly those."""
+    path = tmp_path / "conversation_list.db"
+    db_url = f"sqlite+aiosqlite:///{path}"
+    names = {
+        "ix_inbound_queue_operator_threads",
+        "ix_checkpoints_project_cutovers",
+        "ix_conversations_project_started_from_checkpoint",
+    }
+
+    def indexes() -> set:
+        with sqlite3.connect(path) as conn:
+            return {
+                row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+            }
+
+    _run_alembic_with(db_url)
+    assert names <= indexes()
+    _downgrade_to(db_url, "0195")
+    assert not names & indexes()
+    _upgrade_to(db_url, "0196")
+    assert names <= indexes()

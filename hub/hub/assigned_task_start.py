@@ -159,7 +159,12 @@ async def _queue(
     *new_holder* is the operator giving the task to somebody (F1114), who has decided it starts:
     the rule's "once per entry into `assigned`" does not hold them back, and sent-back work and a
     flow that has ended have nothing else that would brief the holder."""
-    from .conversations import inherit_runtime_overrides, name_conversation, new_conversation
+    from .conversations import (
+        inherit_runtime_overrides,
+        name_conversation,
+        new_conversation,
+        sent_back_task_conversation,
+    )
     from .db.engine import async_session_factory
     from .db.models import Run, Task
     from .inbound_queue import new_entry
@@ -180,14 +185,21 @@ async def _queue(
         if run is not None and run.agent:
             origin_agent = run.agent
             hop_depth = (run.turn_depth or 0) + 1
-        conversation = new_conversation(
-            project_id=task.project_id,
-            agent=task.assignee,
-            origin="peer" if origin_agent else "operator",
-        )
-        name_conversation(conversation, f"Task {task.display_id}: {task.title}"[:120])
-        session.add(conversation)
-        await inherit_runtime_overrides(session, conversation)
+        conversation = None
+        if task.status == "revision_needed":
+            # Work sent back is redone in the thread it was done in (FR-15).
+            conversation = await sent_back_task_conversation(
+                session, project_id=task.project_id, agent=task.assignee, task_id=task.id
+            )
+        if conversation is None:
+            conversation = new_conversation(
+                project_id=task.project_id,
+                agent=task.assignee,
+                origin="peer" if origin_agent else "operator",
+            )
+            name_conversation(conversation, f"Task {task.display_id}: {task.title}"[:120])
+            session.add(conversation)
+            await inherit_runtime_overrides(session, conversation)
         await session.flush()
         entry = new_entry(
             project_id=task.project_id,

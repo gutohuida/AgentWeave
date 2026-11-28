@@ -80,6 +80,7 @@ async def test_a_freshly_recorded_row_carries_no_review_yet(app, auth_headers, b
     listed = await app.get(f"{BASE}/spec/evidence", headers=auth_headers)
     assert listed.status_code == 200, listed.text
     [row] = listed.json()["evidence"]
+    row = (await app.get(f"{BASE}/spec/evidence/{row['id']}", headers=auth_headers)).json()
     assert row["latest_review"] is None
 
 
@@ -145,6 +146,7 @@ async def test_list_evidence_and_requirement_detail_carry_the_rejection_reason(
     listed = await app.get(f"{BASE}/spec/evidence", headers=auth_headers)
     assert listed.status_code == 200, listed.text
     [row] = listed.json()["evidence"]
+    row = (await app.get(f"{BASE}/spec/evidence/{row['id']}", headers=auth_headers)).json()
     assert row["review_state"] == "rejected"
     assert row["latest_review"]["reason"] == "tests never actually exercise FR-1"
 
@@ -177,6 +179,7 @@ async def test_a_later_acceptance_replaces_the_reason_shown(app, auth_headers, b
 
     listed = await app.get(f"{BASE}/spec/evidence", headers=auth_headers)
     [row] = listed.json()["evidence"]
+    row = (await app.get(f"{BASE}/spec/evidence/{row['id']}", headers=auth_headers)).json()
     assert row["review_state"] == "accepted"
     assert row["latest_review"]["decision"] == "accepted"
     assert row["latest_review"]["reason"] == "fixed and re-checked"

@@ -186,6 +186,8 @@ async def test_both_records_are_returned_each_attributed(app, auth_headers, auth
         rows = listed.json()
         rows = rows["evidence"] if isinstance(rows, dict) else rows
         [view] = [row for row in rows if row["id"] == evidence]
+        if "author_record" not in view:  # the operator's list is summaries; read the piece
+            view = (await app.get(f"{BASE}/spec/evidence/{evidence}", headers=headers)).json()
         assert view["author_record"] == {
             "actor_kind": "agent",
             "actor": "author",

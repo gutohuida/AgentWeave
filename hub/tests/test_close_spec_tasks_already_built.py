@@ -178,7 +178,10 @@ async def test_evidence_awaits_review(
 
     listed = await app.get(f"{BASE}/spec/evidence", params={"document": PATH}, headers=auth_headers)
     assert listed.status_code == 200, listed.text
-    rows = listed.json()["evidence"]
+    rows = [
+        (await app.get(f"{BASE}/spec/evidence/{row['id']}", headers=auth_headers)).json()
+        for row in listed.json()["evidence"]
+    ]
     by_identifier = {row["requirement"]["identifier"]: row for row in rows}
     assert sorted(by_identifier) == ["FR-1", "FR-2", "FR-3", "FR-4"], rows
     for row in rows:

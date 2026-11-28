@@ -57,7 +57,12 @@ async def ready(app, auth_headers, builder, tmp_path):
 async def listed(app, auth_headers):
     response = await app.get(f"{BASE}/spec/evidence", headers=auth_headers)
     assert response.status_code == 200, response.text
-    return {row["id"]: row for row in response.json()["evidence"]}
+    rows = {}
+    for summary in response.json()["evidence"]:
+        # The list is summaries; the proof is read from the piece's own route.
+        one = await app.get(f"{BASE}/spec/evidence/{summary['id']}", headers=auth_headers)
+        rows[summary["id"]] = one.json()
+    return rows
 
 
 async def record(app, builder, **extra):

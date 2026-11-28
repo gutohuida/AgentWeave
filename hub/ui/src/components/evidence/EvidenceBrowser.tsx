@@ -5,9 +5,12 @@ import { Expander } from '@/components/common/Expander'
 import { EvidenceProof, EvidenceReviews } from '@/components/evidence/EvidenceProof'
 import {
   forEarlierWording,
+  useEvidenceDetail,
+  useEvidencePages,
   useEvidenceReviews,
-  useProjectEvidence,
+  useSpecList,
   type EvidencePiece,
+  type EvidenceSummary,
 } from '@/api/spec'
 import { useTasks } from '@/api/tasks'
 import { evidenceTone, statusTone } from '@/lib/storyTones'
@@ -23,6 +26,35 @@ import { LoadingThread } from '@/components/common/LoadingThread'
  * group by requirement or by task, and open any piece into its proof. `focus` (a task id or a
  * requirement identifier, from the URL) narrows it to what a link elsewhere meant.
  */
+
+/** A list row as the piece the rows draw: what the page carries, and the rest once it is opened. */
+function fromSummary(row: EvidenceSummary, titles: Map<string, string>): EvidencePiece {
+  return {
+    id: row.id,
+    summary: row.summary,
+    kind: row.kind,
+    locator: null,
+    actor_kind: row.actor_kind,
+    actor: row.actor,
+    run_id: null,
+    task_id: row.task_id,
+    review_state: row.review_state,
+    for_current_wording: row.for_current_wording,
+    latest_review: null,
+    produced_at: row.produced_at,
+    footprint: null,
+    requirement_id: row.requirement_id ?? undefined,
+    requirement: row.identifier
+      ? {
+          identifier: row.identifier,
+          statement: null,
+          document: row.document
+            ? { path: row.document, title: titles.get(row.document) ?? row.document }
+            : null,
+        }
+      : null,
+  }
+}
 
 type StateFilter = 'all' | 'awaiting' | 'accepted' | 'rejected' | 'held' | 'earlier'
 
@@ -79,6 +111,8 @@ function PieceRow({
 }) {
   const [open, setOpen] = useState(false)
   const history = useEvidenceReviews(piece.id, open)
+  const detail = useEvidenceDetail(piece.id, open)
+  const full = detail.data ?? piece
   const reviews = (history.data?.reviews ?? []).map((review) => ({
     decision: review.decision,
     actor_kind: review.actor_kind,
@@ -86,7 +120,7 @@ function PieceRow({
     reason: review.reason,
     at: review.created_at,
   }))
-  const latest = piece.latest_review
+  const latest = full.latest_review
   return (
     <li
       className="aw-evidence-row"
@@ -156,7 +190,13 @@ function PieceRow({
             <p className="aw-tl-meta">This piece’s review history could not be read.</p>
           ) : null}
           <EvidenceReviews reviews={reviews} />
-          <EvidenceProof piece={piece} open={open} />
+          {detail.isError ? (
+            <p className="aw-tl-meta">This piece’s proof could not be read.</p>
+          ) : detail.data ? (
+            <EvidenceProof piece={detail.data} open={open} />
+          ) : (
+            <LoadingThread label="Loading proof" />
+          )}
         </div>
       </Expander>
     </li>
@@ -172,7 +212,13 @@ export function EvidenceBrowser({
   onFocus: (focus: string | null) => void
   onOpenTask: (taskId: string) => void
 }) {
-  const { data, isLoading, isError } = useProjectEvidence()
+  const [documentFilter, setDocumentFilter] = useState('')
+  const { data: specList, isError: specsError } = useSpecList()
+  const { data, isLoading, isError, hasNextPage, fetchNextPage, isFetchingNextPage } =
+    useEvidencePages(documentFilter || null, true, {
+      task: focus?.startsWith('task-') ? focus : undefined,
+      requirement: focus?.startsWith('spreq-') ? focus : undefined,
+    })
   const { data: taskPage, error: tasksError } = useTasks()
   const [state, setState] = useState<StateFilter>('all')
   const [grouping, setGrouping] = useState<Grouping>(focus?.startsWith('task-') ? 'task' : 'requirement')
@@ -183,7 +229,15 @@ export function EvidenceBrowser({
     () => new Map((taskPage?.tasks ?? []).map((task) => [task.id, task])),
     [taskPage],
   )
-  const pieces = useMemo(() => data?.evidence ?? [], [data])
+  const documents = useMemo(
+    () => (specList?.specs ?? []).map((spec) => ({ path: spec.path, title: spec.title ?? spec.path })),
+    [specList],
+  )
+  const pieces = useMemo(() => {
+    const titles = new Map(documents.map((doc) => [doc.path, doc.title]))
+    return (data?.pages ?? []).flatMap((page) => page.evidence).map((row) => fromSummary(row, titles))
+  }, [data, documents])
+  const total = data?.pages[0]?.total ?? 0
   const agents = useMemo(
     () => [...new Set(pieces.map((p) => (p.actor_kind === 'operator' ? 'you' : p.actor)))].sort(),
     [pieces],
@@ -222,10 +276,10 @@ export function EvidenceBrowser({
     })
   }, [focused, state, agent, query])
   // Newest first within each group, groups ordered by their newest piece: what changed last reads
-  // first. The route returns oldest first; this view reverses it deliberately.
+  // first. The route returns newest first, which is the order kept.
   const groups = useMemo(() => {
     const byKey = new Map<string, EvidencePiece[]>()
-    for (const piece of [...visible].reverse()) {
+    for (const piece of visible) {
       const key = grouping === 'task' ? piece.task_id ?? '—' : requirementKey(piece)
       const list = byKey.get(key) ?? []
       list.push(piece)
@@ -299,6 +353,21 @@ export function EvidenceBrowser({
             />
           </label>
           <select
+            id="evidence-document"
+            aria-label="Filter by specification"
+            value={documentFilter}
+            onChange={(event) => setDocumentFilter(event.target.value)}
+            className="aw-select"
+            data-testid="evidence-document"
+          >
+            <option value="">Every specification</option>
+            {documents.map((doc) => (
+              <option key={doc.path} value={doc.path}>
+                {doc.title}
+              </option>
+            ))}
+          </select>
+          <select
             id="evidence-agent"
             aria-label="Filter by profile"
             value={agent}
@@ -332,6 +401,9 @@ export function EvidenceBrowser({
         </div>
       </div>
 
+      {specsError ? (
+        <p className="aw-tl-meta">Specification names could not be read, so the filter lists none.</p>
+      ) : null}
       {tasksError ? (
         <p className="aw-tl-meta">Task names could not be read, so tasks are shown by id.</p>
       ) : null}
@@ -347,6 +419,17 @@ export function EvidenceBrowser({
               ? 'No evidence yet. It appears here as profiles record what demonstrates each requirement.'
               : 'Nothing matches these filters.'}
           </p>
+          {hasNextPage ? (
+            <button
+              type="button"
+              className="aw-inline-link"
+              disabled={isFetchingNextPage}
+              onClick={() => void fetchNextPage()}
+              data-testid="evidence-more"
+            >
+              {isFetchingNextPage ? 'Loading…' : 'Show older evidence'}
+            </button>
+          ) : null}
         </div>
       ) : (
         <div className="grid gap-6">
@@ -401,6 +484,22 @@ export function EvidenceBrowser({
               </section>
             )
           })}
+          {hasNextPage ? (
+            <div className="grid gap-1 justify-items-start">
+              <span className="aw-tl-meta">
+                Showing {pieces.length} of {total}; counts and agents cover what is loaded
+              </span>
+              <button
+                type="button"
+                className="aw-inline-link"
+                disabled={isFetchingNextPage}
+                onClick={() => void fetchNextPage()}
+                data-testid="evidence-more"
+              >
+                {isFetchingNextPage ? 'Loading…' : 'Show older evidence'}
+              </button>
+            </div>
+          ) : null}
         </div>
       )}
     </div>

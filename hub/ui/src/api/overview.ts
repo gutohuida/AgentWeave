@@ -18,7 +18,8 @@ export type OverviewNeedKind =
   | 'reopening'
   | 'main_moved'
 
-export type OverviewTargetType = 'thread' | 'task' | 'build' | 'permission' | 'check' | 'setting' | 'spec'
+/** `none`: nothing to open, a stall with neither a task nor a thread (FR-4). */
+export type OverviewTargetType = 'thread' | 'task' | 'build' | 'permission' | 'check' | 'setting' | 'spec' | 'none'
 
 /** What an item opens: the thread, task, build, request, check or setting it is about. */
 export interface OverviewItemTarget {
@@ -34,7 +35,11 @@ export interface OverviewNeed {
   rank: number
   agent: string | null
   title: string
-  waiting_since: string
+  /** Null when the Hub does not know (a next-slice offer): shown as no time, never as a date. */
+  waiting_since: string | null
+  /** Whether the operator may close it without doing the work (FR-7). Absent from an older Hub,
+   *  which is read as not dismissable. */
+  dismissable?: boolean
   /** The verb the row offers: "Answer", "Review", "Try again". */
   action: string
   target: OverviewItemTarget

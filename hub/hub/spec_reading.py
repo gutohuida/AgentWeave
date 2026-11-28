@@ -21,6 +21,8 @@ that fails because a specification is unreadable has turned a missing convenienc
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import os
 import textwrap
@@ -37,6 +39,36 @@ from .project_workspace import ProjectWorkspace
 #: hand-written file, or one from a version predating the block. "Unknown" is not "empty", and a
 #: reader told a document has no requirements would draw the wrong conclusion from the right data.
 PAYLOAD_MISSING = "payload_missing"
+
+
+#: `{path: payload}` for the request being answered, or None outside one. A request that names
+#: the same document from several places (overview: builds, offers, roadmap slices) parses it once.
+_REQUEST_PAYLOADS: contextvars.ContextVar[Optional[Dict[str, Optional[Dict[str, Any]]]]] = (
+    contextvars.ContextVar("request_payloads", default=None)
+)
+
+
+@contextlib.contextmanager
+def request_payloads():
+    """Within the block, `read_payload_once` remembers each document it has read."""
+    token = _REQUEST_PAYLOADS.set({})
+    try:
+        yield
+    finally:
+        _REQUEST_PAYLOADS.reset(token)
+
+
+def read_payload_once(workspace: ProjectWorkspace, path: str) -> Optional[Dict[str, Any]]:
+    """`spec_documents.read_payload`, answered from the request's memo when it has the path.
+
+    Raises what `read_document` raises, as `read_payload` does."""
+    memo = _REQUEST_PAYLOADS.get()
+    if memo is not None and path in memo:
+        return memo[path]
+    payload = spec_documents.parse_stored(spec_documents.read_document(workspace, path))
+    if memo is not None:
+        memo[path] = payload
+    return payload
 
 
 async def payloads_for_documents(
@@ -69,12 +101,11 @@ def _read_payloads(
     payloads: Dict[str, Optional[Dict[str, Any]]] = {}
     for document_id, path in located:
         try:
-            content = spec_documents.read_document(workspace, path)
+            payloads[document_id] = read_payload_once(workspace, path)
         except Exception:
             # A path that no longer resolves, a directory that moved, a permission problem. The
             # wording is unavailable; that is all this means.
-            content = None
-        payloads[document_id] = spec_documents.parse_stored(content)
+            payloads[document_id] = None
     return payloads
 
 

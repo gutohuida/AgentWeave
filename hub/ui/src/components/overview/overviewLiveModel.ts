@@ -33,7 +33,7 @@ export interface OverviewOpeners {
   openConversation: (agent: string, conversationId: string) => void
   /** An item's own target: the thread, task, build, request, check or setting it is about. */
   openTarget: (target: OverviewItemTarget, agent: string | null) => void
-  /** A tile or a foot link. */
+  /** A section's or the foot's link (the tiles are figures, not links). */
   openPlace: (target: OverviewTarget) => void
 }
 
@@ -67,15 +67,16 @@ export function useOverviewOpeners(projectId: string, props: OverviewScreenProps
         return goTo(environmentDestination(projectId, resolveEnvironmentSection(target.id) ?? undefined))
       case 'spec':
         return goTo(projectDestination(projectId, 'spec', target.path ?? target.id))
+      case 'none':
+        // A stall with neither a task nor a thread: its row says why, and opens nothing (FR-4).
+        return
     }
   }
   const openPlace = (target: OverviewTarget) => {
     switch (target) {
       case 'needs':
-        return onNavigate('tasks')
-      case 'running':
-      case 'finished':
-        return onNavigate('activity')
+        // Everything waiting, at its own address (FR-1).
+        return goTo(projectDestination(projectId, 'needs'))
       case 'spend':
         return onNavigate('ledger')
       case 'main':

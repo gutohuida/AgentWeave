@@ -370,6 +370,10 @@ async def test_approval_with_checks_lands_the_evidence_the_verdict_accepts(
     task, evidence, work = await a_task_with_awaiting_evidence(app, auth_headers, builder, tmp_path)
     await _project([PASS])
     await under_review(app, auth_headers, task)
+    # The completion's own check run writes in the background; settle it before the approval, or
+    # its commit lands inside the PATCH's transaction and SQLite answers the upgrade "database is
+    # locked" at once (a 503 on hub-test-shard (3) at 675c364, green on the same code at ee8450f).
+    await project_checks.drain()
 
     try:
         approved = await app.patch(
