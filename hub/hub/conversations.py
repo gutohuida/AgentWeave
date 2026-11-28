@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Dict, Iterable, List, Optional, Set
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .db.models import (
@@ -271,6 +271,24 @@ async def get_open_conversation(
     return conversation
 
 
+async def get_deliverable_conversation(
+    db: AsyncSession, *, project_id: str, agent: str, conversation_id: str, by: str
+) -> Optional[Conversation]:
+    """`get_open_conversation` for a delivery naming the conversation: one the Hub archived is
+    reopened and answered too (FR-15). One the operator archived still answers None, so the caller
+    refuses it as before."""
+    conversation = await get_conversation_by_id(db, conversation_id)
+    if (
+        conversation is None
+        or conversation.project_id != project_id
+        or conversation.agent != agent
+        or not reachable_for_delivery(conversation)
+    ):
+        return None
+    await reopen_for_delivery(db, conversation, by=by)
+    return conversation
+
+
 async def conversation_unavailable_reason(
     db: AsyncSession, *, project_id: str, agent: str, conversation_id: str
 ) -> str:
@@ -310,6 +328,11 @@ async def latest_open_conversation(
     return result.scalar_one_or_none()
 
 
+def _deliverable():
+    """`reachable_for_delivery` as a WHERE clause."""
+    return or_(Conversation.lifecycle == "open", Conversation.archived_by == ARCHIVED_BY_HUB)
+
+
 async def peer_bound_conversation(
     db: AsyncSession,
     *,
@@ -326,7 +349,8 @@ async def peer_bound_conversation(
     — one stable thread per system sender, rather than falling back to recency.
 
     Filters on `open` and takes the newest: a binding whose thread the operator archived resolves
-    to the successor bound to the same sender, not to the archived one.
+    to the successor bound to the same sender, not to the archived one. A thread the Hub archived
+    counts as open (FR-15): the caller reopens it with `reopen_for_delivery` before delivering.
 
     Matched on the sender's *lineage*, not its bare id: a cutover mints the sender a new
     conversation id, and without this widening every message sent from a successor would fail to
@@ -338,7 +362,7 @@ async def peer_bound_conversation(
     conditions = [
         Conversation.project_id == project_id,
         Conversation.agent == recipient,
-        Conversation.lifecycle == "open",
+        _deliverable(),
     ]
     if sender_conversation_id:
         sender_lineage = (
@@ -384,7 +408,8 @@ async def reply_bound_conversation(
     thread, and a named conversation owned by neither address in this exchange is not treated as a
     reply target. Resolves to the newest **open** conversation in that named conversation's lineage
     (D3), not the named conversation itself, so a cutover on the recipient's side does not strand a
-    reply on an archived predecessor.
+    reply on an archived predecessor. One the Hub archived counts as open, as in
+    `peer_bound_conversation`.
 
     Called strictly after `peer_bound_conversation` and only on its miss (D1) — reverse resolution
     can only fire where the forward lookup would otherwise have minted, so every delivery that
@@ -404,7 +429,7 @@ async def reply_bound_conversation(
             Conversation.project_id == project_id,
             Conversation.agent == recipient,
             Conversation.lineage_id == named.lineage_id,
-            Conversation.lifecycle == "open",
+            _deliverable(),
         )
         .order_by(Conversation.sequence.desc())
         .limit(1)
@@ -552,7 +577,9 @@ async def conversation_attention(
             Question.conversation_id.in_(ids),
             Question.answered.is_(False),
             Question.wait_ended_at.is_(None),
-            Question.created_by_run_id.not_in(select(Run.id).where(Run.status != "running"))
+            # Correlated on the run's primary key rather than `NOT IN` every finished run, which
+            # built the project's whole run history into a temporary table on each read (FR-13).
+            ~exists().where(Run.id == Question.created_by_run_id, Run.status != "running")
             | Question.created_by_run_id.is_(None),
         ),
         select(PermissionRequest.conversation_id).where(
@@ -587,12 +614,14 @@ async def operator_thread_ids(db: AsyncSession, project_id: str) -> Set[str]:
     - a Message with sender "operator" (`schemas/messages.OPERATOR_SENDER`), whatever it names.
     - starting the conversation from a checkpoint (`checkpoint_start`): the operator chose to.
     """
+    # Each read below is shaped to a partial index of migration 0196 (FR-13), which SQLite uses
+    # only when the query names the index's condition literally: hence the literal `'operator'`.
     written: Set[str] = set()
     entries = await db.execute(
         select(InboundQueueEntry.conversation_id)
         .where(
             InboundQueueEntry.project_id == project_id,
-            InboundQueueEntry.origin_type == "operator",
+            InboundQueueEntry.origin_type == literal_column("'operator'"),
             InboundQueueEntry.task_id.is_(None),
             InboundQueueEntry.review_task_id.is_(None),
             InboundQueueEntry.conversation_id.is_not(None),
@@ -681,13 +710,82 @@ def _aware(moment: Optional[datetime]) -> Optional[datetime]:
     return moment
 
 
-def archive(conversation: Conversation) -> None:
-    """Mark a conversation archived. Callers check `archivable` first."""
+#: `Conversation.archived_by` (migration `0195`). NULL is neither: archived before the column, or by
+#: a cutover or an agent's removal, and treated as the operator's would be.
+ARCHIVED_BY_OPERATOR = "operator"
+ARCHIVED_BY_HUB = "hub"
+#: The event a delivery writes when it reopens a conversation the Hub archived (FR-15).
+REOPENED_FOR_DELIVERY = "conversation_reopened_for_delivery"
+
+
+def archive(conversation: Conversation, *, by: Optional[str] = None) -> None:
+    """Mark a conversation archived, recording who did. Callers check `archivable` first."""
     conversation.lifecycle = "archived"
     conversation.archived_at = datetime.now(timezone.utc)
+    conversation.archived_by = by
 
 
 def unarchive(conversation: Conversation) -> None:
     """Reopen an archived conversation. Always permitted — nothing is blocked by reopening."""
     conversation.lifecycle = "open"
     conversation.archived_at = None
+    conversation.archived_by = None
+
+
+def reachable_for_delivery(conversation: Conversation) -> bool:
+    """Whether a delivery may land in this conversation: open, or archived by the Hub (FR-15).
+
+    The Hub archives a conversation because it looked finished, not because anybody closed it, so
+    input that comes back to it is delivered there rather than starting without its history. One
+    the operator archived stays closed to deliveries, as before.
+    """
+    return conversation.lifecycle == "open" or conversation.archived_by == ARCHIVED_BY_HUB
+
+
+async def reopen_for_delivery(db: AsyncSession, conversation: Conversation, *, by: str) -> None:
+    """Reopen a Hub-archived conversation a delivery resolved to, and record it; a no-op on an open
+    one. *by* names the delivery (`trigger`, `peer_message`, `sent_back_task`). Staged in *db*'s
+    transaction, so a delivery that rolls back leaves it archived."""
+    if conversation.lifecycle == "open":
+        return
+    from .utils import persist_event
+
+    unarchive(conversation)
+    await persist_event(
+        db,
+        conversation.project_id,
+        REOPENED_FOR_DELIVERY,
+        {"conversation_id": conversation.id, "by": by},
+        agent=conversation.agent,
+        commit=False,
+    )
+
+
+async def sent_back_task_conversation(
+    db: AsyncSession, *, project_id: str, agent: str, task_id: str
+) -> Optional[Conversation]:
+    """The conversation *agent* last worked *task_id* in, for the turn that redoes it after a
+    send-back (FR-15): open, or archived by the Hub and reopened here. None when there is none, or
+    when the newest one was archived by the operator or cut over, and the turn opens a fresh one as
+    before.
+
+    Found by the agent's runs on the task, because approving a task releases the conversations
+    bound to it (`run_task_binding.release_conversations_bound_to`).
+    """
+    result = await db.execute(
+        select(Conversation)
+        .join(Run, Run.conversation_id == Conversation.id)
+        .where(
+            Conversation.project_id == project_id,
+            Conversation.agent == agent,
+            Run.task_id == task_id,
+            Run.agent == agent,
+        )
+        .order_by(Run.started_at.desc())
+        .limit(1)
+    )
+    conversation = result.scalars().first()
+    if conversation is None or not reachable_for_delivery(conversation):
+        return None
+    await reopen_for_delivery(db, conversation, by="sent_back_task")
+    return conversation

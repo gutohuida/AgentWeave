@@ -27,6 +27,7 @@ const settings = {
   exported_spans: 0,
   span_count: 3,
   trace_count: 2,
+  counts_at: '2026-11-28T14:05:00',
   oldest_trace_at: null,
   record_reads: false,
   spans_by_operation: {},
@@ -69,6 +70,20 @@ describe('Traces settings', () => {
     expect(screen.queryByRole('button', { name: /^save/i })).toBeNull()
     expect(document.querySelector('input[type=checkbox], input[type=date], select')).toBeNull()
     expect(fetchMock.mock.calls.map(([url]) => String(url)).some((url) => /\/traces\?/.test(url))).toBe(false)
+  })
+
+  it('says counting until the first count, then when it was counted', async () => {
+    const reply = (body: object) =>
+      fetchMock.mockImplementation(async () => ({ ok: true, status: 200, json: async () => body }))
+    reply({ ...settings, span_count: null, trace_count: null, counts_at: null, spans_by_operation: null })
+    const first = render(<TracesSection />, { wrapper })
+    expect(await screen.findByTestId('trace-counted')).toHaveTextContent('counting…')
+    expect(screen.getByTestId('trace-counts')).toHaveTextContent('counting…')
+    first.unmount()
+    reply(settings)
+    render(<TracesSection />, { wrapper })
+    await waitFor(() => expect(screen.getByTestId('trace-counted')).toHaveTextContent(/^counted \d\d:\d\d$/))
+    expect(screen.getByTestId('trace-counts')).toHaveTextContent('2 traces · 3 spans')
   })
 
   it('stores the retention when the field is left, and offers the default back once chosen', async () => {

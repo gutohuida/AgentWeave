@@ -33,6 +33,7 @@ import { TaskLanding } from '@/components/tasks/TaskLanding'
 import { PullRequestLine } from '@/components/spec/PullRequestLine'
 import { gateBodyOf, overrideOffered, type GateBody } from '@/components/tasks/gateRefusal'
 import { TaskIntegrationNote } from '@/components/tasks/TaskIntegrationNote'
+import { TaskStallNotice } from '@/components/stalls/TaskStallNotice'
 import { TaskStory } from '@/components/tasks/TaskStory'
 import { TaskWorkView } from '@/components/tasks/TaskViews'
 import { EvidenceLink } from '@/components/evidence/EvidenceLink'
@@ -662,6 +663,10 @@ export function TaskDetailDrawer({ task, onClose, onOpenRequirement, initialView
         {/* Where the failure is read is where it is acted on (F823): the card behind this panel
             carried the only Try again. Above both views, so Story and Details offer it alike. */}
         <TaskIntegrationNote taskId={task.id} status={task.status} />
+        {/* A stall on this task is said here with its remedies, so its Needs you row lands on it. */}
+        {task.status !== 'approved' && task.status !== 'rejected' ? (
+          <TaskStallNotice taskId={task.id} taskRef={task.readable_id} />
+        ) : null}
         {shownView === 'story' ? (
           <TaskStory taskId={task.id} />
         ) : shownView === 'work' ? (

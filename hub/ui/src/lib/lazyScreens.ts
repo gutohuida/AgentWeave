@@ -69,6 +69,8 @@ export function prefetchScreens(delayMs = 1500): void {
   if (prefetched) return
   prefetched = true
   const idle = (cb: () => void) => {
+    // A timer can outlive its page (a test's jsdom torn down mid-prefetch): stop quietly.
+    if (typeof window === 'undefined') return
     const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: object) => number })
       .requestIdleCallback
     if (ric) ric(cb, { timeout: 5000 })

@@ -12,6 +12,7 @@ import {
   threadCheckpointsDestination,
   threadDestination,
   topBarTabFor,
+  topBarTabsFor,
   type WorkspaceDestination,
 } from '@/lib/navigation'
 
@@ -114,8 +115,10 @@ describe('the top bar (FR-1)', () => {
     expect(TOP_BAR_TABS).toEqual(['overview', 'tasks', 'profiles', 'spec', 'vault', 'dashboards'])
   })
 
-  it('highlights Overview while the Chapters view is open', () => {
-    expect(topBarTabFor('thread')).toBe('overview')
+  it('draws and highlights Chapters only while the Chapters view is open', () => {
+    expect(topBarTabFor('thread')).toBe('thread')
+    expect(topBarTabsFor('thread')).toEqual(['overview', 'thread', 'tasks', 'profiles', 'spec', 'vault', 'dashboards'])
+    expect(topBarTabsFor('overview')).toEqual(TOP_BAR_TABS)
     expect(topBarTabFor('vault')).toBe('vault')
   })
 })

@@ -103,12 +103,15 @@ export interface TraceSettings {
   last_export_at: string | null
   last_error: string | null
   exported_spans: number
-  span_count: number
-  trace_count: number
+  /** Null until the Hub's first background count finishes (`counts_at` is null with them). */
+  span_count: number | null
+  trace_count: number | null
+  /** When the counts were taken; at most about a minute old. */
+  counts_at: string | null
   oldest_trace_at: string | null
   /** Record the operator's and runs' routine reads too (off: only what changed or failed). */
   record_reads: boolean
-  spans_by_operation: Record<string, number>
+  spans_by_operation: Record<string, number> | null
   /** Spans this Hub process could not write since it started. */
   dropped_spans: number
   /** Days of spans the Hub keeps; older ones are deleted on their own. */

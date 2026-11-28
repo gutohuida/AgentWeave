@@ -94,6 +94,12 @@ async def test_an_operator_move_pushes_the_new_stage_after_its_commit(app, auth_
 
 async def test_nothing_is_derived_while_nobody_listens(app, auth_headers, tmp_path, monkeypatch):
     await _completed_outside_a_flow(tmp_path)
+    # A push an earlier test left in flight in this worker must finish before we watch.
+    for _ in range(200):
+        if not task_stage_push._running and not task_stage_push._pending:
+            break
+        await asyncio.sleep(0.05)
+    task_stage_push._pending.clear()
     derived: List[Any] = []
 
     async def frame(*args, **kwargs):

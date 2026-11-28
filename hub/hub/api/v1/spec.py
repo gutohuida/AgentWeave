@@ -25,7 +25,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from pydantic import Field, StringConstraints
-from sqlalchemy import func, literal_column, or_, select
+from sqlalchemy import and_, func, literal_column, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -2260,6 +2260,10 @@ async def list_evidence(
     identifier: Optional[str] = Query(None),
     document: Optional[str] = Query(None),
     review_state: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    before: Optional[str] = Query(None),
+    task: Optional[str] = Query(None),
+    requirement: Optional[str] = Query(None),
     project: Tuple[str, str] = Depends(get_project),
     session: AsyncSession = Depends(get_session),
 ):
@@ -2273,28 +2277,157 @@ async def list_evidence(
             },
         )
     if identifier:
-        requirement = await _requirement(session, project_id, identifier, document or "")
-        rows = await requirement_evidence.for_requirement(session, requirement.id)
-    else:
-        query = select(RequirementEvidence).where(RequirementEvidence.project_id == project_id)
-        if document:
-            # F448, the operator twin of F416: `document` alone used to be dropped, so a read
-            # scoped to one document returned the whole project's evidence with a 200.
-            document_row = await spec_lifecycle.get_document(session, project_id, document)
-            if document_row is None:
-                raise HTTPException(
-                    status_code=404, detail=f"no specification document at {document}"
-                )
+        found = await _requirement(session, project_id, identifier, document or "")
+        rows = await requirement_evidence.for_requirement(session, found.id)
+        if review_state is not None:
+            # F730: the agent route filtered by it and this one ignored it, answering every piece.
+            rows = [row for row in rows if row.review_state == review_state]
+        return {"evidence": await _evidence_views(session, project_id, rows)}
+    return await _evidence_page(
+        session, project_id, document, review_state, limit, before, task, requirement
+    )
+
+
+async def _evidence_page(
+    session: AsyncSession,
+    project_id: str,
+    document: Optional[str],
+    review_state: Optional[str],
+    limit: int,
+    before: Optional[str],
+    task: Optional[str] = None,
+    requirement_filter: Optional[str] = None,
+) -> Dict[str, Any]:
+    """One page of the project's evidence, newest first, as summaries (no review history, author
+    record or footprint - those load per piece from `/spec/evidence/{id}`)."""
+    conditions = [RequirementEvidence.project_id == project_id]
+    joined = False
+    if document:
+        # F448, the operator twin of F416: `document` alone used to be dropped, so a read
+        # scoped to one document returned the whole project's evidence with a 200.
+        document_row = await spec_lifecycle.get_document(session, project_id, document)
+        if document_row is None:
+            raise HTTPException(status_code=404, detail=f"no specification document at {document}")
+        joined = True
+        conditions.append(SpecRequirement.document_id == document_row.id)
+    if review_state is not None:
+        conditions.append(RequirementEvidence.review_state == review_state)
+    if task:
+        conditions.append(RequirementEvidence.task_id == task)
+    if requirement_filter:
+        conditions.append(RequirementEvidence.requirement_id == requirement_filter)
+
+    def scoped(query):
+        if joined:
             query = query.join(
                 SpecRequirement, RequirementEvidence.requirement_id == SpecRequirement.id
-            ).where(SpecRequirement.document_id == document_row.id)
-        rows = list(
-            (await session.execute(query.order_by(RequirementEvidence.produced_at))).scalars().all()
+            )
+        return query.where(*conditions)
+
+    total = (
+        await session.execute(scoped(select(func.count()).select_from(RequirementEvidence)))
+    ).scalar_one()
+    page_conditions = []
+    if before:
+        stamp, _, last_id = before.partition("|")
+        try:
+            cursor = datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc)
+        except ValueError:
+            raise HTTPException(
+                status_code=422, detail={"message": "before is not a cursor", "code": "bad_cursor"}
+            ) from None
+        page_conditions.append(
+            or_(
+                RequirementEvidence.produced_at < cursor,
+                and_(RequirementEvidence.produced_at == cursor, RequirementEvidence.id < last_id),
+            )
         )
-    if review_state is not None:
-        # F730: the agent route filtered by it and this one ignored it, answering every piece.
-        rows = [row for row in rows if row.review_state == review_state]
-    return {"evidence": await _evidence_views(session, project_id, rows)}
+    rows = list(
+        (
+            await session.execute(
+                scoped(select(RequirementEvidence))
+                .where(*page_conditions)
+                .order_by(RequirementEvidence.produced_at.desc(), RequirementEvidence.id.desc())
+                .limit(limit + 1)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    more = len(rows) > limit
+    rows = rows[:limit]
+    requirements = {}
+    documents = {}
+    if rows:
+        requirements = {
+            r.id: r
+            for r in (
+                await session.execute(
+                    select(SpecRequirement).where(
+                        SpecRequirement.id.in_({row.requirement_id for row in rows})
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        }
+        documents = {
+            d.id: d.path
+            for d in (
+                await session.execute(
+                    select(SpecDocument).where(
+                        SpecDocument.id.in_({r.document_id for r in requirements.values()})
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        }
+    summaries = []
+    for row in rows:
+        requirement = requirements.get(row.requirement_id)
+        summaries.append(
+            {
+                "id": row.id,
+                "requirement_id": row.requirement_id,
+                "identifier": requirement.identifier if requirement is not None else None,
+                "document": documents.get(requirement.document_id) if requirement else None,
+                "kind": row.kind,
+                "summary": row.summary,
+                "actor_kind": row.actor_kind,
+                "actor": row.actor,
+                "review_state": row.review_state,
+                "produced_at": row.produced_at.isoformat(),
+                "task_id": row.task_id,
+                # Whether it was recorded for what the requirement says now (F691).
+                "for_current_wording": (
+                    row.digest == requirement.digest if requirement is not None else None
+                ),
+            }
+        )
+    # Naive UTC text, so the cursor survives a query string (a "+00:00" offset would not).
+    last = rows[-1] if rows else None
+    next_before = (
+        f"{last.produced_at.astimezone(timezone.utc).replace(tzinfo=None).isoformat()}|{last.id}"
+        if more and last is not None
+        else None
+    )
+    return {"evidence": summaries, "next_before": next_before, "total": total}
+
+
+@router.get("/spec/evidence/{evidence_id}")
+async def get_evidence(
+    evidence_id: str,
+    project: Tuple[str, str] = Depends(get_project),
+    session: AsyncSession = Depends(get_session),
+):
+    """One piece in full: review history, author record and footprint."""
+    project_id, _ = project
+    row = await session.get(RequirementEvidence, evidence_id)
+    if row is None or row.project_id != project_id:
+        raise HTTPException(status_code=404, detail=f"no evidence {evidence_id}")
+    [view] = await _evidence_views(session, project_id, [row])
+    return view
 
 
 async def _reopen_an_approved_task(

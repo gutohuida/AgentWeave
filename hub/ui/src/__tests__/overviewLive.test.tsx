@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { OverviewBody } from '@/api/overview'
 import type { ProjectSetupItem } from '@/api/projects'
 import { OverviewScreen } from '@/components/overview/OverviewScreen'
@@ -46,6 +47,14 @@ vi.mock('@/api/overview', async (importOriginal) => ({
   refreshOverviewNote: (projectId: string) => refreshNote(projectId),
 }))
 const recordVisit = vi.fn<(id: string) => Promise<null>>(() => Promise.resolve(null))
+// The Overview's verbs go through the Needs you page's own acts (`@/api/needs`).
+const markSeen = vi.fn<(projectId: string, need: { id: string }) => Promise<string | null>>(() => Promise.resolve(null))
+const retry = vi.fn<(projectId: string, need: { id: string }) => Promise<string | null>>(() => Promise.resolve(null))
+vi.mock('@/api/needs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/needs')>()),
+  markNoticeSeen: (projectId: string, need: { id: string }) => markSeen(projectId, need),
+  retryLanding: (projectId: string, need: { id: string }) => retry(projectId, need),
+}))
 const refreshNote = vi.fn<(id: string) => Promise<string | null>>(() => Promise.resolve(null))
 
 let setupItems: ProjectSetupItem[] = []
@@ -107,10 +116,17 @@ vi.mock('@/lib/navigation', async (importOriginal) => ({
 
 const onNavigate = vi.fn()
 const onOpenConversation = vi.fn()
-const renderScreen = () => render(<OverviewScreen onNavigate={onNavigate} onOpenConversation={onOpenConversation} />)
+// The need rows re-read the Overview after an act, through the query client.
+const renderScreen = () =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <OverviewScreen onNavigate={onNavigate} onOpenConversation={onOpenConversation} />
+    </QueryClientProvider>,
+  )
 const selectProject = (id: string) => act(() => useConfigStore.setState({ selectedProjectId: id, isConfigured: true }))
 const band = () => screen.getByRole('status', { name: /^Project health/ })
-const tile = (label: string) => screen.getByRole('button', { name: new RegExp(`^${label}:`) })
+// A tile is a figure, not a link (FR-5 of `every-overview-control-lands-where-you-can-act-on-it`).
+const tile = (label: string) => screen.getByRole('group', { name: new RegExp(`^${label}:`) })
 const tabNames = () => screen.getAllByRole('tab').map((t) => t.textContent)
 
 beforeEach(() => {
@@ -216,16 +232,20 @@ describe('ac-needs-kinds-ranked: every kind, in the order the Hub ranks them', (
     renderScreen()
     const section = screen.getByRole('heading', { name: 'Needs you' }).closest('section')!
     fireEvent.click(within(section).getByRole('button', { name: /See all 7/ }))
-    const rows = within(section).getAllByRole('button').filter((b) => b.getAttribute('data-slot') === 'overview-need')
-    expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual([
-      'Landing: Approved but not landed. Try again',
-      'Stalled: A run stopped answering. Open thread',
-      'Question: Which port?. Answer',
-      'Review: Port the lexer. Review',
-      'Permission: Run npm install. Decide',
-      'Check: hub-tests could not run. Open check',
-      'Offer: Draft the next slice. Draft',
+    const rows = within(section).getAllByTestId('need-row')
+    expect(rows.map((r) => within(r).getByTestId('need-open').getAttribute('aria-label'))).toEqual([
+      'Not landed: Approved but not landed. Opens it',
+      'Stalled: A run stopped answering. Opens it',
+      'Question: Which port?. Opens it',
+      'Review: Port the lexer. Opens it',
+      'Permission: Run npm install. Opens it',
+      'Check: hub-tests could not run. Opens it',
+      'Offer: Draft the next slice. Opens it',
     ])
+    // The verb is a button of its own beside the row, named by the verb (FR-3).
+    expect(rows.map((r) => within(r).getByTestId('need-verb').textContent)).toEqual(['Try again', 'Open thread', 'Answer', 'Review', 'Decide', 'Open check', 'Draft'])
+    // The Overview leaves closing to the Needs you page.
+    expect(within(section).queryByTestId('need-dismiss')).toBeNull()
     // Each row names its profile (when it has one), its age and its action.
     expect(rows[2]).toHaveTextContent('Developer')
     expect(rows[2]).toHaveTextContent('2h')
@@ -252,11 +272,14 @@ describe('ac-main-states: the main tile', () => {
   it.each(cases)('%s', (name, main, needs, figure) => {
     overviewData = body({ main, needs })
     renderScreen()
-    const t = screen.getByRole('button', { name: figure })
+    const t = screen.getByRole('group', { name: figure })
     if (name === 'only flaky') expect(t).toHaveTextContent('3 flaky')
     if (name === 'one held landing') expect(t).toHaveTextContent('1 landing held')
     if (name === 'main moved outside the Hub') {
-      expect(screen.getByRole('button', { name: 'Main moved: master moved outside the Hub. Seen' })).toBeInTheDocument()
+      // Marked seen where it stands; the row itself opens nothing (FR-3).
+      const row = within(screen.getByRole('list', { name: 'Needs you' })).getByText('master moved outside the Hub').closest('li')!
+      expect(within(row).getByRole('button', { name: 'Seen' })).toBeInTheDocument()
+      expect(within(row).queryByRole('button', { name: /Opens it/ })).toBeNull()
     }
   })
 })
@@ -360,17 +383,20 @@ describe('ac-click-through: every Dashboard item opens its detail', () => {
     const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
     fireEvent.click(screen.getByRole('button', { name: /See all 5/ }))
 
-    click('Question: Which port?. Answer')
+    click('Question: Which port?. Opens it')
     expect(onOpenConversation).toHaveBeenLastCalledWith('Developer', 'conv-q')
-    click('Review: Port the lexer. Review')
+    click('Review: Port the lexer. Opens it')
     expect(useTaskFilterStore.getState().pendingOpenTaskId).toBe('task-r')
     expect(onNavigate).toHaveBeenLastCalledWith('tasks')
-    click('Permission: Run npm install. Decide')
+    click('Permission: Run npm install. Opens it')
     expect(onOpenConversation).toHaveBeenLastCalledWith('Developer', 'conv-p')
-    click('Check: hub-tests could not run. Open check')
+    click('Check: hub-tests could not run. Opens it')
     expect(goTo).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'environment', environmentSection: 'checks' }))
-    click('Main moved: master moved. Seen')
-    expect(goTo).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'environment', environmentSection: 'landing' }))
+    // A decision verb opens the item, as its row does.
+    fireEvent.click(within(within(screen.getByRole('list', { name: 'Needs you' })).getByText('Which port?').closest('li')!).getByRole('button', { name: 'Answer' }))
+    expect(onOpenConversation).toHaveBeenLastCalledWith('Developer', 'conv-q')
+    // A main notice is marked seen where it stands: its row opens no settings page.
+    expect(within(within(screen.getByRole('list', { name: 'Needs you' })).getByText('master moved').closest('li')!).queryByRole('button', { name: /Opens it/ })).toBeNull()
     click('Developer: Port the lexer, running for 10m. Opens it')
     expect(onOpenConversation).toHaveBeenLastCalledWith('Developer', 'conv-run')
     click('QA: Landed task, Landed. Opens it')
@@ -378,13 +404,16 @@ describe('ac-click-through: every Dashboard item opens its detail', () => {
     click(/^Build: Slice A/)
     expect(goTo).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'spec', view: 'build', focus: 'build-1' }))
 
-    // The tiles open the page behind their figure.
-    fireEvent.click(tile('Spend'))
-    expect(onNavigate).toHaveBeenLastCalledWith('ledger')
-    fireEvent.click(tile('Main and checks'))
-    expect(goTo).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'environment', environmentSection: 'checks' }))
-    fireEvent.click(tile('Running'))
-    expect(onNavigate).toHaveBeenLastCalledWith('activity')
+    // The tiles are figures: a click on any of them goes nowhere (FR-5).
+    const before = [onNavigate.mock.calls.length, goTo.mock.calls.length, onOpenConversation.mock.calls.length]
+    for (const label of ['Needs you', 'Running', 'Finished today', 'Spend', 'Main and checks']) fireEvent.click(tile(label))
+    expect([onNavigate.mock.calls.length, goTo.mock.calls.length, onOpenConversation.mock.calls.length]).toEqual(before)
+    expect(screen.queryByText(/Open log/)).toBeNull()
+    // The Needs you link opens the page at its own address (FR-1).
+    const link = screen.getByRole('link', { name: /Open Needs you/ })
+    expect(link.getAttribute('href')).toContain('tab=needs')
+    fireEvent.click(link)
+    expect(goTo).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'needs' }))
     fireEvent.click(screen.getByRole('button', { name: /Profiles/ }))
     expect(goTo).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'profiles' }))
   })
@@ -451,7 +480,10 @@ describe('the live Briefing', () => {
     openBriefing()
     const head = headlineText() ?? ''
     expect(bandText.toLowerCase()).toContain(head.replace(/\.$/, '').toLowerCase())
-    expect(screen.getAllByRole('button', { name: /^Answer: Which one\?/ })).toHaveLength(1)
+    const needs = screen.getByRole('list', { name: 'Needs you' })
+    expect(within(needs).getAllByTestId('need-row')).toHaveLength(1)
+    expect(within(needs).getByRole('button', { name: 'Answer' })).toBeInTheDocument()
+    expect(screen.queryByText(/Open the log/)).toBeNull()
   })
 
   it('shows the note with its time and links, and opens what it names', () => {
@@ -516,5 +548,53 @@ describe('the live Briefing', () => {
     expect(goTo).toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: /^Developer: Fix it, Landed/ }))
     expect(useTaskFilterStore.getState().pendingOpenTaskId).toBe('t1')
+  })
+})
+
+describe('every-overview-control-lands-where-you-can-act-on-it: the Overview acts in place', () => {
+  const moved = { id: 'main_moved-n1', kind: 'main_moved', rank: 6, agent: null, title: 'master moved outside the Hub', waiting_since: ago(15), action: 'Mark seen', dismissable: true, target: { type: 'setting', id: 'n1' } } as const
+  const merge = { id: 'merge-task-m', kind: 'merge', rank: 2, agent: null, title: 'Lexer was approved but did not land', waiting_since: ago(300), action: 'Try again', dismissable: false, target: { type: 'task', id: 'task-m' } } as const
+  const offer = { id: 'offer-spec/r.json#S2', kind: 'offer', rank: 6, agent: 'Architect', title: 'Draft the next slice: S2', waiting_since: null, action: 'Draft', dismissable: true, target: { type: 'spec', id: null, path: 'spec/r.json' } } as const
+  const needsList = () => screen.getByRole('list', { name: 'Needs you' })
+  const rowOf = (title: string) => within(needsList()).getByText(title).closest('li')!
+
+  beforeEach(() => {
+    markSeen.mockClear()
+    retry.mockClear()
+  })
+
+  it.each(['Dashboard', 'Briefing'])('%s: Mark seen marks the notice where it stands (mark-seen-in-place)', async (tab) => {
+    overviewData = body({ needs: [moved] })
+    renderScreen()
+    fireEvent.click(screen.getByRole('tab', { name: tab }))
+    await act(async () => {
+      fireEvent.click(within(rowOf(moved.title)).getByRole('button', { name: 'Mark seen' }))
+    })
+    expect(markSeen).toHaveBeenCalledWith('proj-a', expect.objectContaining({ id: moved.id }))
+    expect(onNavigate).not.toHaveBeenCalled()
+    expect(goTo).not.toHaveBeenCalled()
+  })
+
+  it.each(['Dashboard', 'Briefing'])('%s: Try again retries in place; a failed retry keeps the row with its reason (try-again-in-place)', async (tab) => {
+    retry.mockResolvedValueOnce('merge conflict in hub/hub/overview.py')
+    overviewData = body({ needs: [merge] })
+    renderScreen()
+    fireEvent.click(screen.getByRole('tab', { name: tab }))
+    await act(async () => {
+      fireEvent.click(within(rowOf(merge.title)).getByRole('button', { name: 'Try again' }))
+    })
+    expect(retry).toHaveBeenCalledWith('proj-a', expect.objectContaining({ id: merge.id }))
+    expect(within(rowOf(merge.title)).getByRole('alert')).toHaveTextContent('merge conflict in hub/hub/overview.py')
+    expect(onNavigate).not.toHaveBeenCalled()
+    expect(goTo).not.toHaveBeenCalled()
+  })
+
+  it.each(['Dashboard', 'Briefing'])('%s: an offer with no waiting time shows none, and no 1970 anywhere (no-epoch)', (tab) => {
+    overviewData = body({ needs: [offer] })
+    renderScreen()
+    fireEvent.click(screen.getByRole('tab', { name: tab }))
+    const row = rowOf(offer.title)
+    expect(row.textContent).not.toMatch(/\d+(m|h|d)\b|ago|1970/)
+    expect(document.body.textContent).not.toContain('1970')
   })
 })

@@ -513,8 +513,8 @@ async def test_a_warning_with_no_trace_is_not_stored_and_still_reaches_stderr(
     logging.getLogger("hub.main").warning("Hub database: opening nowhere")
     assert "Hub database: opening nowhere" in capsys.readouterr().err
     await _flush()
-    settings = await app.get(f"{BASE}/traces/settings", headers=auth_headers)
-    assert settings.json()["span_count"] == 0
+    async with async_session_factory() as db:
+        assert (await traces.trace_counts(db, PROJECT))["span_count"] == 0
 
 
 @pytest.mark.asyncio

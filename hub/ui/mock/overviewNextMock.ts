@@ -8,7 +8,8 @@ export type OverviewNextState = 'busy' | 'quiet' | 'trouble'
 export const OVERVIEW_NEXT_STATES: OverviewNextState[] = ['busy', 'quiet', 'trouble']
 
 /** `ago` is minutes before the mock clock; `to` names, for the toast, where a click would go. */
-interface NeedSpec extends Omit<DashNeed, 'at' | 'onOpen'> {
+interface NeedSpec extends Pick<DashNeed, 'id' | 'kind' | 'agent' | 'colorIndex' | 'title'> {
+  action: string
   ago: number
   to: string
 }
@@ -99,4 +100,17 @@ export const NEXT_FIXTURES: Record<OverviewNextState, NextFixture> = {
     main: { state: 'failing', branch: 'master', heldLandings: 1, knownFailing: 2, detail: 'Three checks fail on master' },
     builds: [{ id: 'b1', title: 'Profile pool editor', done: 3, total: 8, stage: 'Stalled', needsYou: true, to: 'the build' }],
   },
+}
+
+/** The fixtures' needs as the Overview's rows: every verb a button of its own, which in the mock says
+ *  where it would go. Closing is the Needs you page's, so the Overview's rows offer no Dismiss. */
+export function mockNeedRows(needs: NeedSpec[], now: Date, say: (where: string) => () => void): DashNeed[] {
+  return needs.map(({ ago, to, action, ...n }) => ({
+    ...n,
+    verb: action,
+    at: new Date(now.getTime() - ago * 60_000).toISOString(),
+    onOpen: say(to),
+    onVerb: say(action === 'Mark seen' || action === 'Try again' ? `${action}, here` : to),
+    dismissable: false,
+  }))
 }

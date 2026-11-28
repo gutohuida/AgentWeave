@@ -1,5 +1,5 @@
 import type { PoolEntryChoice } from './agentPool'
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, deleteJson, getJson, patchJson, postJson, putJson } from './client'
 import { useConfigStore } from '@/store/configStore'
 import { useSSE } from '@/hooks/useSSE'
@@ -743,14 +743,77 @@ export function forEarlierWording(piece: Pick<EvidencePiece, 'for_current_wordin
   return piece.for_current_wording === false
 }
 
-/** Every piece of evidence in the project, oldest first (`GET /spec/evidence`, the order the route
- *  returns). Under `specEvidence`, so `spec_updated` refreshes it with every other evidence read. */
-export function useProjectEvidence(enabled = true) {
+/** One row of the project's evidence list: no review history, author record or footprint, which
+ *  load per piece (`useEvidenceDetail`). `requirement_id` lets a link focus one requirement. */
+export interface EvidenceSummary {
+  id: string
+  identifier: string | null
+  document: string | null
+  requirement_id?: string | null
+  kind: string
+  summary: string
+  actor_kind: string
+  actor: string
+  review_state: string
+  produced_at: string
+  task_id: string | null
+  for_current_wording?: boolean | null
+}
+
+export interface EvidencePageResponse {
+  evidence: EvidenceSummary[]
+  next_before: string | null
+  total: number
+}
+
+export const EVIDENCE_PAGE_SIZE = 50
+
+/** The project's evidence a page at a time, newest first (`GET /spec/evidence`), optionally for one
+ *  spec document. Under `specEvidence`, so `spec_updated` refreshes it with every other evidence read. */
+export function useEvidencePages(
+  document: string | null,
+  enabled = true,
+  focus: { task?: string; requirement?: string } = {},
+) {
   const { isConfigured, selectedProjectId: projectId } = useConfigStore()
-  return useQuery<{ evidence: EvidencePiece[] }>({
-    queryKey: ['project', projectId, 'specEvidence', '__all__'],
+  return useInfiniteQuery<EvidencePageResponse>({
+    queryKey: ['project', projectId, 'specEvidence', 'page', document ?? '__all__', focus.task ?? '', focus.requirement ?? ''],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: String(EVIDENCE_PAGE_SIZE) })
+      if (document) params.set('document', document)
+      if (focus.task) params.set('task', focus.task)
+      if (focus.requirement) params.set('requirement', focus.requirement)
+      if (pageParam) params.set('before', pageParam as string)
+      return getJson<EvidencePageResponse>(
+        `/api/v1/projects/${projectId}/project/spec/evidence?${params.toString()}`,
+      )
+    },
+    getNextPageParam: (last) => last.next_before ?? undefined,
+    enabled: isConfigured && !!projectId && enabled,
+  })
+}
+
+/** How many pieces the project holds, from a one-item page: the total, never the list. */
+export function useEvidenceTotal(enabled = true) {
+  const { isConfigured, selectedProjectId: projectId } = useConfigStore()
+  return useQuery<EvidencePageResponse>({
+    queryKey: ['project', projectId, 'specEvidence', 'total'],
     queryFn: () =>
-      getJson<{ evidence: EvidencePiece[] }>(`/api/v1/projects/${projectId}/project/spec/evidence`),
+      getJson<EvidencePageResponse>(`/api/v1/projects/${projectId}/project/spec/evidence?limit=1`),
+    enabled: isConfigured && !!projectId && enabled,
+  })
+}
+
+/** One piece in full (`GET /spec/evidence/{id}`); read when it is opened. */
+export function useEvidenceDetail(evidenceId: string, enabled: boolean) {
+  const { isConfigured, selectedProjectId: projectId } = useConfigStore()
+  return useQuery<EvidencePiece>({
+    queryKey: ['project', projectId, 'specEvidence', 'detail', evidenceId],
+    queryFn: () =>
+      getJson<EvidencePiece>(
+        `/api/v1/projects/${projectId}/project/spec/evidence/${encodeURIComponent(evidenceId)}`,
+      ),
     enabled: isConfigured && !!projectId && enabled,
   })
 }

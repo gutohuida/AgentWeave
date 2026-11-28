@@ -109,7 +109,7 @@ export function TracesSection() {
       {confirmClear ? (
         <DeleteConfirmDialog
           heading="Clear traces?"
-          body={`Every trace ${RANGE_WORDS[range]} is deleted${range === 'all' ? ` — ${settings.trace_count.toLocaleString()} traces, ${settings.span_count.toLocaleString()} spans` : ''}.`}
+          body={`Every trace ${RANGE_WORDS[range]} is deleted${range === 'all' && settings.trace_count !== null && settings.span_count !== null ? ` — ${settings.trace_count.toLocaleString()} traces, ${settings.span_count.toLocaleString()} spans` : ''}.`}
           confirmLabel="Clear traces"
           isPending={clear.isPending}
           error={clear.error ? readableApiError(clear.error, 'The traces could not be cleared.') : null}

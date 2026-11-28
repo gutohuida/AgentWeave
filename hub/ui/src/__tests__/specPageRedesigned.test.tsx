@@ -212,6 +212,8 @@ function route(url: string, init?: RequestInit): unknown {
       integration: {},
       unserved: [],
     }
+  if (p === '/project/spec/evidence')
+    return { evidence: [], next_before: null, total: 4237 }
   if (p === '/tasks') return { tasks: hub.tasks, total: hub.tasks.length, has_more: false }
   if (p === '/agents') return [{ name: 'Builder', status: 'idle', message_count: 0, active_task_count: 0 }]
   if (p === '/project/documents/check' && method === 'POST') {
@@ -280,6 +282,21 @@ beforeEach(() => {
   installLayout()
 })
 afterEach(() => vi.unstubAllGlobals())
+
+describe('the evidence count', () => {
+  it('is the total of a one-item page, never the unpaged list', async () => {
+    renderPage(PATH, { onOpenEvidence: vi.fn() })
+    await waitFor(() => expect(screen.getByTestId('spec-list-evidence')).toHaveTextContent('4237'), {
+      timeout: 5000,
+    })
+    const reads = vi
+      .mocked(fetch)
+      .mock.calls.map(([url]) => new URL(String(url), 'http://hub.test'))
+      .filter((u) => u.pathname.endsWith('/project/spec/evidence'))
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.every((u) => u.searchParams.get('limit') === '1')).toBe(true)
+  })
+})
 
 describe('rendered-natively (FR-3)', () => {
   it('draws the requirements and criteria as app components, not a frame, and a filter hides them without reloading', async () => {

@@ -15,6 +15,8 @@ from ...conversations import (
     name_conversation,
     new_conversation,
     peer_bound_conversation,
+    reachable_for_delivery,
+    reopen_for_delivery,
     reply_bound_conversation,
 )
 from ...db.engine import get_session
@@ -313,7 +315,7 @@ async def create_message_for_actor(
                     f"id belongs to '{body.recipient}' in this project"
                 ),
             )
-        if recipient_conversation.lifecycle == "archived":
+        if not reachable_for_delivery(recipient_conversation):
             # Three parts, and the third is the point: an agent whose send is refused should not
             # have to reconstruct its own message from a context it has already moved past.
             await persist_event(
@@ -338,6 +340,8 @@ async def create_message_for_actor(
                     f"{body.content}"
                 ),
             )
+        # Named, and archived by the Hub as finished: reopened for this input (FR-15).
+        await reopen_for_delivery(session, recipient_conversation, by="peer_message")
     elif body.start_new_thread:
         # D4: an explicit request for a fresh thread, bypassing both the forward and reverse
         # lookups on purpose. The newest binding wins subsequent forward lookups (task 4.4), so
@@ -374,6 +378,9 @@ async def create_message_for_actor(
                 recipient=body.recipient,
                 sender_conversation_id=source_conversation_id,
             )
+        if recipient_conversation is not None:
+            # A thread the Hub archived as finished is reopened for this input (FR-15).
+            await reopen_for_delivery(session, recipient_conversation, by="peer_message")
         if recipient_conversation is None:
             # Also the archive case, and deliberately not a refusal. A sender that *named* an
             # archived conversation is refused above, because it chose one; a binding whose

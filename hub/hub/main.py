@@ -696,6 +696,11 @@ async def lifespan(app: FastAPI):
     from .traces import run_span_writer
 
     span_writer = asyncio.create_task(run_span_writer())
+    # Each project's span counts, refreshed at most once a minute so the trace settings read never
+    # counts (`screens-stop-repeating-work-on-every-read`, FR-6).
+    from .traces import run_counts_refresher
+
+    counts_refresher = asyncio.create_task(run_counts_refresher())
     # Dead runs, stuck tasks and loops that stopped moving, which nothing else decides
     # (`a-stalled-project-wakes-a-doctor-that-unblocks-it`).
     from .stalls import sweep_forever
@@ -757,6 +762,9 @@ async def lifespan(app: FastAPI):
     trace_pusher.cancel()
     with contextlib.suppress(asyncio.CancelledError, Exception):
         await trace_pusher
+    counts_refresher.cancel()
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        await counts_refresher
     span_writer.cancel()
     with contextlib.suppress(asyncio.CancelledError, Exception):
         await span_writer

@@ -1296,11 +1296,12 @@ async def _repoint_pending_input(
 
 def roadmap_slices(workspace: ProjectWorkspace, path: str) -> List[Dict[str, Any]]:
     """A roadmap's stored slices, in order, or [] when its file has none to read."""
+    from . import spec_reading
+
     try:
-        content = spec_documents.read_document(workspace, path)
+        stored = spec_reading.read_payload_once(workspace, path)
     except Exception:  # noqa: BLE001 -- an unreadable roadmap holds no slice, which is the finding
         return []
-    stored = spec_documents.parse_stored(content)
     slices = (stored or {}).get("slices") or []
     return [item for item in slices if isinstance(item, dict) and item.get("key")]
 

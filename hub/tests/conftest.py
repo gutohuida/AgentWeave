@@ -912,6 +912,25 @@ async def _a_flow_fires_early_only_where_a_test_asks():
     flow_advance._scheduled.clear()
 
 
+@pytest.fixture(autouse=True)
+def _no_stream_outlives_its_test():
+    """`sse_manager` and `task_stage_push` are module state. A stream one test opened and never
+    closed made every later test in that worker "listened to", so each task write there queued a
+    stage derivation in the background: its statements landed inside another test's statement
+    count (`test_the_board_stays_within_25_statements`: 42 for 25) and it called a stub meant to
+    see no call (`test_nothing_is_derived_while_nobody_listens`) -- CI run 46158713255, both
+    green alone. Each test starts with nobody listening and nothing queued."""
+    from hub import task_stage_push
+    from hub.sse import sse_manager
+
+    sse_manager._subscribers.clear()
+    sse_manager._operator_subscribers.clear()
+    task_stage_push._pending.clear()
+    task_stage_push._running.clear()
+    yield
+    task_stage_push._pending.clear()
+
+
 def assert_engine_is_disposable() -> None:
     """Refuse to drop tables on any database this process did not create for itself.
 

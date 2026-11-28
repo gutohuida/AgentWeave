@@ -77,6 +77,7 @@ from .db.models import (
     Conversation,
     InboundQueueEntry,
     PermissionRequest,
+    Project,
     Question,
     Run,
     Task,
@@ -2597,6 +2598,66 @@ async def trace_counts(db: AsyncSession, project_id: str) -> Dict[str, Any]:
         "spans_by_operation": by_operation,
         "dropped_spans": dropped_spans(project_id),
     }
+
+
+#: How often each project's spans are counted (`screens-stop-repeating-work-on-every-read`, FR-6).
+COUNT_INTERVAL_SECONDS = 60.0
+
+#: The latest count per project and when it finished; written only by `run_counts_refresher`.
+_COUNTS: Dict[str, Tuple[Dict[str, Any], datetime]] = {}
+
+
+def cached_trace_counts(project_id: str) -> Dict[str, Any]:
+    """The latest background count of *project_id*'s spans, with `counts_at`; every count null
+    (and `counts_at` null) before the first one finishes. Never touches the database."""
+    cached = _COUNTS.get(project_id)
+    if cached is None:
+        return {
+            "span_count": None,
+            "trace_count": None,
+            "oldest_trace_at": None,
+            "spans_by_operation": None,
+            "dropped_spans": dropped_spans(project_id),
+            "counts_at": None,
+        }
+    counts, counted_at = cached
+    return {
+        **counts,
+        "dropped_spans": dropped_spans(project_id),
+        "counts_at": counted_at.isoformat(),
+    }
+
+
+async def refresh_trace_counts() -> None:
+    """One counting pass over every project, a project at a time."""
+    from .db.engine import async_session_factory
+
+    async with async_session_factory() as db:
+        project_ids = (await db.execute(select(Project.id))).scalars().all()
+    for project_id in project_ids:
+        counted_at = datetime.now(timezone.utc)  # the count reflects the table as of now
+        try:
+            async with async_session_factory() as db:
+                counts = await trace_counts(db, project_id)
+        except Exception:  # noqa: BLE001 -- the last count stays until the next pass
+            logger.warning("counting the spans of %s failed", project_id, exc_info=True)
+            continue
+        _COUNTS[project_id] = (counts, counted_at)
+
+
+async def run_counts_refresher() -> None:
+    """Count every project's spans at most once a minute, off every request's path, until
+    cancelled."""
+    while True:
+        started = asyncio.get_running_loop().time()
+        try:
+            await refresh_trace_counts()
+        except Exception:  # noqa: BLE001 -- try again next pass
+            logger.warning("counting trace spans failed", exc_info=True)
+        spent = asyncio.get_running_loop().time() - started
+        # A write just after a pass starts shows once the next pass ends: start-to-start plus one
+        # pass. Shorten the wait by the pass time twice (plus a margin) to hold the 60 s bound.
+        await asyncio.sleep(max(COUNT_INTERVAL_SECONDS - 2 * spent - 3.0, 1.0))
 
 
 # --- export and clear (D3) --------------------------------------------------------------------
