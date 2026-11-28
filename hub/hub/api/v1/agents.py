@@ -1116,7 +1116,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
             args=(
                 "title, description, assignee, priority=medium, requirements, acceptance_criteria, "
                 "requirement_ids=None, spec_document=None, loop_id=None, depends_on=None, "
-                "builder=None, checker=None"
+                "builder=None, checker=None, precedes=None"
             ),
             method="POST",
             path="/tasks",
@@ -1133,6 +1133,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "depends_on",
                 "builder",
                 "checker",
+                "precedes",
             ),
             required=("title",),
             text=(
@@ -1140,7 +1141,11 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "one waits on; an id the project does not have is refused, naming it. A task against "
                 "a spec joins its build and goes to the build's builder and checker unless it names "
                 "its own; `build_note` in the answer says if it reopened a finished build, or why "
-                "it joined none. A task whose builder would also be its checker is refused."
+                "it joined none. A task whose builder would also be its checker is refused. "
+                "precedes lists existing tasks that must wait for this one: only each one's "
+                "checker, in its current review, may name it; it then stops in `blocked` naming "
+                "this task and goes back to its builder once this task is approved. Filing ends "
+                "your review of it without a verdict, so do not then approve or send it back."
             ),
         ),
         _Operation(
