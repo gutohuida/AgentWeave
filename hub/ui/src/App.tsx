@@ -14,6 +14,7 @@ import { Toaster } from '@/components/ui/toast'
 import { openCommandPalette } from '@/lib/palette'
 import { settingDestination } from '@/lib/settingsIndex'
 import { OverviewScreen } from '@/components/overview/OverviewScreen'
+import { NeedsScreen } from '@/components/overview/NeedsScreen'
 import { setupTitle } from '@/components/overview/setupItems'
 import { CommandPalette } from '@/components/palette/CommandPalette'
 import { ProjectManagerModal, type ProjectManagerMode } from '@/components/projects/ProjectManagerModal'
@@ -377,7 +378,7 @@ export default function App() {
       return
     }
     // A tab by name, retired ones included (Activity, Jobs, Logs, Traces open where they now live).
-    if (['thread', 'tasks', 'spec', 'jobs', 'activity', 'ledger', 'logs', 'traces'].includes(value)) {
+    if (['thread', 'needs', 'tasks', 'spec', 'jobs', 'activity', 'ledger', 'logs', 'traces'].includes(value)) {
       navigateTo(projectAddress(currentProjectId, value))
       return
     }
@@ -550,6 +551,8 @@ export default function App() {
         : <OverviewScreen onNavigate={navigate} onOpenConversation={openConversation}
             onAddAgent={() => setAgentCreateProjectId(destination.projectId)}
           />
+    } else if (destination.tab === 'needs') {
+      projectContent = <NeedsScreen onNavigate={navigate} onOpenConversation={openConversation} />
     } else if (destination.tab === 'thread') {
       projectContent = (
         <ThreadScreen
