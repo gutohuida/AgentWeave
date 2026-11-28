@@ -1771,8 +1771,8 @@ async def _pre_mortem_gap(
     if found is None or not found.unanswered:
         return []
     lines = [
-        f"{len(found.unanswered)} of {len(found.findings)} findings of pre-mortem "
-        f"'{found.firing.id}' are unanswered:"
+        f"{len(found.unanswered)} of {len(found.findings)} pre-mortem findings unanswered "
+        f"(firing '{found.firing.id}'):"
     ]
     for number in found.unanswered:
         item = found.findings[number - 1]

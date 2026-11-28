@@ -343,7 +343,7 @@ async def run(plan: Plan, *, trigger: str) -> str:
             duration_ms=(result.duration_ms or 0) if result is not None else 0,
             usage=manager.usage_record(result.usage) if result is not None else None,
             answer=manager.answer_record(result) if result is not None else None,
-            extra={"findings": findings},
+            extra={"findings": findings, "prompt_version": PROMPT_VERSION},
         )
     return outcome
 

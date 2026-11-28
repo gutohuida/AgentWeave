@@ -290,7 +290,7 @@ async def test_only_a_document_with_unanswered_findings_reports_the_gap(
     (saved_gap,) = _gaps(saves[some])
     (checked_gap,) = _gaps(checks[some])
     assert saved_gap == checked_gap
-    assert saved_gap["message"].startswith("2 of 3 findings of pre-mortem")
+    assert saved_gap["message"].startswith("2 of 3 pre-mortem findings unanswered")
     message = saved_gap["message"]
     assert some_firing in message and STORIES[0] not in message
     assert f"2. [FR-1] {STORIES[1]}" in message and STORIES[2] in message
@@ -368,7 +368,7 @@ async def test_it_fires_on_its_own_once_and_again_only_on_the_button_or_after_a_
     assert (button["trigger"], automatic["trigger"]) == ("requested", "criteria_written")
     # The button's findings are the ones the gap and the briefing count.
     (gap,) = _gaps(await _check(app, auth_headers, path=first))
-    assert gap["message"].startswith("2 of 2 findings of pre-mortem")
+    assert gap["message"].startswith("2 of 2 pre-mortem findings unanswered")
     block = await _briefing(app, auth_headers, path=first)
     assert "The button's finding." in block and STORIES[0] not in block
 
@@ -402,3 +402,42 @@ async def test_an_empty_firing_counts_as_the_automatic_one(
     (empty,) = await _listed(app, auth_headers)
     assert empty["outcome"] == "empty"
     assert _gaps(await _check(app, auth_headers)) == []
+
+
+# findings-after-rename, findings-in-readiness-check
+@pytest.mark.asyncio
+async def test_findings_follow_a_renamed_document_into_the_save_the_check_and_the_briefing(
+    app, auth_headers, run_headers, tmp_path, worker  # noqa: F811
+):
+    placeholder = "spec/changes/amber-griffin/spec.json"
+    named = "spec/changes/houseplant-watering-tracker/spec.json"
+    firing = await _written(app, auth_headers, run_headers, worker, path=placeholder)
+    assert (
+        await _answer(app, run_headers, firing, "Fixed.", finding=1, path=placeholder)
+    ).is_success
+    # The save comes from a run whose conversation is about some other document.
+    elsewhere = await _run_for("claude-1", "elsewhere", conversation="conv-elsewhere")
+
+    renamed = await app.post(
+        "/api/v1/agent-actions/spec/documents/rename",
+        json={"path": placeholder, "subject": "Houseplant watering tracker"},
+        headers=run_headers,
+    )
+    assert renamed.status_code == 200 and renamed.json()["path"] == named, renamed.text
+    saved = await _submit(app, elsewhere, _document(), path=named)
+    assert saved.status_code in (200, 201), saved.text
+    checked = await _check(app, auth_headers, path=named)
+
+    for body in (saved.json(), checked):
+        (gap,) = _gaps(body)
+        assert firing in gap["message"]
+        assert STORIES[0] not in gap["message"]
+        assert f"2. [FR-1] {STORIES[1]}" in gap["message"] and STORIES[2] in gap["message"]
+    block = await _briefing(app, auth_headers, path=named)
+    assert HEADING in block and firing in block
+    assert STORIES[1] in block and STORIES[2] in block and STORIES[0] not in block
+
+    rest = await _answer(app, run_headers, firing, "The rest handled.", path=named)
+    assert rest.status_code == 201, rest.text
+    assert _gaps(await _check(app, auth_headers, path=named)) == []
+    assert HEADING not in await _briefing(app, auth_headers, path=named)
