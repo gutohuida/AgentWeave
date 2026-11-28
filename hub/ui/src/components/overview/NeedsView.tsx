@@ -161,9 +161,13 @@ export function NeedsView({ rows, now, onDismiss, onDismissAll, dismissingAll = 
   )
 }
 
-function NeedsItem({ row, now, onDismiss }: { row: NeedsRow; now: Date; onDismiss: () => void }) {
+/** One waiting item: the item itself, its verb and (where offered) Dismiss, side by side. Shared by
+ *  the Needs you page and both Overview tabs, so a verb does the same thing wherever it is pressed.
+ *  Without `onDismiss` no Dismiss is drawn: the Overview leaves closing to the page. */
+export function NeedsItem({ row, now, onDismiss }: { row: NeedsRow; now: Date; onDismiss?: () => void }) {
   const kind = NEED_WORDS[row.kind]
   const label = `${kind.word}: ${row.title}`
+  const titleId = `need-title-${row.id}`
   const body = (
     <>
       <span className="aw-od-kind">
@@ -171,7 +175,9 @@ function NeedsItem({ row, now, onDismiss }: { row: NeedsRow; now: Date; onDismis
         <span>{kind.word}</span>
       </span>
       <span className="aw-od-row-main">
-        <span className="aw-od-row-title">{row.title}</span>
+        <span className="aw-od-row-title" id={titleId}>
+          {row.title}
+        </span>
         <span className="aw-od-row-sub">
           {row.agent ? (
             <span className="aw-od-agent">
@@ -198,11 +204,12 @@ function NeedsItem({ row, now, onDismiss }: { row: NeedsRow; now: Date; onDismis
       )}
       <span className="aw-needs-controls">
         {row.onVerb ? (
-          <Button variant="outline" size="xs" disabled={row.busy} onClick={row.onVerb} aria-label={`${row.verb}: ${row.title}`}>
+          // Named by the verb alone, as the operator reads it; the title it acts on is its description.
+          <Button variant="outline" size="xs" disabled={row.busy} onClick={row.onVerb} aria-describedby={titleId} data-testid="need-verb">
             {row.verb}
           </Button>
         ) : null}
-        {row.dismissable ? (
+        {row.dismissable && onDismiss ? (
           <Button variant="ghost" size="xs" disabled={row.busy} onClick={onDismiss} data-testid="need-dismiss" aria-label={`Dismiss: ${row.title}`} title="Closes it for good">
             Dismiss
           </Button>

@@ -1,10 +1,10 @@
-import * as React from 'react'
 import { Icon } from '@/components/common/Icon'
 import { hubDate } from '@/lib/hubTime'
 import { TaskStageWord } from '@/components/tasks/TaskStageWord'
 import { formatAgo, formatAgoLong, formatCost, formatDateTime, formatDay, formatMoney } from '@/lib/format'
 import '@/styles/overview-briefing.css'
-import type { ActivityOutcome, DashActivity, DashBuild, DashNeed, OverviewTarget } from './OverviewDashboard'
+import { NeedsItem } from './NeedsView'
+import { NeedsLink, type ActivityOutcome, type DashActivity, type DashBuild, type DashNeed, type OverviewTarget } from './OverviewDashboard'
 import { BUDGET_NEAR, budgetRatio, healthOf, type FinishedTally, type HealthLevel, type MainHealth, type SpendFigures } from './overviewDashboardModel'
 import { OUTCOME_ORDER, headline, summary } from './overviewBriefingModel'
 
@@ -25,6 +25,8 @@ export interface OverviewBriefingProps {
   main: MainHealth
   builds: DashBuild[]
   onNavigate: (target: OverviewTarget) => void
+  /** The Needs you page's address, so its link is a real link. */
+  needsHref?: string
   now: Date
   /** The manager's note on what changed; absent until one is written. */
   note?: BriefingNote | null
@@ -56,21 +58,6 @@ const OUTCOME_HEAD: Record<ActivityOutcome, { icon: string; word: string }> = {
   stopped: { icon: 'stop', word: 'Stopped' },
 }
 
-/** One need as a sentence; the action is offered after it. */
-function needSentence(kind: DashNeed['kind'], agent: string | null, title: string): React.ReactNode {
-  const who = agent ? <strong>{agent}</strong> : null
-  switch (kind) {
-    case 'question':
-      return <>{who} asks: &ldquo;{title}&rdquo;</>
-    case 'review':
-      return <>{who} finished &ldquo;{title}&rdquo; and wants your review.</>
-    case 'permission':
-      return <>{who} needs your permission: {title.charAt(0).toLowerCase() + title.slice(1)}.</>
-    default:
-      return <>{who ? <>{who}: </> : null}{title}.</>
-  }
-}
-
 function lastSeenWords(lastSeenAt: string | null, now: Date): string | null {
   return lastSeenAt ? formatAgoLong(lastSeenAt, now) : null
 }
@@ -99,7 +86,7 @@ function SpendBars({ trend, now }: { trend: SpendFigures['trend']; now: Date }) 
   )
 }
 
-export function OverviewBriefing({ projectName, lastSeenAt, needs, running, finished, finishedToday, spend, main, builds, onNavigate, now, note }: OverviewBriefingProps) {
+export function OverviewBriefing({ projectName, lastSeenAt, needs, running, finished, finishedToday, spend, main, builds, onNavigate, needsHref, now, note }: OverviewBriefingProps) {
   const health = healthOf({ needs: needs.length, main, spend })
   const ratio = budgetRatio(spend)
   const branch = main.branch ?? 'main'
@@ -168,22 +155,14 @@ export function OverviewBriefing({ projectName, lastSeenAt, needs, running, fini
         {needs.length === 0 ? (
           <p className="aw-ob-muted">Nothing is waiting on you.</p>
         ) : (
-          <ul className="aw-ob-list">
+          // The Needs you page's own rows: each verb a button of its own (FR-3).
+          <ul className="aw-od-rows aw-ob-needs" aria-labelledby="ob-needs">
             {needs.map((n) => (
-              <li key={n.id}>
-                <span className="aw-ob-sentence">{needSentence(n.kind, n.agent, n.title)}</span>{' '}
-                <button type="button" data-slot="briefing-action" className="aw-ob-link aw-ob-action" onClick={n.onOpen} title={`${n.action}: opens \u201c${n.title}\u201d`} aria-label={`${n.action}: ${n.title}`}>
-                  {n.action} <Icon name="arrow_forward" size={13} />
-                </button>
-                {n.at ? (
-                  <span className="aw-ob-when" title={formatDateTime(n.at, now)}>
-                    {formatAgo(n.at, now)}
-                  </span>
-                ) : null}
-              </li>
+              <NeedsItem key={n.id} row={n} now={now} />
             ))}
           </ul>
         )}
+        <NeedsLink href={needsHref} onOpen={() => onNavigate('needs')} slot="briefing-more" className="aw-ob-link aw-ob-more" />
       </section>
 
       <section className="aw-ob-sec" aria-labelledby="ob-flight">
@@ -269,9 +248,12 @@ export function OverviewBriefing({ projectName, lastSeenAt, needs, running, fini
             )
           })
         )}
-        <button type="button" data-slot="briefing-more" className="aw-ob-link aw-ob-more" onClick={() => onNavigate('finished')} title="Opens the activity log">
-          {words && earlier > 0 ? `${earlier} more finished earlier today. Open the log` : finishedTotal != null && finishedTotal > 0 ? `${finishedTotal} finished today. Open the log` : 'Open the log'} <Icon name="chevron_right" size={13} />
-        </button>
+        {/* A count, not a link: there is no activity log to open any more (FR-5). */}
+        {words && earlier > 0 ? (
+          <p className="aw-ob-muted">{earlier} more finished earlier today.</p>
+        ) : !words && finishedTotal != null && finishedTotal > 0 ? (
+          <p className="aw-ob-muted">{finishedTotal} finished today.</p>
+        ) : null}
       </section>
 
       <section className="aw-ob-sec" aria-labelledby="ob-spend">

@@ -92,9 +92,9 @@ export function AgentPostureChips({ agent, onNavigate }: { agent: AgentSummary; 
         {queueError && (
           <span className="aw-chip" data-pill="true" data-flag="true" style={CHIP_STYLE.flag} title="This profile's queue could not be read, so a hold would not show">queue not read</span>
         )}
-        {/* The hop budget is a Project settings > General setting: the chip opens it. */}
+        {/* The hop budget is a Project settings > Collaboration setting: the chip opens it there. */}
         {queue?.waiting_reason === HOP_HELD_REASON && (
-          <button type="button" className="aw-chip" data-pill="true" data-flag="true" style={CHIP_STYLE.flag} title="Open the hop budget in Project settings" onClick={() => onNavigate('settings')}>
+          <button type="button" className="aw-chip" data-pill="true" data-flag="true" style={CHIP_STYLE.flag} title="Open the hop budget in Project settings" onClick={() => onNavigate('collaboration')}>
             held by hop budget
           </button>
         )}

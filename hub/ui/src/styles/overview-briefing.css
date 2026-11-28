@@ -7,7 +7,7 @@
   display: flex; flex-direction: column; gap: 34px;
   color: var(--text);
 }
-.aw-ob button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.aw-ob button:where(:not([data-slot="button"])) { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
 .aw-ob button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); border-radius: var(--radius-sm); }
 
 .aw-ob-head { display: flex; flex-direction: column; gap: 10px; }
