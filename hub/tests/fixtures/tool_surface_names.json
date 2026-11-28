@@ -296,6 +296,7 @@
     "dashboard_id"
   ],
   "update_task": [
+    "blocker",
     "failing_pieces",
     "notes",
     "reason_class",

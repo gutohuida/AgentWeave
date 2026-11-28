@@ -3094,6 +3094,8 @@ async def review_wait(session: AsyncSession, task: Task) -> Optional[ReviewWait]
     """
     from .project_workspace import ProjectWorkspaceError, resolve_project_workspace
 
+    if task.handover_blocker:
+        return None  # a builder's named-blocker handover (FR-7): its checker reads it, no check run
     project = await session.get(Project, task.project_id)
     if project is None or not project.main_branch or not configured_checks(project, PHASE_REVIEW):
         return None
