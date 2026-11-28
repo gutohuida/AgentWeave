@@ -189,7 +189,9 @@ class UnchangedCompletionError(TransitionRefusedError):
             f"Task {task.readable_id or task.id} was sent back and its own changes against the main "
             "branch are unchanged since: completing it again would only send it round the same "
             "loop, and no check run was started. Do one of these: (1) commit a change that "
-            "addresses why it was sent back, then complete it again; (2) if something else must be "
+            "addresses why it was sent back, then complete it again -- the work is judged in the "
+            f"task's checkout at .agentweave/tasks/{task.id} (relative to the project root), not "
+            "in your own agent worktree, so make and commit the change there; (2) if something else must be "
             "done first, hand it to its checker naming the blocker -- "
             f'`update_task("{task.display_id}", status="completed", blocker="<what blocks it>")` '
             "-- and the checker can file that work as its prerequisite; (3) if you need a "
@@ -1253,6 +1255,8 @@ class ChecksFailedError(TransitionRefusedError):
             f"Task {task.id} was not completed. {report}\n\nFix what the check reports and move "
             f"the task to completed again; the fast checks run again on the new work."
         )
+        # Stays for a task whose recorded verdict predates a send-back baseline (no baseline, so
+        # UnchangedCompletionError cannot fire); a sent-back task reaches that refusal first.
         if getattr(outcome, "unchanged_checkout", None):
             message = (
                 f"Task {task.id} was not completed. Its work is unchanged since check run "
