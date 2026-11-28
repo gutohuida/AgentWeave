@@ -22,6 +22,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import builds as builds_module
+from . import stalls as stalls_module
 from .db.models import (
     Conversation,
     KnownFailingTest,
@@ -54,6 +55,10 @@ CHECK = "check"
 OFFER = "offer"
 REOPENING = "reopening"
 MAIN_MOVED = "main_moved"
+
+#: The kinds the operator may close without doing the work (FR-7 of
+#: `every-overview-control-lands-where-you-can-act-on-it`); the rest leave only when fixed.
+DISMISSABLE = frozenset({QUESTION, PERMISSION, STALL, MAIN_MOVED, OFFER, REOPENING})
 
 RANK = {
     MAIN: 1,
@@ -140,6 +145,7 @@ def _need(
         "id": need_id,
         "kind": kind,
         "rank": RANK[kind],
+        "dismissable": kind in DISMISSABLE,
         "agent": agent or None,
         "title": title,
         "waiting_since": _aware(waiting_since),
@@ -309,17 +315,20 @@ async def gather_needs(
                 )
             )
             continue
+        # A stall with no task opens the mender's thread on it; with neither, nothing (FR-4).
+        agent = task.assignee if task is not None else None
         if task is not None:
             target = _target("task", task.id)
         elif stall.conversation_id:
+            agent = stalls_module.MENDER
             target = _target("thread", stall.id, conversation_id=stall.conversation_id)
         else:
-            target = _target("setting", "stalls")
+            target = _target("none", None)
         needs.append(
             _need(
                 f"stall-{stall.id}",
                 STALL,
-                agent=(task.assignee if task is not None else None),
+                agent=agent,
                 title=_one_line(stall.reason) or stall.cause.replace("_", " "),
                 waiting_since=stall.first_seen_at,
                 action="Open",
