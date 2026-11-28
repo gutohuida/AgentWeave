@@ -858,3 +858,4 @@ async def test_re_completing_unchanged_work_says_the_work_is_unchanged_and_where
     message = again.json()["detail"]
     assert await _runs() and "unchanged" in message, message
     assert "commit" in message and "blocker" in message and "ask_user" in message, message
+    assert f".agentweave/tasks/{TASK}" in message, message
