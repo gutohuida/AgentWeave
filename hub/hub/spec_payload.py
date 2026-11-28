@@ -29,7 +29,7 @@ import json
 import posixpath
 import re
 from datetime import datetime
-from typing import Annotated, Any, Dict, List, Literal, Optional, Set, Tuple
+from typing import Annotated, Any, Dict, List, Literal, Mapping, Optional, Set, Tuple
 
 from pydantic import (
     BaseModel,
@@ -136,6 +136,75 @@ class AcceptanceCriterion(_Part):
         default=None,
         description="True when this criterion guards behaviour the code already has (it must keep holding, and passes before the build). An acceptance drive's check for a guard criterion is not required to fail on the pre-build code; every other check still is.",
     )
+    # How an acceptance drive shows the behaviour (`specs-catch-missing-refresh-paths-...` D2). Like
+    # how_to_check they say how it is shown, not what it is, so no digest reads them. The two
+    # numbers are kept as written: Check warns on a value that is not a number above zero, which a
+    # coerced field would hide.
+    drive: Optional[bool] = Field(
+        default=None,
+        description="True when this criterion is the acceptance drive's check (the drive task's requirements also carry unit-test criteria, which leave it unset). A drive criterion states runs_on and if_cannot_run.",
+    )
+    runs_on: Optional[str] = Field(
+        default=None,
+        description="Where the drive runs: which running instance of the product it uses (its own throwaway instance on a reserved port, say), never one somebody is using.",
+    )
+    if_cannot_run: Optional[str] = Field(
+        default=None,
+        description="What the run does when it cannot run there (the instance cannot start, a model cannot be reached): for example end by reporting the criterion cannot be satisfied, with no retry.",
+    )
+    stages: Optional[List["DriveStage"]] = Field(
+        default=None,
+        description="Every stage the drive expects to observe, in order, legitimate brief ones included, each with the shortest time it lasts. A stage must last at least twice sample_every_seconds, or it can fall between two samples.",
+    )
+    sample_every_seconds: Optional[Any] = Field(
+        default=None,
+        description="How often the drive samples, in seconds: a number greater than zero. Needed when stages are listed.",
+    )
+
+
+class DriveStage(_Part):
+    """One stage an acceptance drive observes (`stages`)."""
+
+    name: str = Field(description="The stage as the drive observes it.")
+    min_seconds: Optional[Any] = Field(
+        default=None,
+        description="The shortest time the stage lasts, in seconds: a number greater than zero, at least twice the criterion's sample_every_seconds.",
+    )
+
+
+AcceptanceCriterion.model_rebuild()
+
+#: A criterion's optional fields saying how it is checked, none of them read by a digest: stored
+#: only when set, and returned by a read only when set, so a resubmitted read keeps them (F452).
+DRIVE_FIELDS = ("drive", "runs_on", "if_cannot_run", "stages", "sample_every_seconds")
+CRITERION_CHECK_FIELDS = ("how_to_check", "checked_by", "guard", *DRIVE_FIELDS)
+
+
+def drive_lines(criterion: Mapping[str, Any]) -> List[str]:
+    """A criterion's drive fields as the lines a reader is shown beside its check, in field order;
+    none for a criterion that sets none of them, so such a criterion reads as before."""
+    lines: List[str] = []
+    if criterion.get("drive") is True:
+        lines.append("Acceptance drive: yes")
+    for key, label in (("runs_on", "Runs on"), ("if_cannot_run", "If it cannot run")):
+        if isinstance(criterion.get(key), str) and criterion[key].strip():
+            lines.append(f"{label}: {criterion[key].strip()}")
+    stages = criterion.get("stages")
+    if isinstance(stages, list) and stages:
+        named = []
+        for stage in stages:
+            if not isinstance(stage, Mapping):
+                continue
+            least = stage.get("min_seconds")
+            named.append(
+                f"{stage.get('name')} (at least {least} s)"
+                if least is not None
+                else f"{stage.get('name')} (no minimum)"
+            )
+        lines.append("Stages: " + ", ".join(named))
+    if criterion.get("sample_every_seconds") is not None:
+        lines.append(f"Samples every: {criterion['sample_every_seconds']} s")
+    return lines
 
 
 class ImportedFrom(_Part):
@@ -955,9 +1024,12 @@ def payload_to_dict(payload: SpecPayload) -> Dict[str, Any]:
             requirement.pop("facts", None)
     # And the criterion check fields: optional (FR-9), so a criterion without them stores as before.
     for criterion in data.get("acceptance_criteria") or []:
-        for key in ("how_to_check", "checked_by", "guard"):
+        for key in CRITERION_CHECK_FIELDS:
             if criterion.get(key) is None:
                 criterion.pop(key, None)
+        for stage in criterion.get("stages") or []:
+            if isinstance(stage, dict) and stage.get("min_seconds") is None:
+                stage.pop("min_seconds", None)
     return data
 
 

@@ -360,6 +360,10 @@ export interface PreMortemFinding {
   story: string
   requirement: string | null
   cites: string[]
+  /** Which of the pre-mortem's seven failure kinds this is, 1 to 7, or null for none (spec
+   *  specs-catch-missing-refresh-paths-and-under-specified-drives-before-the-build, FR-5). Absent on
+   *  a firing from before the kinds, which shows no kind. */
+  kind?: number | null
   /** What the document's author did about it (spec the-spec-process-uses-what-the-hub-already-knows,
    *  FR-4): null while unanswered. Absent on a Hub that records no answers, which shows no count. */
   answer?: PreMortemAnswer | null

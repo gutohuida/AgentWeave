@@ -22,6 +22,18 @@ const OUTCOME_LABEL: Record<string, string> = {
   empty: 'Found nothing',
 }
 
+/** The pre-mortem's seven failure kinds, as a finding names them (spec
+ *  specs-catch-missing-refresh-paths-and-under-specified-drives-before-the-build, FR-5). */
+const KIND_LABEL: Record<number, string> = {
+  1: 'Surfaces agree with no refresh path',
+  2: 'Drive under-specified',
+  3: 'New name not stated',
+  4: 'Companion files not named',
+  5: 'Replaced behaviour not named',
+  6: 'Baseline and post-build run not told apart',
+  7: 'Shared wording with no owner',
+}
+
 function cost(micros: number | null | undefined): string {
   return micros == null ? 'not reported' : formatUsage({ cost_usd_micros: micros })
 }
@@ -213,6 +225,11 @@ function Findings({ rows, now, answered = false }: { rows: PreMortemFinding[]; n
             <div className="aw-sp-premortem-finding-head">
               <span className="aw-sp-premortem-number">{i + 1}</span>
               {f.requirement ? <span className="aw-sp-retro-tag">{f.requirement}</span> : null}
+              {typeof f.kind === 'number' && KIND_LABEL[f.kind] ? (
+                <span className="aw-sp-retro-tag" data-testid="premortem-kind" title={`Failure kind ${f.kind} of 7`}>
+                  Kind {f.kind} · {KIND_LABEL[f.kind]}
+                </span>
+              ) : null}
               {answered && !f.answer ? (
                 <span className="aw-sp-premortem-open" data-testid="premortem-unanswered">
                   Unanswered

@@ -37,6 +37,11 @@ def _payload(**overrides):
                 "then": "t",
                 "how_to_check": "a test",
                 "checked_by": "agent",
+                # A complete drive criterion, so a drive-first document here draws no
+                # drive-criterion warning (`specs-catch-missing-refresh-paths-...` FR-1).
+                "drive": True,
+                "runs_on": "its own throwaway Hub",
+                "if_cannot_run": "report it and stop",
             }
         ],
         "tasks": [{"key": "t1", "description": "Build it", "requirements": ["alpha"]}],

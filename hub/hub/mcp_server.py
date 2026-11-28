@@ -5575,6 +5575,17 @@ def submit_spec_document(
       `criterion_without_check` warning, and approval lists it. A requirement's criteria
       become the standard rendered into the implementer's and the reviewer's run once a task
       satisfying it is materialised.
+      An acceptance drive's criterion also says how the drive runs (none of these changes a
+      digest or a confirmation, and each is optional; Check warns where one is missing):
+      `drive`    true on the criterion that is the acceptance drive's check, among the drive
+                 task's requirements (whose other criteria are unit tests and leave it unset).
+      `runs_on`  where the drive runs: which running instance of the product it uses, never one
+                 somebody is using.
+      `if_cannot_run` what the run does when it cannot run there (say, report the criterion
+                 cannot be satisfied, with no retry).
+      `stages`   every stage the drive expects to observe, legitimate brief ones included, as
+                 `{name, min_seconds}`: the shortest time each lasts, at least twice the interval.
+      `sample_every_seconds` how often the drive samples, a number above zero.
 
     `tasks` — objects with `key`, `description` (one concrete unit of work, not "build the whole
       thing"), `requirements` (keys this task satisfies; at least one, or it is work nobody

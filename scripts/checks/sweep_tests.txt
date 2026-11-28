@@ -33,6 +33,7 @@ hub/tests/test_charters_api.py
 hub/tests/test_conversation_contract.py
 hub/tests/test_conversation_task_binding.py
 hub/tests/test_database_backups.py
+hub/tests/test_drive_fields_leave_old_documents_unchanged.py
 hub/tests/test_every_send_back_says_why.py
 hub/tests/test_firing_decision_is_shared.py
 hub/tests/test_manager_jobs.py
