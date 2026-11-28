@@ -376,9 +376,9 @@ def payload():
     return {
         "schema_version": 1, "kind": "change-spec", "title": "Waits not loops",
         "summary": "The repository says w.", "problem": "The repository has no w.txt.",
-        "scope": {"in_scope": ["w.txt"], "non_goals": ["Anything else"]},
+        "scope": {"in_scope": ["w.txt", "f.txt (the fix W waits for, added by a task filed during the build)"], "non_goals": ["Anything else"]},
         "requirements": [{"key": REQ, "modal": "MUST",
-                          "statement": "The repository MUST hold w.txt reading w."}],
+                          "statement": "The repository MUST hold w.txt reading w, and f.txt reading f (the fix a task filed during the build adds)."}],
         "acceptance_criteria": [{
             "key": "says-w-ac", "requirement": REQ, "given": "the repository",
             "when": "w.txt is read", "then": "it reads w", "how_to_check": "cat w.txt",
