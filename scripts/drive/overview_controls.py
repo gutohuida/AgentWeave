@@ -1057,8 +1057,16 @@ def check_dismiss_all_partial(browser, c):
         page.context.close()
         record("dismiss-all-partial", True, False, why)
         return
-    # Decided elsewhere, a moment before the click.
-    api("POST", f"{c.base}/permission-requests/{refused}/decide", {"allow": True})
+    # Decided elsewhere after the page drew the row and before its dismiss reaches the Hub:
+    # deciding before the click let the page's live refresh drop the row first (EOCLW-5).
+    decided = []
+
+    def decide_first(route):
+        if not decided:
+            decided.append(api("POST", f"{c.base}/permission-requests/{refused}/decide", {"allow": True}))
+        route.continue_()
+
+    page.route(re.compile(rf".*/permission-requests/{re.escape(str(refused))}/(decide|dismiss)$"), decide_first)
     button = page.locator("[data-testid=needs-dismiss-all]")
     if not button.count():
         page.context.close()
