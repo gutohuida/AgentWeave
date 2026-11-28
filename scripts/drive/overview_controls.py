@@ -1058,7 +1058,7 @@ def check_dismiss_all_partial(browser, c):
         record("dismiss-all-partial", True, False, why)
         return
     # Decided elsewhere, a moment before the click.
-    api("POST", f"{c.base}/permission-requests/{refused}/decide", {"decision": "allow"})
+    api("POST", f"{c.base}/permission-requests/{refused}/decide", {"allow": True})
     button = page.locator("[data-testid=needs-dismiss-all]")
     if not button.count():
         page.context.close()
@@ -1072,13 +1072,14 @@ def check_dismiss_all_partial(browser, c):
     refused_row = page_row(page, f"permission-{refused}")
     reason = refused_row.locator("[data-testid=need-reason]")
     reason_text = reason.first.inner_text().strip() if reason.count() else ""
+    refused_listed = refused_row.count()
     shot(page, "dismiss-all-partial")
     page.context.close()
     code, q = api("GET", f"{c.base}/questions/{question}")
-    _, perms = api("GET", f"{c.base}/permission-requests")
+    _, perms = api("GET", f"{c.base}/permission-requests?pending_only=false")
     perm = {p["id"]: p for p in (perms if isinstance(perms, list) else [])}
     other_closed = perm.get(other, {}).get("status") in ("denied", "deny") or perm.get(other, {}).get("dismissed")
-    ok = q.get("declined") is True and other_closed and refused_row.count() >= 0 and bool(reason_text) \
+    ok = q.get("declined") is True and other_closed and refused_listed > 0 and bool(reason_text) \
         and closed == 2 and could_not == 1
     record("dismiss-all-partial", True, ok,
            f"question declined={q.get('declined')}; other request {perm.get(other, {}).get('status')}; "

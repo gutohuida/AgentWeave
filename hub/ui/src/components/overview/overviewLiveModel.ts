@@ -67,12 +67,16 @@ export function useOverviewOpeners(projectId: string, props: OverviewScreenProps
         return goTo(environmentDestination(projectId, resolveEnvironmentSection(target.id) ?? undefined))
       case 'spec':
         return goTo(projectDestination(projectId, 'spec', target.path ?? target.id))
+      case 'none':
+        // A stall with neither a task nor a thread: its row says why, and opens nothing (FR-4).
+        return
     }
   }
   const openPlace = (target: OverviewTarget) => {
     switch (target) {
       case 'needs':
-        return onNavigate('tasks')
+        // Everything waiting, at its own address (FR-1).
+        return goTo(projectDestination(projectId, 'needs'))
       case 'running':
       case 'finished':
         return onNavigate('activity')

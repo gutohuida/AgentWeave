@@ -23,7 +23,7 @@ export interface RailProject {
  *  is still how that is done. This is the other thing: a place to go when the specification is what
  *  you are working on rather than what you are working *beside* — the document and its navigation,
  *  no conversation (operator, 2026-08-10: "just to focus on spec"). */
-export const PROJECT_TABS = ['overview', 'thread', 'tasks', 'profiles', 'spec', 'vault', 'dashboards'] as const
+export const PROJECT_TABS = ['overview', 'thread', 'tasks', 'profiles', 'spec', 'vault', 'dashboards', 'needs'] as const
 /** `profiles` is the Profiles index; one profile's own page is the `agent-settings` destination,
  *  shown under the same tab (FR-12, FR-13). */
 export type ProjectTab = (typeof PROJECT_TABS)[number]
@@ -35,9 +35,10 @@ export type ProjectTab = (typeof PROJECT_TABS)[number]
 export const TOP_BAR_TABS = ['overview', 'tasks', 'profiles', 'spec', 'vault', 'dashboards'] as const satisfies readonly ProjectTab[]
 export type TopBarTab = (typeof TOP_BAR_TABS)[number]
 
-/** Which top-bar tab stands for a routable tab: itself, or Overview for the Chapters view. */
+/** Which top-bar tab stands for a routable tab: itself, or Overview for the Chapters view and the
+ *  Needs you page, both reached from the Overview. */
 export function topBarTabFor(tab: ProjectTab): TopBarTab {
-  return tab === 'thread' ? 'overview' : tab
+  return tab === 'thread' || tab === 'needs' ? 'overview' : tab
 }
 
 /** What each project tab is called on screen (the top bar, and the palette's Go to group). */
@@ -49,6 +50,7 @@ export const TAB_LABELS: Record<ProjectTab, string> = {
   vault: 'Vault',
   dashboards: 'Dashboards',
   profiles: 'Profiles',
+  needs: 'Needs you',
 }
 
 /** Project settings' sections, in the order the side list shows them (grouped there). `general` is
