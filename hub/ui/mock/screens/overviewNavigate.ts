@@ -1,11 +1,12 @@
-import type { OverviewTarget } from '@/components/overview/OverviewDashboard'
+import type { LanesTarget } from '@/components/overview/OverviewLanes'
 import type { MockRoute } from '../routes'
 
 /** Where each drill-down of an Overview variant goes in the mock: the page the app would open. */
 export function overviewNavigate(go: (route: MockRoute) => void) {
-  return (target: OverviewTarget) => {
+  return (target: LanesTarget) => {
     switch (target) {
       case 'needs':
+        return go({ kind: 'tab', tab: 'needs' })
       case 'builds':
         return go({ kind: 'tab', tab: 'tasks' })
       case 'running':

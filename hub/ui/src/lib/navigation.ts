@@ -30,15 +30,23 @@ export type ProjectTab = (typeof PROJECT_TABS)[number]
 
 /** What the top bar draws, in order (leaner-navigation FR-1). Every one is a routable tab, but not
  *  every routable tab is drawn: `thread` (the Chapters view) is reached from the Overview's link,
- *  and the bar highlights Overview while it is open. Activity, Jobs and Checkpoints are not
+ *  and is drawn only while it is open (`topBarTabsFor`). Activity, Jobs and Checkpoints are not
  *  destinations at all any more; their addresses resolve to new homes (`RETIRED_PROJECT_TABS`). */
 export const TOP_BAR_TABS = ['overview', 'tasks', 'profiles', 'spec', 'vault', 'dashboards'] as const satisfies readonly ProjectTab[]
 export type TopBarTab = (typeof TOP_BAR_TABS)[number]
 
-/** Which top-bar tab stands for a routable tab: itself, or Overview for the Chapters view and the
- *  Needs you page, both reached from the Overview. */
-export function topBarTabFor(tab: ProjectTab): TopBarTab {
-  return tab === 'thread' || tab === 'needs' ? 'overview' : tab
+/** Which top-bar tab stands for a routable tab: itself, or Overview for the Needs you page, reached
+ *  from the Overview and titled on the page. The Chapters view highlights a tab of its own, because
+ *  the active tab is the page's title and Chapters prints none
+ *  (`every-overview-control-lands-where-you-can-act-on-it`). */
+export function topBarTabFor(tab: ProjectTab): TopBarTab | 'thread' {
+  return tab === 'needs' ? 'overview' : tab
+}
+
+/** The tabs the bar draws while `tab` is open: Chapters joins them, after Overview, only while it is
+ *  the page shown. */
+export function topBarTabsFor(tab: ProjectTab | null): readonly ProjectTab[] {
+  return tab === 'thread' ? ['overview', 'thread', ...TOP_BAR_TABS.slice(1)] : TOP_BAR_TABS
 }
 
 /** What each project tab is called on screen (the top bar, and the palette's Go to group). */

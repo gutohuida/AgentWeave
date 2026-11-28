@@ -1,7 +1,7 @@
 import { OverviewBriefing } from '@/components/overview/OverviewBriefing'
 import { toast } from '@/lib/toast'
 import { LAST_SEEN_AGO } from '../overviewVariantsMock'
-import { NEXT_FIXTURES } from '../overviewNextMock'
+import { NEXT_FIXTURES, mockNeedRows } from '../overviewNextMock'
 import type { ScreenProps } from '../routes'
 import { overviewNavigate } from './overviewNavigate'
 
@@ -17,7 +17,7 @@ export default function OverviewBriefingScreen({ route, go, now }: ScreenProps) 
     <OverviewBriefing
       projectName="Terra"
       lastSeenAt={seen == null ? null : minutesAgo(now, seen)}
-      needs={f.needs.map(({ ago, to, ...n }) => ({ ...n, at: minutesAgo(now, ago), onOpen: say(to) }))}
+      needs={mockNeedRows(f.needs, now, say)}
       running={f.running.map(({ ago, to, ...a }) => ({ ...a, at: minutesAgo(now, ago), onOpen: say(to) }))}
       finished={f.finished.map(({ ago, to, ...a }) => ({ ...a, at: minutesAgo(now, ago), onOpen: say(to) }))}
       finishedToday={f.finishedToday}

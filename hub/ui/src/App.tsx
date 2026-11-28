@@ -26,7 +26,6 @@ import { useSSE } from '@/hooks/useSSE'
 import { useNotifications } from '@/hooks/useNotifications'
 import { useWorkspaceNavigation } from '@/hooks/useWorkspaceNavigation'
 import {
-  TOP_BAR_TABS,
   type GoToName,
   type ProjectTab,
   agentDestination,
@@ -46,6 +45,7 @@ import {
   threadCheckpointsDestination,
   threadDestination,
   topBarTabFor,
+  topBarTabsFor,
   withDocument,
   type WorkspaceDestination,
 } from '@/lib/navigation'
@@ -765,7 +765,7 @@ export default function App() {
               <TopBar
                 project={{ id: currentProject.id, name: currentProject.name, path: currentProject.path_display ?? '' }}
                 projects={(projects ?? []).map((project) => ({ id: project.id, name: project.name, path: project.path_display ?? '' }))}
-                tabs={TOP_BAR_TABS}
+                tabs={topBarTabsFor(destination.kind === 'project' && destination.tab !== 'environment' ? destination.tab : null)}
                 active={
                   destination.kind === 'agent-settings'
                     ? 'profiles'

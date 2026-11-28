@@ -9,6 +9,10 @@ import { compareLanes, spendShare, type LaneStatus } from './overviewLanesModel'
 /** The Overview by who is doing what: a slim strip with the verdict and the five counts, one lane
  *  per profile, then the builds under way. Presentational: props in, callbacks out, no fetching. */
 
+/** The lanes variant (a mock only) still links its counts, so it keeps the two targets the live
+ *  Overview no longer has. */
+export type LanesTarget = OverviewTarget | 'running' | 'finished'
+
 export interface OverviewLane {
   id: string
   name: string
@@ -37,7 +41,7 @@ export interface OverviewLanesProps {
   spend: SpendFigures | null
   main: MainHealth
   builds: DashBuild[]
-  onNavigate: (target: OverviewTarget) => void
+  onNavigate: (target: LanesTarget) => void
   now: Date
 }
 

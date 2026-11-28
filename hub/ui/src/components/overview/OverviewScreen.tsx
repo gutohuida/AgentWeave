@@ -21,7 +21,12 @@ import {
 import { Icon } from "@/components/common/Icon";
 import { QueryErrorNotice } from "@/components/common/QueryErrorNotice";
 import { agentColorVars } from "@/lib/agentColors";
-import { buildDestination, goTo } from "@/lib/navigation";
+import {
+  buildDestination,
+  goTo,
+  projectDestination,
+  serializeDestination,
+} from "@/lib/navigation";
 import { useConfigStore } from "@/store/configStore";
 import {
   selectOpeningTab,
@@ -49,6 +54,7 @@ import {
 import { OverviewTabs } from "./OverviewTabs";
 import { ProjectSetupList } from "./ProjectSetupList";
 import { QuarantineList } from "./QuarantineList";
+import { useNeedRows } from "./useNeedRows";
 import "@/styles/overview-tabs.css";
 
 /** The project Overview (`overview-at-a-glance-with-dashboard-and-briefing-tabs`): two tabs over
@@ -174,16 +180,15 @@ function useOverviewItems(
     name ? agents.find((a) => a.name === name)?.color_index : undefined;
   const { main, spend, finishedToday, todays } = dashboardFigures(body, now);
 
-  const needs: DashNeed[] = body.needs.map((n) => ({
-    id: n.id,
-    kind: n.kind,
-    agent: n.agent,
-    colorIndex: colorOf(n.agent),
-    title: n.title,
-    action: n.action,
-    at: n.waiting_since,
-    onOpen: () => open.openTarget(n.target, n.agent),
-  }));
+  // The Needs you page's rows and acts: Mark seen and Try again act here too (FR-3). Closing is
+  // the page's; the Overview's rows offer no Dismiss.
+  const needs: DashNeed[] = useNeedRows(
+    projectId,
+    body.needs,
+    open,
+    colorOf,
+  ).rows;
+  const needsHref = `${window.location.pathname}${serializeDestination(projectDestination(projectId, "needs"))}`;
   const running: DashActivity[] = body.running.map((r) => ({
     id: `run-${r.run_id}`,
     agent: r.agent,
@@ -230,6 +235,7 @@ function useOverviewItems(
     spend,
     finishedToday,
     needs,
+    needsHref,
     running,
     finished,
     finishedAll,
@@ -261,6 +267,7 @@ function LiveDashboard({
     spend,
     finishedToday,
     needs,
+    needsHref,
     running,
     finished,
     builds,
@@ -286,6 +293,7 @@ function LiveDashboard({
         main={main}
         builds={builds}
         onNavigate={open.openPlace}
+        needsHref={needsHref}
         now={now}
       >
         <ChecksAndProfiles
@@ -320,6 +328,7 @@ function LiveBriefing({
     spend,
     finishedToday,
     needs,
+    needsHref,
     running,
     finishedAll,
     builds,
@@ -377,6 +386,7 @@ function LiveBriefing({
         main={main}
         builds={builds}
         onNavigate={open.openPlace}
+        needsHref={needsHref}
         now={now}
         note={note}
       />

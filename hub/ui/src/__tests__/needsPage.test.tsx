@@ -245,7 +245,7 @@ describe('Needs you page', () => {
 
   it('Mark seen marks the notice where it stands; the page stays (FR-3)', async () => {
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: 'Mark seen: master moved outside the Hub' }))
+    fireEvent.click(within(rowOf(await screen.findByText('master moved outside the Hub').then((el) => el.textContent!))).getByRole('button', { name: 'Mark seen' }))
     await waitFor(() => expect(screen.queryByText('master moved outside the Hub')).toBeNull())
     expect(calls).toEqual([{ method: 'POST', path: '/main-notices/n1/seen', body: {} }])
     expect(goTo).not.toHaveBeenCalled()
@@ -258,7 +258,7 @@ describe('Needs you page', () => {
         ? { status: 200, body: { integrations: [{ outcome: 'failed', reason: 'merge conflict in hub/hub/overview.py' }] } }
         : { status: 200, body: {} }
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: 'Try again: Lexer did not land' }))
+    fireEvent.click(within(rowOf(await screen.findByText('Lexer did not land').then((el) => el.textContent!))).getByRole('button', { name: 'Try again' }))
     expect(await within(rowOf('Lexer did not land')).findByRole('alert')).toHaveTextContent('merge conflict in hub/hub/overview.py')
     expect(calls.map((c) => c.path)).toEqual(['/tasks/task-m/integrations/retry'])
     expect(goTo).not.toHaveBeenCalled()
@@ -276,7 +276,7 @@ describe('Needs you page', () => {
 
   it('Answer opens the asking conversation (FR-4)', async () => {
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: 'Answer: Which port?' }))
+    fireEvent.click(within(rowOf(await screen.findByText('Which port?').then((el) => el.textContent!))).getByRole('button', { name: 'Answer' }))
     expect(onOpenConversation).toHaveBeenCalledWith('Developer', 'conv-q')
   })
 

@@ -233,12 +233,13 @@ describe('phase 5 App.tsx: rail-only navigation, tabs own project content', () =
   })
 
   // leaner-navigation FR-3: Chapters is reached from the Overview, which stays highlighted there.
-  it("opens Chapters from the Overview's link, with Overview the current tab", () => {
+  it("opens Chapters from the Overview's link, with a Chapters tab of its own current", () => {
     render(withQueryClient(<App />))
     fireEvent.click(screen.getByText('Chapters'))
     expect(screen.getByTestId('page-thread')).toBeInTheDocument()
     expect(window.location.search).toContain('tab=thread')
-    expect(screen.getByTestId('project-tab-overview')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByTestId('project-tab-thread')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByTestId('project-tab-overview')).not.toHaveAttribute('aria-current')
   })
 
   it('opens a knot address on the chapters view with that knot', () => {
