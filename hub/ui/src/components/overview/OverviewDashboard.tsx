@@ -38,7 +38,8 @@ export interface DashNeed {
   title: string
   /** The verb the row offers: "Answer", "Review", "Try again". */
   action: string
-  at: string
+  /** Null when the Hub does not know how long it has waited: no time is shown, never 1970. */
+  at: string | null
   onOpen: () => void
 }
 
@@ -413,7 +414,7 @@ export function OverviewDashboard({ projectName, needs, running, finished, finis
                       <span className="aw-od-row-title">{n.title}</span>
                       <span className="aw-od-row-sub">
                         <AgentMark name={n.agent} colorIndex={n.colorIndex} />
-                        <span title={formatDateTime(n.at, now)}>{formatAgo(n.at, now)}</span>
+                        {n.at ? <span title={formatDateTime(n.at, now)}>{formatAgo(n.at, now)}</span> : null}
                       </span>
                     </span>
                     <span className="aw-od-action">

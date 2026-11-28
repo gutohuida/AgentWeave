@@ -85,6 +85,8 @@ vi.mock('@/api/tasks', async (importOriginal) => {
   }
 })
 
+// The stall notice reads the open stalls through React Query; its own test covers it (needsPage).
+vi.mock('@/components/stalls/TaskStallNotice', () => ({ TaskStallNotice: () => null }))
 vi.mock('@/api/agents', () => ({
   useAgents: () => ({ data: [{ name: 'worker' }] }),
 }))

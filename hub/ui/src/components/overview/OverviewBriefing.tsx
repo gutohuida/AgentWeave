@@ -175,9 +175,11 @@ export function OverviewBriefing({ projectName, lastSeenAt, needs, running, fini
                 <button type="button" data-slot="briefing-action" className="aw-ob-link aw-ob-action" onClick={n.onOpen} title={`${n.action}: opens \u201c${n.title}\u201d`} aria-label={`${n.action}: ${n.title}`}>
                   {n.action} <Icon name="arrow_forward" size={13} />
                 </button>
-                <span className="aw-ob-when" title={formatDateTime(n.at, now)}>
-                  {formatAgo(n.at, now)}
-                </span>
+                {n.at ? (
+                  <span className="aw-ob-when" title={formatDateTime(n.at, now)}>
+                    {formatAgo(n.at, now)}
+                  </span>
+                ) : null}
               </li>
             ))}
           </ul>
