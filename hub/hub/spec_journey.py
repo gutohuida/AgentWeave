@@ -449,6 +449,24 @@ def _require_journey(document: SpecDocument) -> None:
         )
 
 
+def stage_pre_mortem(
+    session: AsyncSession, document: SpecDocument, steps: Optional[ProjectSteps] = None
+) -> None:
+    """Stage the automatic pre-mortem when *document* stands after its journey's criteria step
+    (D4). Made on every save and step move; whether it holds criteria, has had a completed or
+    three automatic firings, and whether its job is on is judged when it fires, after the commit."""
+    from . import pre_mortem
+
+    order = (steps or BUILT_IN).order()
+    path = journey(document.size, steps)
+    criteria = next((s for s in path if s in pre_mortem.CRITERIA_STEPS), None)
+    step = current_name(document.step)
+    if criteria is None or step not in order or criteria not in order:
+        return
+    if order.index(step) > order.index(criteria):
+        pre_mortem.fire_after_commit(session, document)
+
+
 async def set_step(
     session: AsyncSession,
     document: SpecDocument,
@@ -470,14 +488,7 @@ async def set_step(
     move = {"from": document.step, "to": step}
     document.step = step
     await record_event(session, document, kind="journey", actor=actor, detail={"step": move})
-    # Leaving the step that writes the criteria stages the pre-mortem (FR-11, D7); whether its job
-    # is on and automatic is judged when it fires, after this move commits.
-    from . import pre_mortem
-
-    if pre_mortem.leaves_criteria(
-        current_name(move["from"]), step, list((steps or BUILT_IN).order())
-    ):
-        pre_mortem.fire_after_commit(session, document)
+    stage_pre_mortem(session, document, steps)
     return move
 
 

@@ -147,7 +147,9 @@ async def test_the_button_fires_once_and_the_route_lists_it(
     assert firing["job"] == JOB and firing["outcome"] == "written"
     assert firing["subject"] == {"document": document_id, "path": PATH}
     assert firing["trigger"] == pre_mortem.REQUESTED
-    assert firing["findings"] == [{"story": STORY, "requirement": "FR-1", "cites": ["app.py:12"]}]
+    assert firing["findings"] == [
+        {"kind": None, "story": STORY, "requirement": "FR-1", "cites": ["app.py:12"]}
+    ]
     (listed,) = await _listed(app, auth_headers)
     assert listed["id"] == firing["id"] and listed["outcome"] == "written"
     assert listed["trigger"] == "requested" and listed["model"] == HAIKU
@@ -404,3 +406,38 @@ def test_a_finding_names_a_requirement_only_by_one_of_the_documents_identifiers(
         ("b", "FR-1"),
         ("c", None),
     ]
+
+
+def test_a_finding_keeps_its_kind_one_to_seven_and_anything_else_is_none():
+    answer = pre_mortem.PreMortemAnswer(
+        findings=[
+            pre_mortem.Finding(story=name, kind=kind)
+            for name, kind in (("a", 3), ("b", 7), ("c", None), ("d", 9), ("e", "x"))
+        ]
+    )
+
+    kept = pre_mortem.kept_findings(answer, {})
+
+    assert [f["kind"] for f in kept] == [3, 7, None, None, None]
+    assert pre_mortem.PROMPT_VERSION != "pre-mortem-1"
+    for number in range(1, 8):
+        assert f"\n{number}. " in pre_mortem._READING
+
+
+@pytest.mark.asyncio
+async def test_a_save_past_the_criteria_step_fires_once_and_a_failing_runner_is_capped(
+    app, auth_headers, run_headers, worker  # noqa: F811
+):
+    fake = worker(fail=True)
+    await _configure(app, auth_headers, mode="automatic")
+    await _drafted(app, auth_headers, run_headers)
+    await _move(app, auth_headers, size="large", step="approach")
+    await _firings()
+    for _ in range(5):
+        saved = await _submit(app, run_headers, _document(), path=PATH)
+        assert saved.status_code in (200, 201), saved.text
+        await pre_mortem.settled()
+
+    firings = await _firings()
+    assert len(firings) == 3 and len(fake.calls) == 3
+    assert all(f["outcome"] == "failed" for f in firings)

@@ -290,7 +290,10 @@ async def test_only_a_document_with_unanswered_findings_reports_the_gap(
     (saved_gap,) = _gaps(saves[some])
     (checked_gap,) = _gaps(checks[some])
     assert saved_gap == checked_gap
-    assert saved_gap["message"].startswith("2 of 3 pre-mortem findings unanswered")
+    assert saved_gap["message"].startswith("2 of 3 findings of pre-mortem")
+    message = saved_gap["message"]
+    assert some_firing in message and STORIES[0] not in message
+    assert f"2. [FR-1] {STORIES[1]}" in message and STORIES[2] in message
     assert saves[some]["ready_to_approve"] is False
     assert checks[some]["ready"] is False
 
@@ -365,7 +368,7 @@ async def test_it_fires_on_its_own_once_and_again_only_on_the_button_or_after_a_
     assert (button["trigger"], automatic["trigger"]) == ("requested", "criteria_written")
     # The button's findings are the ones the gap and the briefing count.
     (gap,) = _gaps(await _check(app, auth_headers, path=first))
-    assert gap["message"].startswith("2 of 2 pre-mortem findings unanswered")
+    assert gap["message"].startswith("2 of 2 findings of pre-mortem")
     block = await _briefing(app, auth_headers, path=first)
     assert "The button's finding." in block and STORIES[0] not in block
 
