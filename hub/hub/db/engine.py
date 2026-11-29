@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from ..config import settings
-from . import sqlite_pragmas
+from . import lock_holds, sqlite_pragmas
 
 # AIJob, JobRun and ProjectInstructions are imported for their side effect: importing
 # a model registers its mapper on Base.metadata, which is what `create_all` (below)
@@ -64,6 +64,8 @@ def make_engine(database_url: str) -> AsyncEngine:
         connect_args=connect_args_for(database_url),
     )
     sqlite_pragmas.install(built.sync_engine)
+    # A write transaction holding the lock over a second is logged with the code that held it (F1215).
+    lock_holds.install(built.sync_engine)
     return built
 
 
