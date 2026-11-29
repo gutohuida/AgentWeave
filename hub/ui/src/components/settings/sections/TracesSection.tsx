@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { readableApiError } from '@/api/client'
+import { useHistorySettings } from '@/api/history'
 import { downloadTraceExport, useClearTraces, useTraceSettings, useUpdateTraceSettings } from '@/api/traces'
 import { DeleteConfirmDialog } from '@/components/common/DeleteConfirmDialog'
 import { SettingsLoading, SettingsNotice, SettingsPage } from '@/components/ui/settings'
@@ -30,10 +31,11 @@ function sinceFor(range: TraceRange): string | undefined {
 /** Project settings → Traces, on the Hub. Retention, the collector switch and the endpoint apply
  *  on change; headers are replaced through the dialog; download and clear act on the chosen span,
  *  and clearing is confirmed first. */
-export function TracesSection() {
+export function TracesSection({ onOpenHistory }: { onOpenHistory?: () => void } = {}) {
   const projectId = useConfigStore((state) => state.selectedProjectId)
   const { data: settings, error, refetch } = useTraceSettings()
   const update = useUpdateTraceSettings()
+  const { data: history, error: historyError } = useHistorySettings()
   const clear = useClearTraces()
   const [range, setRange] = useState<TraceRange>('week')
   const [downloading, setDownloading] = useState(false)
@@ -91,6 +93,8 @@ export function TracesSection() {
         now={new Date()}
         range={range}
         notices={notices}
+        historyAction={historyError ? undefined : history?.kinds?.find((kind) => kind.kind === 'traces')?.action}
+        onOpenHistory={onOpenHistory}
         downloading={downloading}
         onRangeChange={setRange}
         onDownload={() => void download()}

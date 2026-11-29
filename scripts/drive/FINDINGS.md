@@ -41195,7 +41195,7 @@ Agents are told that who holds a task is the operator's, but no component under 
 
 ## F1115 (C) -- a full garbage collection can hold a Hub's event loop past 100 ms
 
-**Status:** open 2026-10-31. Found measuring F1111; only measured in the test process, not on a running Hub.
+**Status:** fixed 2026-11-29 on HSB-9 (`agentweave/task/task-39eb8ba23d8c`): `main.freeze_startup_heap()` collects and freezes the heap at the end of `lifespan()` start-up, and the tool surface's warm-up freezes what its imports built. Measured on the operator's copy under the history retention backlog drive: every loop stall over 60 ms was a gen2 collection (up to 204 ms; 60 ms idle); frozen, the worst stall was 29 ms. Held by `hub/tests/test_startup_heap_frozen.py`.
 **Source:** found by driving
 **Theme:** Performance
 **Ready:** no: measure a live Hub first

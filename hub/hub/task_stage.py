@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Sequence, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import loose_close, workspace_preparation
@@ -67,6 +67,12 @@ KIND_LANDING = "landing"
 _AFTER_THE_WORK = ("completed", "under_review", "revision_needed", "approved")
 
 
+# The transitions' own order, as `+sequence`: given the bare column, SQLite walks the whole table in
+# its order rather than read a page's tasks' moves through `ix_task_transitions_task_sequence` and
+# sort them (2.6 ms against 0.6 ms for a page of 100 on the operator's database).
+_TRANSITION_ORDER = literal_column(f"+{TaskTransition.__tablename__}.sequence")
+
+
 def _aware(moment: datetime) -> datetime:
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
 
@@ -76,6 +82,22 @@ def _one_line(text: Optional[str], limit: int = 160) -> Optional[str]:
     if not line:
         return None
     return line if len(line) <= limit else line[: limit - 1].rstrip() + "…"
+
+
+async def _newest_landings(
+    session: AsyncSession, project_id: str, ids: Sequence[str]
+) -> Dict[str, TaskLanding]:
+    """Each of *ids*' newest landing, by task id."""
+    landings: Dict[str, TaskLanding] = {}
+    for landing in (
+        await session.execute(
+            select(TaskLanding)
+            .where(TaskLanding.project_id == project_id, TaskLanding.task_id.in_(ids))
+            .order_by(TaskLanding.created_at, TaskLanding.order_key)
+        )
+    ).scalars():
+        landings[landing.task_id] = landing
+    return landings
 
 
 async def attach_stages(session: AsyncSession, responses: list, *, project_id: str) -> None:
@@ -96,30 +118,25 @@ async def attach_stages(session: AsyncSession, responses: list, *, project_id: s
         if task_id not in running or started < running[task_id]:
             running[task_id] = started
 
-    landings: Dict[str, TaskLanding] = {}
-    for landing in (
-        await session.execute(
-            select(TaskLanding)
-            .where(TaskLanding.project_id == project_id, TaskLanding.task_id.in_(ids))
-            .order_by(TaskLanding.created_at, TaskLanding.order_key)
-        )
-    ).scalars():
-        landings[landing.task_id] = landing
+    landings = await _newest_landings(session, project_id, ids)
 
     # When each task last entered its current status; later rows win.
     entered: Dict[Tuple[str, str], datetime] = {}
     # Why a closed task was cancelled, from the note of the move that closed it.
     cancelled: Dict[str, str] = {}
-    for task_id, to_status, at, note in await session.execute(
-        select(
-            TaskTransition.task_id,
-            TaskTransition.to_status,
-            TaskTransition.created_at,
-            TaskTransition.note,
+    moves = (
+        await session.execute(
+            select(
+                TaskTransition.task_id,
+                TaskTransition.to_status,
+                TaskTransition.created_at,
+                TaskTransition.note,
+            )
+            .where(TaskTransition.project_id == project_id, TaskTransition.task_id.in_(ids))
+            .order_by(_TRANSITION_ORDER)
         )
-        .where(TaskTransition.project_id == project_id, TaskTransition.task_id.in_(ids))
-        .order_by(TaskTransition.sequence)
-    ):
+    ).all()
+    for task_id, to_status, at, note in moves:
         entered[(task_id, to_status)] = at
         if to_status == "rejected":
             cancelled.pop(task_id, None)
@@ -185,7 +202,12 @@ async def attach_stages(session: AsyncSession, responses: list, *, project_id: s
         [r.id for r in responses if r.status == "completed" and not r.awaiting_answer_reason],
     )
     checks = await check_states(
-        session, [(r.id, r.status) for r in responses], project_id=project_id, holds=holds
+        session,
+        [(r.id, r.status) for r in responses],
+        project_id=project_id,
+        holds=holds,
+        landings=landings,
+        moves=[(task_id, to_status, at) for task_id, to_status, at, _ in moves],
     )
 
     held_on = {
@@ -353,6 +375,8 @@ async def check_states(
     *,
     project_id: str,
     holds: Optional[Dict[str, Any]] = None,
+    landings: Optional[Dict[str, TaskLanding]] = None,
+    moves: Optional[Sequence[Tuple[str, str, datetime]]] = None,
 ) -> Dict[str, Dict[str, str]]:
     """The latest-check-state algorithm (`task-stages-in-the-build-view-and-dependency-map` FR-3..
     FR-5): each of *tasks* (`(id, status)`) to its one check state `{kind, state}`, absent where it
@@ -368,7 +392,11 @@ async def check_states(
       sends work back is the sent-back task's -- and never before its last send-back unless it is
       sent back now.
     - With no such run, a completed task whose hold asks for a run is waiting.
-    - A running run still waiting for its check slot is waiting."""
+    - A running run still waiting for its check slot is waiting.
+
+    *landings* (each task's newest, as `_newest_landings` reads them) and *moves* (each task's
+    `(task_id, to_status, created_at)` in sequence order) are what `attach_stages` has already
+    read of the same tasks; given, they are not read again."""
     from . import project_checks
 
     holds = holds or {}
@@ -378,15 +406,8 @@ async def check_states(
     if not ids:
         return states
 
-    landings: Dict[str, TaskLanding] = {}
-    for landing in (
-        await session.execute(
-            select(TaskLanding)
-            .where(TaskLanding.project_id == project_id, TaskLanding.task_id.in_(ids))
-            .order_by(TaskLanding.created_at, TaskLanding.order_key)
-        )
-    ).scalars():
-        landings[landing.task_id] = landing
+    if landings is None:
+        landings = await _newest_landings(session, project_id, ids)
 
     # Every run a landing batch recorded: never a task's pre-review run.
     batch_runs: Dict[str, str] = {}
@@ -413,11 +434,15 @@ async def check_states(
     # When this round of work began, per task (see above).
     opened: Dict[str, datetime] = {}
     sent_back: Dict[str, datetime] = {}
-    for task_id, to_status, at in await session.execute(
-        select(TaskTransition.task_id, TaskTransition.to_status, TaskTransition.created_at)
-        .where(TaskTransition.project_id == project_id, TaskTransition.task_id.in_(ids))
-        .order_by(TaskTransition.sequence)
-    ):
+    if moves is None:
+        moves = (
+            await session.execute(
+                select(TaskTransition.task_id, TaskTransition.to_status, TaskTransition.created_at)
+                .where(TaskTransition.project_id == project_id, TaskTransition.task_id.in_(ids))
+                .order_by(_TRANSITION_ORDER)
+            )
+        ).all()
+    for task_id, to_status, at in moves:
         status = status_of[task_id]
         if to_status == "revision_needed":
             sent_back[task_id] = at
@@ -432,24 +457,33 @@ async def check_states(
             if since is None or _aware(at) > _aware(since):
                 opened[task_id] = at
 
-    newest: Dict[str, TaskCheckRun] = {}
-    for run in (
-        await session.execute(
-            select(TaskCheckRun)
-            .where(
-                TaskCheckRun.project_id == project_id,
-                TaskCheckRun.task_id.in_(ids),
-                TaskCheckRun.state != project_checks.SUPERSEDED,
-            )
-            .order_by(TaskCheckRun.started_at, TaskCheckRun.id)
+    # The newest run per task is chosen from these columns alone, and only the chosen runs are read
+    # whole: every run carries its checks' results, ~10 KB each, and a page of tasks has hundreds of
+    # runs it never shows.
+    newest_id: Dict[str, str] = {}
+    for run_id, run_task_id, started_at in await session.execute(
+        select(TaskCheckRun.id, TaskCheckRun.task_id, TaskCheckRun.started_at)
+        .where(
+            TaskCheckRun.project_id == project_id,
+            TaskCheckRun.task_id.in_(ids),
+            TaskCheckRun.state != project_checks.SUPERSEDED,
         )
-    ).scalars():
-        if run.id in landing_run_ids:
+        .order_by(TaskCheckRun.started_at, TaskCheckRun.id)
+    ):
+        if run_id in landing_run_ids:
             continue
-        since = opened.get(run.task_id)
-        if since is not None and _aware(run.started_at) < _aware(since):
+        since = opened.get(run_task_id)
+        if since is not None and _aware(started_at) < _aware(since):
             continue
-        newest[run.task_id] = run
+        newest_id[run_task_id] = run_id
+    newest: Dict[str, TaskCheckRun] = {}
+    if newest_id:
+        for run in (
+            await session.execute(
+                select(TaskCheckRun).where(TaskCheckRun.id.in_(list(newest_id.values())))
+            )
+        ).scalars():
+            newest[run.task_id] = run
 
     for task_id in ids:
         status = status_of[task_id]

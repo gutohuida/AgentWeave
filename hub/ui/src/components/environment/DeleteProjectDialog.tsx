@@ -14,10 +14,13 @@ export function DeleteProjectDialog({
   project,
   onClose,
   onDeleted,
+  archivePath = null,
 }: {
   project: ProjectSummary | null
   onClose: () => void
   onDeleted: () => void
+  /** The project's history archive, when one exists: named here because deleting leaves it. */
+  archivePath?: string | null
 }) {
   const [typed, setTyped] = useState('')
   // On by default (fix-D1): a deleted project's private notes are not left behind unseen.
@@ -63,6 +66,12 @@ export function DeleteProjectDialog({
           This removes the project from AgentWeave — its profiles, threads, tasks, and every
           other record — permanently. The folder on disk is never touched.
         </p>
+
+        {archivePath ? (
+          <p className="mt-2 text-xs" style={{ color: 'var(--text-2)' }} data-testid="delete-archive-line">
+            Its history archive at <strong>{archivePath}</strong> is kept: deleting the project does not touch that file.
+          </p>
+        ) : null}
 
         <label className="mt-4 block text-xs">
           Type <strong>{project.name}</strong> to confirm

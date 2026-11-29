@@ -3,27 +3,43 @@
 The Hub deletes spans older than the project's retention window on its own, in small batches off
 the request path; the operator sets the window in the project's trace settings. Agent outputs,
 events, messages and runs are history and are never touched.
+
+Since `history-stays-bounded` (D1, D3) the window is the project's `traces` history policy, and the
+sweep is the traces kind of `history_retention.sweep`: the tests that count deletes choose the
+action `delete`, and under the default `archive` the spans leave once the archive holds them.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import sqlite3
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from sqlalchemy import event, func, select, text
 
-from hub import db_maintenance, trace_retention
+from hub import db_maintenance, history_retention, trace_retention
 from hub.db.engine import async_session_factory, engine
-from hub.db.models import EventLog, TraceSpan
+from hub.db.models import EventLog, HistoryPolicy, Project, TraceSpan
 
 from .conftest import TEST_PROJECT_ID
 
 PROJECT = TEST_PROJECT_ID
 NOW = datetime(2026, 10, 25, 12, 0, 0, tzinfo=timezone.utc)
 SETTINGS = f"/api/v1/projects/{PROJECT}/traces/settings"
+
+
+@pytest.fixture(autouse=True)
+async def _archive_in_tmp(app, tmp_path):
+    """Each test's archive in its own folder, not beside the suite's shared database."""
+    async with async_session_factory() as db:
+        project = await db.get(Project, PROJECT)
+        project.history_archive_folder = str(tmp_path)
+        await db.commit()
+    return tmp_path
 
 
 def _span(project: str, start: datetime, name: str = "s") -> TraceSpan:
@@ -46,6 +62,13 @@ async def _add(*spans: TraceSpan) -> None:
         await db.commit()
 
 
+async def _deleting(project: str = PROJECT) -> None:
+    """*project* deletes its spans when they leave the window (the default is archive)."""
+    async with async_session_factory() as db:
+        db.add(HistoryPolicy(project_id=project, kind="traces", action="delete"))
+        await db.commit()
+
+
 async def _names(project: str = PROJECT) -> set:
     async with async_session_factory() as db:
         rows = await db.execute(select(TraceSpan.name).where(TraceSpan.project_id == project))
@@ -53,6 +76,7 @@ async def _names(project: str = PROJECT) -> set:
 
 
 async def test_spans_older_than_the_default_window_go_and_newer_ones_stay(app) -> None:
+    await _deleting()
     window = timedelta(days=trace_retention.DEFAULT_RETENTION_DAYS)
     await _add(
         _span(PROJECT, NOW - window - timedelta(days=30), "ancient"),
@@ -76,6 +100,7 @@ async def test_the_window_is_the_projects_and_the_next_sweep_honours_a_change(
     got = (await app.get(SETTINGS, headers=auth_headers)).json()
     assert got["retention_days"] == trace_retention.DEFAULT_RETENTION_DAYS
     assert got["retention_days_default"] == trace_retention.DEFAULT_RETENTION_DAYS
+    await _deleting()
     await _add(
         _span(PROJECT, NOW - timedelta(days=5), "five-days"),
         _span(PROJECT, NOW - timedelta(days=2), "two-days"),
@@ -95,6 +120,20 @@ async def test_the_window_is_the_projects_and_the_next_sweep_honours_a_change(
 
     reset = await app.put(SETTINGS, json={"retention_days": None}, headers=auth_headers)
     assert reset.json()["retention_days"] == trace_retention.DEFAULT_RETENTION_DAYS
+
+
+async def test_spans_under_the_default_archive_action_leave_once_archived(app, tmp_path) -> None:
+    """The default traces action is archive (`history-stays-bounded`, FR-2): an old span leaves
+    the live database only into the archive, with its content (FR-6)."""
+    await _add(_span(PROJECT, NOW - timedelta(days=400), "ancient"), _span(PROJECT, NOW, "new"))
+    report = await trace_retention.sweep(now=NOW)
+    assert await _names() == {"new"}
+    assert (report[PROJECT]["action"], report[PROJECT]["deleted"]) == ("archive", 1)
+    archive = sqlite3.connect(str(tmp_path / f"{PROJECT}.history.db"))
+    try:
+        assert [r[0] for r in archive.execute("SELECT name FROM trace_spans")] == ["ancient"]
+    finally:
+        archive.close()
 
 
 async def test_a_window_outside_its_bounds_is_refused(app, auth_headers) -> None:
@@ -125,7 +164,8 @@ async def test_a_large_backlog_is_deleted_in_small_transactions_readers_run_betw
     """The first sweep on the operator's database removes tens of thousands of spans: it must
     never be one delete, and a reader must get in while it runs (retention-no-stall)."""
     old = NOW - timedelta(days=60)
-    backlog = trace_retention.BATCH_SIZE * 4 + 7
+    backlog = history_retention.BATCH_MAX * 4 + 7
+    await _deleting()
     async with async_session_factory() as db:
         await db.execute(
             TraceSpan.__table__.insert(),
@@ -169,7 +209,7 @@ async def test_a_large_backlog_is_deleted_in_small_transactions_readers_run_betw
         event.remove(engine.sync_engine, "after_cursor_execute", _count)
     assert report[PROJECT]["deleted"] == backlog
     assert len(deletes) >= 5
-    assert max(deletes) <= trace_retention.BATCH_SIZE
+    assert max(deletes) <= history_retention.BATCH_MAX
     assert any(not done for _, done in reads), "no read ran while the sweep was in progress"
     assert await _names() == set()
 
@@ -177,14 +217,14 @@ async def test_a_large_backlog_is_deleted_in_small_transactions_readers_run_betw
 async def test_the_maintenance_pass_sweeps_then_refreshes_statistics(app, monkeypatch) -> None:
     calls: list = []
 
-    async def _sweep(now=None):  # noqa: ANN001
+    async def _sweep(now=None, kinds=history_retention.KINDS):  # noqa: ANN001
         calls.append("sweep")
         return {}
 
     async def _stats():
         calls.append("stats")
 
-    monkeypatch.setattr(trace_retention, "sweep", _sweep)
+    monkeypatch.setattr(history_retention, "sweep", _sweep)
     monkeypatch.setattr(db_maintenance, "refresh_statistics", _stats)
     await db_maintenance.run_pass(statistics_due=True)
     await db_maintenance.run_pass(statistics_due=False)
@@ -194,14 +234,14 @@ async def test_the_maintenance_pass_sweeps_then_refreshes_statistics(app, monkey
 async def test_a_failing_sweep_does_not_end_the_maintenance_loop(app, monkeypatch) -> None:
     passes: list = []
 
-    async def _sweep(now=None):  # noqa: ANN001
+    async def _sweep(now=None, kinds=history_retention.KINDS):  # noqa: ANN001
         passes.append(1)
         raise RuntimeError("boom")
 
     async def _stats():
         return None
 
-    monkeypatch.setattr(trace_retention, "sweep", _sweep)
+    monkeypatch.setattr(history_retention, "sweep", _sweep)
     monkeypatch.setattr(db_maintenance, "refresh_statistics", _stats)
     monkeypatch.setattr(db_maintenance, "FIRST_PASS_DELAY_SECONDS", 0)
     monkeypatch.setattr(db_maintenance, "PASS_INTERVAL_SECONDS", 0.01)

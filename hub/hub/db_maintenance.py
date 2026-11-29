@@ -2,8 +2,9 @@
 
 Started in `main.lifespan` and cancelled with it. Each pass, off every request's path:
 
-1. the trace retention sweep (`trace_retention.sweep`), batched so it never stalls a reader;
-   then the removal of archived chats' merged worktrees and ended review runs' checkouts
+1. the history retention pass (`history_retention.sweep`, `history-stays-bounded` D3): traces,
+   test results, agent output and the event log, each outside its window deleted or archived, in
+   time-boxed batches that never stall a reader or hold the write lock long; then the removal of archived chats' merged worktrees and ended review runs' checkouts
    (`thread_cleanup.sweep`);
 2. at least once a day, a refresh of the query planner's statistics. Measured: `ANALYZE` had never
    run on the operator's database (no `sqlite_stat1`), so the planner chose indexes blind.
@@ -21,7 +22,7 @@ import logging
 import time
 from typing import Optional
 
-from . import thread_cleanup, trace_retention
+from . import history_retention, thread_cleanup
 from .db.engine import engine
 
 logger = logging.getLogger(__name__)
@@ -46,9 +47,9 @@ async def refresh_statistics() -> None:
 async def run_pass(*, statistics_due: bool) -> None:
     """One maintenance pass. Each step's failure is logged and does not stop the other."""
     try:
-        await trace_retention.sweep()
+        await history_retention.sweep()
     except Exception as exc:  # noqa: BLE001 -- the next pass tries again
-        logger.warning("Trace retention sweep failed (retried next pass): %s", exc)
+        logger.warning("History retention pass failed (retried next pass): %s", exc)
     try:
         await thread_cleanup.sweep()
     except Exception as exc:  # noqa: BLE001 -- the next pass tries again

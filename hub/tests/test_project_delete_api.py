@@ -38,6 +38,7 @@ from hub.db.models import (
     EventLog,
     EvidenceFootprint,
     EvidenceReview,
+    HistoryPolicy,
     InboundQueueEntry,
     JobRun,
     KnownFailingTest,
@@ -179,6 +180,8 @@ PROJECT_SCOPED_TABLE_NAMES = [
     # quarantined`).
     "quarantined_tests",
     "never_quarantine_marks",
+    # A kind of history's retention policy (`history-stays-bounded`, D1).
+    "history_policies",
 ]
 
 
@@ -364,6 +367,7 @@ async def _seed_full_project(session, project_id: str, tag: str) -> None:
     session.add(ManagerJob(project_id=project_id, job=f"job-{tag}", enabled=True))
     session.add(VaultSettings(project_id=project_id, private_location=f"/vault-{tag}"))
     session.add(TraceSettings(project_id=project_id, otlp_headers={}))
+    session.add(HistoryPolicy(project_id=project_id, kind="test_results", window_days=5))
     session.add(
         TraceSpan(
             span_id=f"{tag}span"[:16],

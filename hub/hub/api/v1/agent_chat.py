@@ -354,7 +354,7 @@ async def _run_facts_for(
     The `project_id` predicate is enforcement, not inference: the ids come from rows this route
     already filtered, so the query would be safe without it — but the map is a new cross-project
     leak surface, `test_bola.py` covers these routes because that matters, and
-    `ix_runs_project_agent` makes the predicate free.
+    `ix_runs_project_agent_moments` makes the predicate free.
     """
     run_ids = {entry.run_id for entry in entries if entry.run_id}
     if not run_ids:

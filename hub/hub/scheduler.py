@@ -1406,30 +1406,37 @@ class FiringFacts:
                 )
             ).all()
             loops: "list[Loop]" = []
+            seen: "Set[str]" = set()
+            builds: "list[Any]" = []
             for loop, build in rows:
-                if loop not in loops:
+                if loop.id not in seen:
+                    seen.add(loop.id)
                     loops.append(loop)
                 if build is not None:
-                    self._memo.setdefault(("builds", project_id), []).append(build)
+                    builds.append(build)
+            # Looked up once per loop and per task by a board read (HSB-8): by key, not by scan.
+            # The first build of each loop and id, as the scan they replace found it.
+            by_loop: "Dict[Optional[str], Any]" = {}
+            by_id: "Dict[str, Any]" = {}
+            for build in builds:
+                by_loop.setdefault(build.loop_id, build)
+                by_id.setdefault(build.id, build)
+            self._memo[("builds_by_loop", project_id)] = by_loop
+            self._memo[("builds_by_id", project_id)] = by_id
             return loops
 
         return await self._once(("loops", project_id), read)
 
-    async def _builds(self, project_id: str) -> "list[Any]":
-        """The builds the project's loops serve, read with the loops."""
-        await self.loops(project_id)
-        return list(self._memo.get(("builds", project_id), []))
-
     async def build_of_loop(self, loop: Loop) -> Any:
         """The build *loop* serves, or None (a loop no build owns runs as before)."""
-        return next(
-            (row for row in await self._builds(loop.project_id) if row.loop_id == loop.id), None
-        )
+        await self.loops(loop.project_id)
+        return self._memo[("builds_by_loop", loop.project_id)].get(loop.id)
 
     async def build_by_id(self, project_id: str, build_id: Optional[str]) -> Any:
         if not build_id:
             return None
-        found = next((row for row in await self._builds(project_id) if row.id == build_id), None)
+        await self.loops(project_id)
+        found = self._memo[("builds_by_id", project_id)].get(build_id)
         if found is None:
             from .db.models import Build
 

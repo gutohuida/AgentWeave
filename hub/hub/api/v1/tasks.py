@@ -18,9 +18,10 @@ from typing import (
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import Field
-from sqlalchemy import case, func, literal_column, select
+from sqlalchemy import case, func, inspect, literal_column, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.util import identity_key
 
 from ... import (
     agent_profiles,
@@ -296,17 +297,10 @@ async def _attach_requirements(
     if build_task_ids:
         from ... import builds
 
-        build_tasks = (
-            (await session.execute(select(Task).where(Task.id.in_(build_task_ids)))).scalars().all()
-        )
-        checkers = await builds.checkers_by_task(session, build_tasks)
-        for response in responses:
-            if response.build_id:
-                response.checker = checkers.get(response.id)
-        marks = await builds.default_marks_by_task(session, build_tasks)
-        for response in responses:
-            response.builder_by_default = marks.get(response.id, {}).get("builder", False)
-            response.checker_by_default = marks.get(response.id, {}).get("checker", False)
+        build_tasks = await _tasks_held_or_read(session, build_task_ids)
+        # Read once and held here, before the two helpers below: each finds its builds with
+        # `session.get`, which answers from the session's identity map only while something still
+        # holds the row. Without this list a page of 90 builds read them 180 times, one by one.
         build_rows = (
             (
                 await session.execute(
@@ -318,11 +312,35 @@ async def _attach_requirements(
             .scalars()
             .all()
         )
+        checkers = await builds.checkers_by_task(session, build_tasks)
+        for response in responses:
+            if response.build_id:
+                response.checker = checkers.get(response.id)
+        marks = await builds.default_marks_by_task(session, build_tasks)
+        for response in responses:
+            response.builder_by_default = marks.get(response.id, {}).get("builder", False)
+            response.checker_by_default = marks.get(response.id, {}).get("checker", False)
         pull_requests_by_build = {row.id: builds.pull_request_view(row) for row in build_rows}
         for response in responses:
             if response.build_id:
                 response.pull_request = pull_requests_by_build.get(response.build_id)
     return responses
+
+
+async def _tasks_held_or_read(session: AsyncSession, task_ids: Sequence[str]) -> List[Task]:
+    """The tasks *task_ids* names: those this session already holds, loaded and unexpired, from its
+    identity map, and only the rest read -- the task list has just read its whole page."""
+    held: List[Task] = []
+    missing: List[str] = []
+    for task_id in task_ids:
+        task = session.identity_map.get(identity_key(Task, task_id))
+        if task is not None and not inspect(task).expired_attributes:
+            held.append(task)
+        else:
+            missing.append(task_id)
+    if missing:
+        held.extend((await session.execute(select(Task).where(Task.id.in_(missing)))).scalars())
+    return held
 
 
 async def _attach_dependencies(
@@ -635,8 +653,11 @@ async def _attach_assignee_liveness(
     ever report.
     """
     await _attach_queue_state(session, responses, project_id)
-    await task_stage.attach_stages(session, responses, project_id=project_id)
-    await _attach_dependency_stages(session, responses, project_id=project_id)
+    # The page's off-page prerequisites and dependents are staged in the same pass as the page:
+    # a second `attach_stages` for them read every one of its tables again.
+    off_page = await _off_page_refs(session, responses, project_id=project_id)
+    await task_stage.attach_stages(session, [*responses, *off_page], project_id=project_id)
+    _attach_dependency_stages(responses, off_page)
     await _attach_failed_checks(session, responses, project_id=project_id)
     assignees = {response.assignee for response in responses if response.assignee}
     if not assignees:
@@ -693,10 +714,11 @@ async def _attach_failed_checks(
     task_ids = [response.id for response in responses]
     if not task_ids:
         return
+    # Ranked by id alone, and the results read for the newest only: every run carries its checks'
+    # results, and a window over them would carry every run's.
     newest = (
         select(
-            TaskCheckRun.task_id,
-            TaskCheckRun.results,
+            TaskCheckRun.id,
             func.row_number()
             .over(
                 partition_by=TaskCheckRun.task_id,
@@ -708,7 +730,9 @@ async def _attach_failed_checks(
         .subquery()
     )
     rows = await session.execute(
-        select(newest.c.task_id, newest.c.results).where(newest.c.rank == 1)
+        select(TaskCheckRun.task_id, TaskCheckRun.results).where(
+            TaskCheckRun.id.in_(select(newest.c.id).where(newest.c.rank == 1))
+        )
     )
     failed = {
         task_id: sum(
@@ -754,27 +778,46 @@ async def stage_rows(
     ]
 
 
-async def _attach_dependency_stages(
+async def _off_page_refs(
     session: AsyncSession, responses: List[TaskResponse], *, project_id: str
-) -> None:
+) -> List[TaskResponse]:
+    """Each prerequisite and dependent of *responses* that is not itself on the page, read and
+    given what its `stage` and `check_state` are derived from, ready to be staged beside the page.
+    Its own prerequisites are not read: they only word `stage_waits_on`, which a reference does
+    not carry."""
+    on_page = {r.id for r in responses}
+    missing = {
+        ref.id
+        for r in responses
+        for ref in [*(r.prerequisites or []), *(r.dependents or [])]
+        if ref.id not in on_page
+    }
+    if not missing:
+        return []
+    others = [
+        _task_response(task)
+        for task in (await session.execute(select(Task).where(Task.id.in_(missing))))
+        .scalars()
+        .all()
+    ]
+    return await _attach_awaiting_answer(session, others, project_id=project_id)
+
+
+def _attach_dependency_stages(responses: List[TaskResponse], off_page: List[TaskResponse]) -> None:
     """Fill each prerequisite's and dependent's `stage` and `check_state` (FR-9, FR-11).
 
-    A task on this page lends its own, already derived; one off the page is derived by
-    `stage_reads`, the same derivation, so a map node drawn from a prerequisite agrees with the
-    task's own row wherever that row is read. Runs after `attach_stages`."""
-    own = {r.id: {"stage": r.stage, "check_state": r.check_state} for r in responses}
-    refs = [ref for r in responses for ref in [*(r.prerequisites or []), *(r.dependents or [])]]
-    missing = {ref.id for ref in refs if ref.id not in own}
-    if missing:
-        others = list(
-            (await session.execute(select(Task).where(Task.id.in_(missing)))).scalars().all()
-        )
-        own.update(await stage_reads(session, project_id, others))
-    for ref in refs:
+    A task on this page lends its own, already derived; one off the page lends the one derived
+    beside the page from `_off_page_refs`, the same derivation `stage_reads` makes, so a map node
+    drawn from a prerequisite agrees with the task's own row wherever that row is read. Runs after
+    `attach_stages`."""
+    own = {r.id: r for r in [*responses, *off_page]}
+    for ref in (
+        ref for r in responses for ref in [*(r.prerequisites or []), *(r.dependents or [])]
+    ):
         read = own.get(ref.id)
         if read is not None:
-            ref.stage = read["stage"]
-            ref.check_state = read["check_state"]
+            ref.stage = read.stage
+            ref.check_state = read.check_state
 
 
 async def task_stage_reads(
@@ -1355,6 +1398,25 @@ async def list_tasks(
     session: AsyncSession = Depends(get_session),
 ):
     project_id, _ = project
+    # A screen's poll asks for the same page several times at once; while nothing is written in
+    # between, they share one answer (`read_memo.PollReadMemoMiddleware`, HSB-8).
+    filters = (agent, task_status, spec_document_id, no_spec, exclude_archived_completed, loop_id)
+    return await _list_tasks_page(session, project_id, *filters, offset=offset, limit=limit)
+
+
+async def _list_tasks_page(
+    session: AsyncSession,
+    project_id: str,
+    agent: Optional[str],
+    task_status: Optional[str],
+    spec_document_id: Optional[str],
+    no_spec: bool,
+    exclude_archived_completed: bool,
+    loop_id: Optional[str],
+    *,
+    offset: int,
+    limit: int,
+) -> TaskListResponse:
     q = select(Task).where(Task.project_id == project_id)
     if agent:
         q = q.where(Task.assignee == agent)

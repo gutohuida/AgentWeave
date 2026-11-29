@@ -324,3 +324,172 @@ def test_a_boolean_done_is_refused_with_what_the_field_means():
             slices=[{"key": "s1", "title": "One", "intent": "i", "done": False}],
         )
     assert "not whether it is finished" in str(refused.value)
+
+
+# ---------------------------------------------------------------------------
+# The acceptance drive's criterion (`specs-catch-missing-refresh-paths-...` FR-1, FR-2)
+# ---------------------------------------------------------------------------
+
+
+def _drive_document(drive_criterion=None, *, with_drive_task=True):
+    """A change whose first task is the acceptance drive serving `drive` (which also carries a
+    unit-test criterion), and one build task after it."""
+    unit = {"key": "unit", "requirement": "drive", "given": "g", "when": "w", "then": "t"}
+    criteria = [
+        unit,
+        {"key": "build-c", "requirement": "built", "given": "g", "when": "w", "then": "t"},
+    ]
+    if drive_criterion is not None:
+        criteria.append(
+            {
+                "key": "the-drive",
+                "requirement": "drive",
+                "given": "g",
+                "when": "w",
+                "then": "t",
+                **drive_criterion,
+            }
+        )
+    tasks = [
+        {"key": "write-drive", "description": "Write it", "requirements": ["drive"]},
+        {
+            "key": "build",
+            "description": "Build it",
+            "requirements": ["built"],
+            "depends_on": ["write-drive"] if with_drive_task else [],
+        },
+    ]
+    return _payload(
+        requirements=[
+            {"key": "drive", "statement": "It drives", "modal": "MUST"},
+            {"key": "built", "statement": "It is built", "modal": "MUST"},
+        ],
+        acceptance_criteria=criteria,
+        tasks=tasks,
+    )
+
+
+def _drive_gaps(payload):
+    from hub.spec_completeness import approval_gaps
+
+    return [
+        (f.code, f.where, f.message) for f in approval_gaps(payload) if f.code.startswith("drive_")
+    ]
+
+
+WHERE = "a throwaway Hub on a reserved port"
+IF_NOT = "report_cannot_satisfy, no retry"
+
+
+def test_missing_where_warns_a_drive_task_with_no_drive_criterion_names_the_task():
+    gaps = _drive_gaps(_drive_document())
+    assert [(code, where) for code, where, _ in gaps] == [("drive_criterion_unmarked", "tasks[0]")]
+    assert "'write-drive'" in gaps[0][2]
+    assert "runs_on" in gaps[0][2] and "if_cannot_run" in gaps[0][2]
+
+
+def test_missing_where_warns_names_the_criterion_and_each_missing_field():
+    cases = {
+        "set": WHERE,
+        "missing": None,
+        "whitespace": "  \t ",
+    }
+    for runs_name, runs in cases.items():
+        for if_name, if_not in cases.items():
+            fields = {"drive": True}
+            if runs is not None:
+                fields["runs_on"] = runs
+            if if_not is not None:
+                fields["if_cannot_run"] = if_not if if_name != "set" else IF_NOT
+            gaps = _drive_gaps(_drive_document(fields))
+            expected = []
+            if runs_name != "set":
+                expected.append(("drive_criterion_incomplete", "acceptance_criteria[2].runs_on"))
+            if if_name != "set":
+                expected.append(
+                    ("drive_criterion_incomplete", "acceptance_criteria[2].if_cannot_run")
+                )
+            assert [(c, w) for c, w, _ in gaps] == expected, (runs_name, if_name)
+            assert all("'the-drive'" in message for _, _, message in gaps)
+
+
+def test_missing_where_warns_never_for_a_criterion_not_marked_drive():
+    # The drive criterion is complete; the unit-test criterion beside it sets neither field.
+    assert (
+        _drive_gaps(_drive_document({"drive": True, "runs_on": WHERE, "if_cannot_run": IF_NOT}))
+        == []
+    )
+    # Marked false is not marked.
+    gaps = _drive_gaps(_drive_document({"drive": False}))
+    assert [c for c, _, _ in gaps] == ["drive_criterion_unmarked"]
+
+
+def test_missing_where_warns_draws_neither_warning_without_an_acceptance_drive_task():
+    from hub.spec_completeness import approval_gaps
+
+    payload = _drive_document({"drive": True}, with_drive_task=False)
+    codes = {f.code for f in approval_gaps(payload)}
+    assert "no_acceptance_drive" in codes
+    assert _drive_gaps(payload) == []
+
+
+def _stage_gaps(stages, sample=None, *, set_sample=True):
+    fields = {"drive": True, "runs_on": WHERE, "if_cannot_run": IF_NOT, "stages": stages}
+    if set_sample:
+        fields["sample_every_seconds"] = sample
+    return [(c, w) for c, w, _ in _drive_gaps(_drive_document(fields))]
+
+
+def _stage(name, least="unset"):
+    return {"name": name} if least == "unset" else {"name": name, "min_seconds": least}
+
+
+def test_stage_sampling_warns():
+    at = "acceptance_criteria[2]"
+    unsampled, unstated = "drive_stage_unsampled", "drive_sampling_unstated"
+    assert _stage_gaps([_stage("a", 0.4), _stage("b", None)], 2) == [
+        (unsampled, f"{at}.stages[0]"),
+        (unsampled, f"{at}.stages[1]"),
+    ]
+    assert _stage_gaps([_stage("a", 3), _stage("b", 2)], 1) == []
+    assert _stage_gaps([_stage("a", 2)], 2) == [(unsampled, f"{at}.stages[0]")]
+    assert _stage_gaps([_stage("a", 0), _stage("b", -1), _stage("c", "3")], 1) == [
+        (unsampled, f"{at}.stages[0]"),
+        (unsampled, f"{at}.stages[1]"),
+        (unsampled, f"{at}.stages[2]"),
+    ]
+    assert _stage_gaps([_stage("a", 3)], 0) == [(unstated, f"{at}.sample_every_seconds")]
+    assert _stage_gaps([_stage("a", 3)], set_sample=False) == [
+        (unstated, f"{at}.sample_every_seconds")
+    ]
+
+
+def test_stage_sampling_a_stage_with_no_minimum_and_a_bool_are_not_usable():
+    at = "acceptance_criteria[2]"
+    assert _stage_gaps([_stage("a"), _stage("b", True)], 1) == [
+        ("drive_stage_unsampled", f"{at}.stages[0]"),
+        ("drive_stage_unsampled", f"{at}.stages[1]"),
+    ]
+
+
+def test_drive_warnings_are_gaps_never_refusals():
+    from hub.spec_completeness import REFUSAL_CODES
+
+    for code in (
+        "drive_criterion_unmarked",
+        "drive_criterion_incomplete",
+        "drive_stage_unsampled",
+        "drive_sampling_unstated",
+    ):
+        assert code not in REFUSAL_CODES
+    # And the fields are the criterion's own: none is reported as an unknown field.
+    payload = _drive_document(
+        {
+            "drive": True,
+            "runs_on": WHERE,
+            "if_cannot_run": IF_NOT,
+            "stages": [_stage("a", 3)],
+            "sample_every_seconds": 1,
+        }
+    )
+    assert "unknown_field" not in _codes(payload)

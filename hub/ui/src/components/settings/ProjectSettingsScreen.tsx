@@ -10,6 +10,7 @@ import { SettingsNavLayout } from './SettingsNavLayout'
 import { BudgetsSection } from './sections/BudgetsSection'
 import { ChartersSection } from './sections/ChartersSection'
 import { DiagnosticsSection } from './sections/DiagnosticsSection'
+import { HistorySection } from './sections/HistorySection'
 import { GeneralSection } from './sections/GeneralSection'
 import { InstructionsSection } from './sections/InstructionsSection'
 import { ManagerSection } from './sections/ManagerSection'
@@ -40,6 +41,7 @@ const SECTIONS: ReadonlyArray<{ id: EnvironmentSection; label: string; icon: str
   { id: 'worktrees', label: 'Worktrees', icon: 'call_split', group: 'Landing work' },
   { id: 'spec-steps', label: 'Spec steps', icon: 'list_tree', group: 'Specs and records' },
   { id: 'traces', label: 'Traces', icon: 'timeline', group: 'Specs and records' },
+  { id: 'history', label: 'History', icon: 'archive', group: 'Specs and records' },
   { id: 'logs', label: 'Logs', icon: 'description', group: 'Specs and records' },
   { id: 'diagnostics', label: 'Diagnostics', icon: 'monitoring', group: 'Specs and records' },
 ]
@@ -127,12 +129,15 @@ export function ProjectSettingsScreen({
       // (leaner-navigation FR-14).
       body = (
         <>
-          <TracesSection />
+          <TracesSection onOpenHistory={() => onSelectSection('history')} />
           <div className="aw-settings-embed" data-testid="settings-traces-view">
             <TracesBrowser key={focus ?? ''} focus={focus} />
           </div>
         </>
       )
+      break
+    case 'history':
+      body = <HistorySection />
       break
     case 'manager':
       body = <ManagerSection run={run} onOpenRun={onOpenRun} onOpenConversation={onOpenConversation} />

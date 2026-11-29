@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import gc
 import hashlib
 import json
 import logging
@@ -28,6 +29,7 @@ from . import (
     bound_address,
     git_facts,
     instance_identity,
+    read_memo,
     run_reconciliation,
     tool_server,
     vault,
@@ -603,6 +605,16 @@ async def log_journal_mode() -> None:
         logger.warning("Hub database: could not read the journal mode: %s", exc)
 
 
+def freeze_startup_heap() -> None:
+    """Take every object alive now out of the garbage collector's reach (F1115). A full
+    collection walks every tracked object, and almost all of a running Hub's are what its imports
+    and start-up built and never let go of: ~265,000, a 60 ms collection idle and 140-200 ms under
+    a retention pass on the operator's copy, each one held on the event loop (HSB-9). Frozen, a
+    collection walks only what was made since. Collected first, so no garbage is kept for good."""
+    gc.collect()
+    gc.freeze()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # F1160: a Hub started inside an agent's run must not hand that run's credential and address
@@ -726,6 +738,9 @@ async def lifespan(app: FastAPI):
         or task.exception() is None
         or logger.warning("warming the tool surface failed: %s", task.exception())
     )
+    # What the tool surface's imports built is start-up's too (`freeze_startup_heap`); not
+    # collected first, which would hold the loop while it serves.
+    tool_surface_warmup.add_done_callback(lambda _task: gc.freeze())
     # Trace retention and planner statistics, off every request's path
     # (`the-database-stays-fast-as-history-grows`, D4/D5).
     from .db_maintenance import maintain_forever
@@ -742,6 +757,7 @@ async def lifespan(app: FastAPI):
     from . import spec_index_file
 
     spec_index_file.enable()
+    freeze_startup_heap()
     yield
     spec_index_file.disable()
     with contextlib.suppress(Exception):
@@ -806,6 +822,12 @@ def create_app() -> FastAPI:
     # The Hub's own warnings go on the trace they happened in (everything-the-hub-does-is-in-a-
     # trace, D7), wherever the record is emitted from.
     install_log_handler()
+
+    # A screen's poll reads, answered whole while nothing they read is written (`read_memo`,
+    # HSB-8). Added first, so it is the innermost layer: a repeat skips routing, authentication
+    # and serialisation, while every layer that writes a per-request header (CORS answers each
+    # caller's own Origin) or has a per-request effect still runs for every request.
+    app.add_middleware(read_memo.PollReadMemoMiddleware)
 
     # CORS — origins configurable via AW_CORS_ORIGINS env var (comma-separated).
     # Default: same-origin only (empty list = browser blocks cross-origin).
