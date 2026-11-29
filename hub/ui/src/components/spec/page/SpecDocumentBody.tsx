@@ -15,6 +15,7 @@ import {
   type CheckFinding,
   type DocumentFilters,
   type EvidenceState,
+  type SpecCriterionDrive,
   type SpecDocumentView,
   type SpecRequirementView,
   type SpecTaskView,
@@ -433,6 +434,7 @@ function RequirementCard({
                         <span className="aw-sp-muted">{c.howToCheck}</span>
                       </>
                     ) : null}
+                    {c.drive ? <CriterionDrive drive={c.drive} /> : null}
                   </li>
                 ))}
               </ol>
@@ -441,6 +443,57 @@ function RequirementCard({
         </>
       ) : null}
     </li>
+  )
+}
+
+/** Where an acceptance drive runs, what it does when it cannot, and the stages it samples, set
+ *  beside the criterion's check (spec
+ *  specs-catch-missing-refresh-paths-and-under-specified-drives-before-the-build, FR-4). A field
+ *  the criterion does not state is not shown; Check is what names it missing. */
+export function CriterionDrive({ drive }: { drive: SpecCriterionDrive }) {
+  return (
+    <>
+      {drive.isDrive ? (
+        <>
+          <span className="aw-sp-gwt">Drive</span>
+          <span className="aw-sp-muted" data-testid="criterion-drive">
+            This is the acceptance drive&apos;s check
+          </span>
+        </>
+      ) : null}
+      {drive.runsOn ? (
+        <>
+          <span className="aw-sp-gwt">Runs on</span>
+          <span className="aw-sp-muted" data-testid="criterion-runs-on">
+            {drive.runsOn}
+          </span>
+        </>
+      ) : null}
+      {drive.ifCannotRun ? (
+        <>
+          <span className="aw-sp-gwt">If it cannot run</span>
+          <span className="aw-sp-muted" data-testid="criterion-if-cannot-run">
+            {drive.ifCannotRun}
+          </span>
+        </>
+      ) : null}
+      {drive.stages.length ? (
+        <>
+          <span className="aw-sp-gwt">Stages</span>
+          <span className="aw-sp-muted" data-testid="criterion-stages">
+            {drive.stages.map((s) => `${s.name} (${s.minSeconds === null ? 'no minimum' : `at least ${s.minSeconds} s`})`).join(', ')}
+          </span>
+        </>
+      ) : null}
+      {drive.sampleEverySeconds ? (
+        <>
+          <span className="aw-sp-gwt">Samples every</span>
+          <span className="aw-sp-muted" data-testid="criterion-sample-every">
+            {drive.sampleEverySeconds} s
+          </span>
+        </>
+      ) : null}
+    </>
   )
 }
 

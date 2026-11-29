@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from html import escape
 from typing import Any, Dict, List, Optional, Tuple
 
-from .spec_payload import SpecPayload, embed_payload
+from .spec_payload import SpecPayload, drive_lines, embed_payload
 
 # Three layers, in this order: variables, the system preference, and an explicit
 # override the shell can set. A document that honoured only the media query
@@ -327,11 +327,17 @@ def _acceptance(payload: SpecPayload, identifiers: Dict[str, str]) -> str:
         )
         given_class = ' class="aw-cell-empty"' if not criterion.given else ""
         group = "odd" if group_index % 2 else "even"
+        # The drive fields sit under the outcome they check; a criterion setting none renders as
+        # before (`new-fields-change-no-digest`).
+        drive = drive_lines(criterion.model_dump())
+        then = _e(criterion.then) + "".join(
+            f'<div class="aw-note">{_e(line)}</div>' for line in drive
+        )
         rows.append(
             f'<tr data-first="{"true" if first else "false"}" data-group="{group}">'
             f"<td>{_link(identifier)}</td>"
             f"<td{given_class}>{given}</td>"
-            f"<td>{_e(criterion.when)}</td><td>{_e(criterion.then)}</td></tr>"
+            f"<td>{_e(criterion.when)}</td><td>{then}</td></tr>"
         )
     rows.append("</tbody></table>")
     return "".join(rows)

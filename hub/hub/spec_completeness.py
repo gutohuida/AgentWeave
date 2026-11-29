@@ -451,7 +451,108 @@ def approval_gaps(payload: SpecPayload) -> List[Finding]:
             )
     if payload.kind == "change-spec":
         gaps.extend(_acceptance_drive_findings(payload))
+        gaps.extend(drive_criterion_findings(payload))
+    gaps.extend(stage_sampling_findings(payload))
     return gaps
+
+
+def _stated(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def drive_criterion_findings(payload: SpecPayload) -> List[Finding]:
+    """The acceptance drive's criterion: marked, and saying where it runs and what happens when it
+    cannot (`specs-catch-missing-refresh-paths-...` FR-1). Warnings, never refusals (FR-8).
+
+    The drive's check is marked `drive: true` rather than guessed, because the drive task's
+    requirements also carry unit-test criteria. A document with no acceptance-drive task draws
+    neither warning; it already draws `no_acceptance_drive`.
+    """
+    shape = [(t.key, t.from_ is not None, list(t.depends_on)) for t in payload.tasks]
+    drive_key = acceptance_drive_key(shape)
+    if drive_key is None:
+        return []
+    drive_task = next(t for t in payload.tasks if t.key == drive_key)
+    served = set(drive_task.requirements)
+    findings: List[Finding] = []
+    if not any(c.drive is True and c.requirement in served for c in payload.acceptance_criteria):
+        findings.append(
+            Finding(
+                "drive_criterion_unmarked",
+                f"tasks[{payload.tasks.index(drive_task)}]",
+                f"acceptance drive {drive_key!r}: none of the criteria of the requirements it "
+                "serves is marked drive: true, so its acceptance drive states neither where it "
+                "runs (runs_on) nor what happens when it cannot (if_cannot_run); mark the drive's "
+                "criterion and fill both",
+            )
+        )
+    for index, criterion in enumerate(payload.acceptance_criteria):
+        if criterion.drive is not True:
+            continue
+        for name, what in (
+            ("runs_on", "where the acceptance drive runs"),
+            ("if_cannot_run", "what the run does when it cannot run there"),
+        ):
+            if not _stated(getattr(criterion, name)):
+                findings.append(
+                    Finding(
+                        "drive_criterion_incomplete",
+                        f"acceptance_criteria[{index}].{name}",
+                        f"drive criterion {criterion.key!r} has no {name}: state {what}",
+                    )
+                )
+    return findings
+
+
+def _usable_seconds(value: object) -> bool:
+    """A duration is usable only as a number above zero; a bool is not a number here (FR-2)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
+def stage_sampling_findings(payload: SpecPayload) -> List[Finding]:
+    """A criterion's `stages` the drive cannot be sure to observe (FR-2): a stage with no usable
+    minimum duration, one shorter than twice the sampling interval (it can fall between two
+    samples), and once, no usable sampling interval. Warnings, never refusals (FR-8)."""
+    findings: List[Finding] = []
+    for index, criterion in enumerate(payload.acceptance_criteria):
+        if not criterion.stages:
+            continue
+        interval = criterion.sample_every_seconds
+        usable_interval = _usable_seconds(interval)
+        if not usable_interval:
+            findings.append(
+                Finding(
+                    "drive_sampling_unstated",
+                    f"acceptance_criteria[{index}].sample_every_seconds",
+                    f"criterion {criterion.key!r} lists stages but states no usable "
+                    "sample_every_seconds (a number above zero), so nobody can tell whether a "
+                    "stage is long enough to be seen",
+                )
+            )
+        for number, stage in enumerate(criterion.stages):
+            where = f"acceptance_criteria[{index}].stages[{number}]"
+            least = stage.min_seconds
+            if not _usable_seconds(least):
+                findings.append(
+                    Finding(
+                        "drive_stage_unsampled",
+                        where,
+                        f"stage {stage.name!r} of criterion {criterion.key!r} has no usable "
+                        "min_seconds (a number above zero); state the shortest time it lasts",
+                    )
+                )
+            elif usable_interval and least < 2 * interval:  # type: ignore[operator]
+                findings.append(
+                    Finding(
+                        "drive_stage_unsampled",
+                        where,
+                        f"stage {stage.name!r} of criterion {criterion.key!r} lasts at least "
+                        f"{least} s, less than twice the {interval} s sampling interval, so it "
+                        "can fall between two samples; sample more often or say why it lasts "
+                        "longer",
+                    )
+                )
+    return findings
 
 
 def acceptance_drive_key(tasks: List[Tuple[str, bool, List[str]]]) -> Optional[str]:
