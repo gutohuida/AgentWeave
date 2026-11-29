@@ -70,11 +70,76 @@ async def reconcile_interrupted_runs() -> int:
 
     Returns the number of runs reconciled.
     """
+    reconciled = await end_dead_runs()
+    if reconciled:
+        logger.warning(
+            "Reconciled %d orphaned run(s) to status=interrupted on Hub start", reconciled
+        )
+    return reconciled
+
+
+async def end_runs_this_hub_lost(now: Optional[datetime] = None) -> int:
+    """End each run this Hub started, is no longer executing, and never recorded the end of.
+
+    The same end a restart gives it (`end_dead_runs`), without waiting for one. A run's end is
+    recorded inside its own turn, and that write can fail — on :8000 on 2026-11-29 a run's process
+    exited at 12:16 while `database is locked`, its row stayed `running` for two hours, and its
+    task could not be started again until the Hub restarted: the stall check reported it every
+    sweep, and the mender's resets changed nothing because the task already read `assigned`.
+
+    Dead means what the stall check's `dead_run` means (F1043): recorded running, absent from this
+    process's registry (`run_liveness`), started before the grace a spawn needs to register. And
+    narrower, because this one acts rather than reports: the row must carry this Hub's own
+    instance id — another Hub's run, or a row that cannot say whose it is, is not this process's to
+    end — and its process must not be alive, the test a restart applies.
+    """
+    from . import instance_identity
+    from .run_liveness import live_run_ids
+    from .stalls import DEAD_RUN_GRACE
+
+    here = instance_identity.get()
+    if not here:
+        return 0
+    now = now or datetime.now(timezone.utc)
+    live = live_run_ids()
+    async with async_session_factory() as db:
+        rows = await db.execute(
+            select(Run.id, Run.started_at).where(Run.status == "running", Run.instance_id == here)
+        )
+        lost = []
+        for run_id, started in rows.all():
+            if started is not None and started.tzinfo is None:
+                started = started.replace(tzinfo=timezone.utc)
+            if run_id in live or started is None or started > now - DEAD_RUN_GRACE:
+                continue
+            lost.append(run_id)
+    if not lost:
+        return 0
+    ended = await end_dead_runs(lost)
+    if ended:
+        logger.warning(
+            "Ended %d run(s) this Hub was no longer executing, whose end was never recorded", ended
+        )
+    return ended
+
+
+async def end_dead_runs(run_ids: Optional[list[str]] = None) -> int:
+    """Mark each `"running"` row in *run_ids* (every one, when `None`) whose process is not alive
+    as `"interrupted"`: its pending decisions expired, its usage accounted unavailable, its queued
+    input returned, a `run_interrupted` event persisted and broadcast, and its project's queues
+    re-drained. Returns how many it ended.
+
+    The one definition of a dead run's end, for the restart (`reconcile_interrupted_runs`) and
+    for the running Hub (`end_runs_this_hub_lost`).
+    """
     reconciled = 0
     agents_to_schedule = set()
     divergences_to_evaluate: list[str] = []
     async with async_session_factory() as db:
-        result = await db.execute(select(Run).where(Run.status == "running"))
+        query = select(Run).where(Run.status == "running")
+        if run_ids is not None:
+            query = query.where(Run.id.in_(run_ids))
+        result = await db.execute(query)
         for run in result.scalars().all():
             if run.pid is not None and pid_alive(run.pid):
                 continue
@@ -150,9 +215,6 @@ async def reconcile_interrupted_runs() -> int:
         await evaluate_run_end(diverged_run_id)
 
     if reconciled:
-        logger.warning(
-            "Reconciled %d orphaned run(s) to status=interrupted on Hub start", reconciled
-        )
         await schedule_or_defer(agents_to_schedule)
     return reconciled
 

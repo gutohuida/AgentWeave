@@ -1073,10 +1073,19 @@ async def sweep(*, now: Optional[datetime] = None) -> int:
     Runs every `SWEEP_SECONDS` while the Hub is up. Returns how many it reported. Never raises.
     """
     from .db.engine import async_session_factory
+    from .run_reconciliation import end_runs_this_hub_lost
 
+    now = now or datetime.now(timezone.utc)
+    # Before the sweep reads anything: a run this Hub lost is ended here rather than reported, so
+    # its task is free on this sweep instead of on the next restart, and there is nothing to wake
+    # the mender for. Its own session, committed, so the sweep below reads the ended row.
+    try:
+        await end_runs_this_hub_lost(now)
+    except Exception:  # noqa: BLE001
+        logger.warning("ending runs this Hub lost failed", exc_info=True)
     try:
         async with async_session_factory() as db:
-            reported = await _sweep(db, now or datetime.now(timezone.utc))
+            reported = await _sweep(db, now)
     except Exception:  # noqa: BLE001
         logger.warning("stall sweep failed", exc_info=True)
         return 0

@@ -421,6 +421,21 @@ async def mender_reset_task(
                 status_code=400, detail="Name the reviewer as `assignee` to hand work to review."
             )
         return await hand_to_review(session, task, body.assignee)
+    # A reset that changes nothing is refused rather than answered as done. On :8000 on 2026-11-29
+    # the mender reset HSB-9 to `assigned` 26 times while it already read `assigned`, closed the
+    # stall as fixed three times, and the task stayed blocked by a dead run for two hours: no
+    # transition, nothing to start a turn, and every answer said it had worked.
+    new_assignee = body.assignee if body.status == "assigned" else None
+    if task.status == body.status and task.assignee == new_assignee:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"{task.display_id} is already {task.status}"
+                + (f" to {task.assignee}" if task.assignee else "")
+                + ": this reset changes nothing, and starts nothing. What holds the task is "
+                "elsewhere: a run recorded on it, its queued input, or what it waits on."
+            ),
+        )
     try:
         if task.status == "in_progress" and body.status == "pending":
             await apply_transition(session, task, "assigned", run_actor(actor.run_id, actor.agent))

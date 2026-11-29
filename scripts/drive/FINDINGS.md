@@ -42193,3 +42193,18 @@ Driving `task-stages-in-the-build-view-and-dependency-map` on the trial Hub (239
 **Tier:** 0
 
 `pre_mortem._fire_automatic` looked for a completed firing (`has_completed`) and only then took the document's claim (`_running`), with awaits between. A first firing that completed in that gap left both checks passing for the second leave, which fired again: a second paid model call, and a second "empty" row. The claim is now taken before anything awaits, and the completed-firing look happens under it. `test_pre_mortem.py::test_a_firing_that_completes_while_a_second_looks_for_one_is_not_fired_twice` forces the interleaving; it fails before the fix.
+
+## F1215 — A run whose end was never recorded held its task until the Hub restarted, and the mender's resets that changed nothing were answered as done
+
+**Status:** fixed 2026-11-29 (Tier 0)
+**Source:** found by driving: the operator's Hub, 2026-11-29, HSB-9 (task-39eb8ba23d8c) assigned to Architect and never started. Report: vault `src-0549b97d8132`.
+**Theme:** runs and stalls
+**Ready:** yes
+**Tier:** 0
+
+Architect's run on HSB-9 exited at 12:16 while the database was locked, so its end was never written and the row stayed `running`. Only `reconcile_interrupted_runs`, which runs at Hub start, ends such a row, so the task was held for two hours until the 14:30 restart. Meanwhile the stall sweep reported the same `dead_run` on every pass, and the mender called `mend_reset_task(assigned)` 26 times on a task that already read `assigned` (no transition in its history after 12:23). Each call answered 200, and the mender closed the stall as fixed three times.
+
+- The sweep now ends such a run first (`run_reconciliation.end_runs_this_hub_lost`), using the same code as the restart (`end_dead_runs`). A run qualifies when it is recorded `running`, carries this Hub's instance id, is not in this process's run registry, started more than `DEAD_RUN_GRACE` ago, and has no live pid. It is marked `interrupted`, its input goes back to the queue, and the same sweep's assigned-task backstop queues the turn that works the task. A row from another Hub, or one with no instance id, is still only reported.
+- `POST /mender/tasks/{id}/reset` now answers 409 "this reset changes nothing" when the target status and holder equal the current ones.
+- `hub/tests/test_a_run_this_hub_lost_is_ended.py`: three of its tests fail before the fix. Drive on a neutralised copy of the trial database, a Hub from this branch on :8013: a phantom `running` row 10 minutes old was ended by the first sweep (15:32:01), with no restart and no stall.
+- Still open, deliberately: the cause of the lock (thought to be WAL checkpoints on the write path; HSB-10 and HSB-9 are expected to cover it), and the Hub counting its own lock failures toward the agent's three delivery attempts. A dead run's firing `JobRun` is not finalised by the sweep; the restart's `reconcile_stale_job_runs` still does that.
