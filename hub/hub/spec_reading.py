@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import spec_documents, spec_identity
 from .db.models import SpecDocument, SpecRequirement
 from .project_workspace import ProjectWorkspace
+from .spec_payload import CRITERION_CHECK_FIELDS, drive_lines
 
 #: Returned in place of a requirement list when the document carries no payload at all — a
 #: hand-written file, or one from a version predating the block. "Unknown" is not "empty", and a
@@ -129,7 +130,7 @@ def criteria_by_requirement_key(
         }
         # Only when set, so a read of a document without them is unchanged, and a resubmitted read
         # keeps them (F452's shape).
-        for key in ("how_to_check", "checked_by", "guard"):
+        for key in CRITERION_CHECK_FIELDS:
             if entry.get(key) is not None:
                 criterion[key] = entry[key]
         grouped.setdefault(owner, []).append(criterion)
@@ -489,6 +490,8 @@ def render_read(view: Dict[str, Any]) -> str:
                 if criterion.get("how_to_check"):
                     who = f" ({criterion['checked_by']})" if criterion.get("checked_by") else ""
                     lines.extend(_wrapped(f"Check{who}: {criterion['how_to_check']}", "    "))
+                for line in drive_lines(criterion):
+                    lines.extend(_wrapped(line, "    "))
                 if criterion.get("guard"):
                     lines.append("    Guard: behaviour the code already has")
                 if "confirmation" in criterion:

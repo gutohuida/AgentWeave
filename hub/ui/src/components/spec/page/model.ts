@@ -36,6 +36,19 @@ export interface SpecCriterion {
   when: string
   then: string
   howToCheck?: string | null
+  /** How the acceptance drive runs, when this criterion says (spec
+   *  specs-catch-missing-refresh-paths-and-under-specified-drives-before-the-build, FR-4); absent
+   *  when it sets none of the fields, so the row renders as before. */
+  drive?: SpecCriterionDrive
+}
+
+export interface SpecCriterionDrive {
+  isDrive: boolean
+  runsOn: string | null
+  ifCannotRun: string | null
+  /** Each stage as written; `minSeconds` is the value given, which may not be a usable number. */
+  stages: Array<{ name: string; minSeconds: string | null }>
+  sampleEverySeconds: string | null
 }
 
 export interface SpecRequirementView {

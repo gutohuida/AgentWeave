@@ -358,3 +358,29 @@ def test_a_document_with_no_payload_returns_none_rather_than_guessing():
 def test_an_unparseable_payload_block_returns_none():
     document = '<html><script id="aw-spec-payload">{not json</script></html>'
     assert extract_payload(document) is None
+
+
+# fields-round-trip-and-show (`specs-catch-missing-refresh-paths-...` FR-3, FR-4)
+def _with_criterion(**fields):
+    return minimal(
+        requirements=[{"key": "alpha", "statement": "It responds", "modal": "MUST"}],
+        acceptance_criteria=[
+            {"key": "c1", "requirement": "alpha", "given": "g", "when": "w", "then": "t", **fields}
+        ],
+    )
+
+
+def test_drive_fields_are_stored_as_written_and_absent_when_unset():
+    fields = {
+        "drive": True,
+        "runs_on": "its own instance",
+        "if_cannot_run": "report it",
+        "stages": [{"name": "a", "min_seconds": "3"}, {"name": "b"}],
+        "sample_every_seconds": 0,
+    }
+    stored = payload_to_dict(validate_payload(_with_criterion(**fields)))
+    # Kept as written: a non-number stays one, so Check can say it is not usable.
+    assert {k: stored["acceptance_criteria"][0][k] for k in fields} == fields
+
+    plain = payload_to_dict(validate_payload(_with_criterion()))
+    assert set(plain["acceptance_criteria"][0]) == {"key", "requirement", "given", "when", "then"}
