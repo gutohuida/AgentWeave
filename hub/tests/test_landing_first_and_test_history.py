@@ -478,3 +478,52 @@ async def test_the_flakiest_are_ten_highest_rates_first(app):
     flakiest = await run_query("proj-test", check_history.TEN_FLAKIEST_SQL)
     column = flakiest["columns"].index("test_id")
     assert [row[column] for row in flakiest["rows"]] == [f"t::{k:02d}" for k in range(11, 1, -1)]
+
+
+async def test_a_run_s_results_are_written_in_a_few_driver_round_trips(app, monkeypatch):
+    """`history-stays-bounded` FR-11 (HSB-10): the ORM's per-row INSERT ... RETURNING made a
+    50-test run's results 202 round trips to the driver's thread, all under the write lock, and
+    under a screen's poll burst each one waited on the event loop (300-500 ms on the operator's
+    copy). One executemany is a handful, whatever the run's size."""
+    import aiosqlite.core
+
+    from hub import quarantine
+
+    async def _no_quarantine(**_kw):  # noqa: ANN003, ANN202 -- only the write is counted
+        return []
+
+    monkeypatch.setattr(quarantine, "after_recorded", _no_quarantine)
+    trips: List[str] = []
+    real = aiosqlite.core.Connection._execute
+
+    async def _counted(self, fn, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        trips.append(getattr(fn, "__name__", "?"))
+        return await real(self, fn, *args, **kwargs)
+
+    monkeypatch.setattr(aiosqlite.core.Connection, "_execute", _counted)
+    await check_history.record(
+        project_id="proj-test",
+        check_run_id="chk-trips",
+        phase="review",
+        commit_sha="c" * 40,
+        check_name="hub-tests",
+        taken=({f"tests/t.py::test_{i}": "passed" for i in range(50)}, {}),
+        result={},
+    )
+    monkeypatch.setattr(aiosqlite.core.Connection, "_execute", real)
+    assert len(trips) <= 10, trips
+    async with async_session_factory() as db:
+        stored = (
+            (
+                await db.execute(
+                    select(CheckTestOutcome).where(CheckTestOutcome.check_run_id == "chk-trips")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert len(stored) == 50
+    assert {(r.file, r.outcome, r.phase, r.check_name) for r in stored} == {
+        ("", "passed", "review", "hub-tests")
+    }
+    assert all(r.recorded_at is not None and r.id is not None for r in stored)

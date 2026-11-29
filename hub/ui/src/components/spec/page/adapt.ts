@@ -14,6 +14,7 @@ import {
   type DocState,
   type EvidenceState,
   type SliceProgress,
+  type SpecCriterionDrive,
   type SpecDocumentView,
   type SpecKind,
   type SpecListEntry,
@@ -34,7 +35,19 @@ export interface SpecPayload {
   design?: string
   scope?: { in_scope?: string[]; non_goals?: string[] }
   requirements?: Array<{ key: string; modal: string; statement: string; rationale?: string | null }>
-  acceptance_criteria?: Array<{ key: string; requirement: string; given: string; when: string; then: string; how_to_check?: string | null }>
+  acceptance_criteria?: Array<{
+    key: string
+    requirement: string
+    given: string
+    when: string
+    then: string
+    how_to_check?: string | null
+    drive?: boolean | null
+    runs_on?: string | null
+    if_cannot_run?: string | null
+    stages?: Array<{ name: string; min_seconds?: unknown }> | null
+    sample_every_seconds?: unknown
+  }>
   tasks?: Array<{ key: string; title?: string; description?: string; depends_on?: string[]; requirements?: string[] }>
   open_questions?: Array<{ question: string; resolved?: boolean }>
   slices?: Array<{ key: string; title?: string; intent?: string; done?: string; builds_after?: string[] }>
@@ -187,6 +200,31 @@ export function progressOf(row: RoadmapSliceRow): SliceProgress {
   }
 }
 
+type PayloadCriterion = NonNullable<SpecPayload['acceptance_criteria']>[number]
+
+function textOf(value: unknown): string | null {
+  if (typeof value === 'string') return value.trim() ? value.trim() : null
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return null
+}
+
+/** A criterion's drive fields as the page shows them beside its check, or undefined when it sets
+ *  none, so a criterion without them renders as before (spec
+ *  specs-catch-missing-refresh-paths-and-under-specified-drives-before-the-build, FR-3, FR-4). Values
+ *  are shown as written: whether a duration is usable is Check's to say, not the page's. */
+export function driveOf(c: PayloadCriterion): SpecCriterionDrive | undefined {
+  const stages = Array.isArray(c.stages) ? c.stages.filter((s) => s && typeof s === 'object') : []
+  const drive: SpecCriterionDrive = {
+    isDrive: c.drive === true,
+    runsOn: textOf(c.runs_on),
+    ifCannotRun: textOf(c.if_cannot_run),
+    stages: stages.map((s) => ({ name: String(s.name ?? ''), minSeconds: textOf(s.min_seconds) })),
+    sampleEverySeconds: textOf(c.sample_every_seconds),
+  }
+  const any = drive.isDrive || drive.runsOn || drive.ifCannotRun || drive.stages.length || drive.sampleEverySeconds
+  return any ? drive : undefined
+}
+
 export function documentView(input: DocumentInputs): SpecDocumentView {
   const { record, payload, coverage, tasks, builds, entries } = input
   const requirements = payload.requirements ?? []
@@ -219,7 +257,14 @@ export function documentView(input: DocumentInputs): SpecDocumentView {
         rationale: r.rationale,
         criteria: (payload.acceptance_criteria ?? [])
           .filter((c) => c.requirement === r.key)
-          .map((c) => ({ key: c.key, given: c.given, when: c.when, then: c.then, howToCheck: c.how_to_check })),
+          .map((c) => ({
+            key: c.key,
+            given: c.given,
+            when: c.when,
+            then: c.then,
+            howToCheck: c.how_to_check,
+            drive: driveOf(c),
+          })),
         evidence: evidenceOf(coverage.find((c) => c.identifier === identifier)),
         taskKeys: planned.filter((t) => (t.requirements ?? []).includes(r.key)).map((t) => t.key),
       }

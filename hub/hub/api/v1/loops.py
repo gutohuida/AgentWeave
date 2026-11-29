@@ -139,6 +139,14 @@ async def list_loops(
     that wants them can always ask. `stages` adds each current task's stage and check state, for the
     Running panel; the board reads without them, within its statement budget."""
     project_id, _ = project
+    # Asked several times by one poll; shared while nothing is written
+    # (`read_memo.PollReadMemoMiddleware`, HSB-8).
+    return await _list_loop_summaries(session, project_id, include_archived, stages)
+
+
+async def _list_loop_summaries(
+    session: AsyncSession, project_id: str, include_archived: bool, stages: bool
+) -> List[LoopSummary]:
     q = select(Loop).where(Loop.project_id == project_id)
     if not include_archived:
         q = q.where(Loop.archived_at.is_(None))

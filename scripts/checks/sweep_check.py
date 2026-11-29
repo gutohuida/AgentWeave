@@ -91,6 +91,7 @@ SCOPES: dict[str, tuple[str, ...]] = {
     "hub/tests/test_conversation_contract.py": (),
     "hub/tests/test_conversation_task_binding.py": (),
     "hub/tests/test_database_backups.py": ("src/", "scripts/"),
+    "hub/tests/test_drive_fields_leave_old_documents_unchanged.py": ("spec/",),
     "hub/tests/test_every_send_back_says_why.py": ("hub/ui/src/__tests__/",),
     "hub/tests/test_firing_decision_is_shared.py": (),
     "hub/tests/test_manager_jobs.py": ("hub/ui/src/__tests__/",),

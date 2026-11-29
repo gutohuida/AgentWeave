@@ -18,6 +18,7 @@ from .dashboards import router as dashboards_router
 from .events import instance_router as instance_events_router
 from .events import router as events_router
 from .fs_browse import router as fs_browse_router
+from .history import router as history_router
 from .hub_settings import router as hub_settings_router
 from .inbound_queue import router as inbound_queue_router
 from .inbound_queue import statuses_router as queue_statuses_router
@@ -102,6 +103,7 @@ project_resources_router.include_router(manager_router)
 project_resources_router.include_router(stalls_router)
 project_resources_router.include_router(vault_router)
 project_resources_router.include_router(traces_router)
+project_resources_router.include_router(history_router)
 project_resources_router.include_router(dashboards_router)
 project_resources_router.include_router(terminal_router)
 v1_router.include_router(project_resources_router)

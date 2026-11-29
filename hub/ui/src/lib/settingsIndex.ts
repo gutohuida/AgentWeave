@@ -50,6 +50,7 @@ const PROJECT: Record<EnvironmentSection, string> = {
   worktrees: 'Worktrees',
   'spec-steps': 'Spec steps',
   traces: 'Traces',
+  history: 'History',
   logs: 'Logs',
   diagnostics: 'Diagnostics',
 }
@@ -127,6 +128,9 @@ export const SETTINGS_INDEX: ReadonlyArray<SettingEntry> = [
   project('landing', 'CI asking stops after', 'The CI cutoff: after a push, asking on the interval stops this long with a counted check still unconcluded.'),
   project('traces', 'Recorded', 'How many traces are recorded, and the oldest.'),
   project('traces', 'Keep traces for', 'Older spans are deleted on their own. Retention in days.'),
+  project('history', 'Window', 'How many days each kind of history stays in the live database: traces, test results, run output and the event log. Shortening one shows what leaves first.'),
+  project('history', 'When rows leave', 'Whether rows older than the window are deleted or archived to a file first.'),
+  project('history', 'Archive folder', 'Where this project archive file is kept, its size, and the previous archive when the folder changed.'),
   project('traces', 'Send traces', 'Send traces to an OpenTelemetry collector. Needs an endpoint first.'),
   project('traces', 'Endpoint', 'The collector address traces are sent to. For example http://localhost:4318/v1/traces.'),
   project('traces', 'Headers', 'Sent with each trace, such as an API key. Values are never shown again.'),

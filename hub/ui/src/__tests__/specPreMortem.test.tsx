@@ -105,3 +105,29 @@ describe('the Pre-mortem section on a spec page (FR-11)', () => {
     expect(screen.queryByRole('button', { name: 'Run a pre-mortem' })).toBeNull()
   })
 })
+
+describe("a finding's failure kind on the page (specs-catch-missing-refresh-paths-and-under-specified-drives-before-the-build, FR-5)", () => {
+  it('shows the kind a finding names, and none for a finding without one or from an older firing', async () => {
+    const kinded: PreMortem = {
+      ...written,
+      id: 'evt-kinded',
+      findings: [
+        { story: 'The new argument was guessed.', requirement: 'FR-2', cites: [], kind: 3 },
+        { story: 'Nothing in the checklist.', requirement: null, cites: [], kind: null },
+      ],
+    }
+    // The older firing predates the kinds: its finding carries no `kind` at all.
+    preMortems = [kinded, { ...written, id: 'evt-older', at: '2026-11-22T20:00:00+00:00' }]
+    show()
+    const newest = await screen.findByTestId('premortem-newest')
+    const [named, none] = within(newest).getAllByTestId('premortem-finding')
+    expect(within(named).getByTestId('premortem-kind')).toHaveTextContent('Kind 3 · New name not stated')
+    expect(within(none).queryByTestId('premortem-kind')).toBeNull()
+
+    await userEvent.click(within(screen.getByTestId('premortem-earlier')).getByRole('button'))
+    const older = within(screen.getByTestId('premortem-earlier')).getByTestId('premortem-finding')
+    expect(older).toHaveTextContent('Under load the route took 900ms.')
+    expect(older).toHaveTextContent('FR-1')
+    expect(within(older).queryByTestId('premortem-kind')).toBeNull()
+  })
+})

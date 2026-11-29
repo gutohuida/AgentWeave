@@ -78,6 +78,7 @@ export const ENVIRONMENT_SECTIONS = [
   'jobs',
   'spec-steps',
   'traces',
+  'history',
   'logs',
   'diagnostics',
 ] as const

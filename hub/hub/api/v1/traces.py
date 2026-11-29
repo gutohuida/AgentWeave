@@ -17,10 +17,10 @@ from pydantic import Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ... import readable_ids, trace_export, trace_retention, traces, work_tally
+from ... import history_retention, readable_ids, trace_export, trace_retention, traces, work_tally
 from ...auth import get_project
 from ...db.engine import async_session_factory, get_session
-from ...db.models import Agent, JobRun, Loop, Run, Task, TraceSettings
+from ...db.models import Agent, HistoryPolicy, JobRun, Loop, Run, Task, TraceSettings
 from ...schemas.common import RequestModel
 
 router = APIRouter(prefix="/traces", tags=["traces"])
@@ -230,7 +230,8 @@ class TraceSettingsUpdate(RequestModel):
     #: Record the operator's routine reads (the app's polling) and the SSE stream too (trace-D4).
     record_reads: Optional[bool] = None
     #: Days of spans the Hub keeps; null returns the project to the Hub's default
-    #: (`the-database-stays-fast-as-history-grows` D4).
+    #: (`the-database-stays-fast-as-history-grows` D4). Since `history-stays-bounded` (D1) this is
+    #: the window of the project's `traces` history policy, not `trace_settings.retention_days`.
     retention_days: Optional[int] = Field(
         default=None,
         ge=trace_retention.MIN_RETENTION_DAYS,
@@ -240,6 +241,7 @@ class TraceSettingsUpdate(RequestModel):
 
 async def _settings_body(session: AsyncSession, project_id: str) -> dict:
     row = await session.get(TraceSettings, project_id)
+    policy = await session.get(HistoryPolicy, (project_id, "traces"))
     counts = traces.cached_trace_counts(project_id)
     return {
         "otlp_endpoint": row.otlp_endpoint if row else None,
@@ -250,9 +252,9 @@ async def _settings_body(session: AsyncSession, project_id: str) -> dict:
         "last_error": row.last_error if row else None,
         "exported_spans": row.exported_spans if row else 0,
         "record_reads": bool(row.record_reads) if row else False,
-        "retention_days": trace_retention.effective_days(row),
+        "retention_days": history_retention.window_days(policy, "traces"),
         "retention_days_default": trace_retention.DEFAULT_RETENTION_DAYS,
-        "retention_days_chosen": bool(row is not None and row.retention_days),
+        "retention_days_chosen": bool(policy is not None and policy.window_days is not None),
         **counts,
     }
 
@@ -303,7 +305,8 @@ async def update_trace_settings(
     if "record_reads" in fields and body.record_reads is not None:
         row.record_reads = body.record_reads
     if "retention_days" in fields:
-        row.retention_days = body.retention_days
+        policy = await history_retention.policy_row(session, project_id, "traces")
+        policy.window_days = body.retention_days
     if row.export_enabled and not row.otlp_endpoint:
         raise HTTPException(status_code=422, detail="Set an OTLP endpoint before enabling export")
     await session.commit()

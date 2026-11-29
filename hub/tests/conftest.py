@@ -749,6 +749,7 @@ def _forget_module_level_background_state() -> None:
     import hub.landing_queue as _landing_queue
     import hub.project_checks as _project_checks
     import hub.pull_requests as _pull_requests
+    import hub.read_memo as _read_memo
     import hub.review_on_completion as _review_on_completion
     import hub.send_back_restart as _send_back_restart
 
@@ -779,6 +780,8 @@ def _forget_module_level_background_state() -> None:
         _pull_requests._rewatch,
         _review_on_completion._locks,
         _review_on_completion._pending,
+        # A kept answer is of the last test's database, and its future of the last test's loop.
+        _read_memo._entries,
     ):
         registry.clear()
     # The Hub's check concurrency a test set (FR-10) is not the next test's.

@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sse_starlette.event import JSONServerSentEvent, ServerSentEvent
 
-from . import task_stage_push
+from . import read_memo, task_stage_push
 from .operator_notices import NOTICE_EVENT, notice_for
 
 logger = logging.getLogger(__name__)
@@ -114,6 +114,7 @@ class SSEManager:
         own argument, never from `data` — a caller-supplied `project_id` key
         in `data` is overwritten, not trusted.
         """
+        read_memo.note_announcement(event_type)
         event = JSONServerSentEvent(data=data, event=event_type)
         for q in list(self._subscribers.get(project_id, [])):
             # Slow consumer — drop event rather than block. Kept as try/except

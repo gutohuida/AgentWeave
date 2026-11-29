@@ -103,6 +103,7 @@ let runnersError: Error | null = null
 let usualDurationsError: Error | null = null
 let usualDurations: Record<string, { median_seconds: number; longest_seconds: number; passes: number } | null> | undefined
 
+vi.mock('@/api/history', () => ({ useHistorySettings: () => ({ data: undefined }) }))
 vi.mock('@/api/agents', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agents')>()),
   useAgents: () => ({ data: projectAgents, isLoading: false, isError: projectAgentsFailed }),

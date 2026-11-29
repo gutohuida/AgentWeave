@@ -153,6 +153,12 @@ class Project(Base):
     instructions_in_agents_md: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", nullable=False
     )
+    # The folder this project's history archive is written in (`history-stays-bounded`, D8, migration
+    # 0197). NULL: `<directory of the Hub's database file>/archives`. `history_archive_previous` is
+    # the archive file written before the last change of folder, left in place and named in a
+    # warning (FR-9).
+    history_archive_folder: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    history_archive_previous: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # --- Evidence retention (UNUSED) ---
     # Nothing reads or writes this column. It held a retention policy that no cleaner ever applied;
@@ -1042,6 +1048,8 @@ class Task(Base):
         Index("uq_tasks_project_readable_id", "project_id", "readable_id", unique=True),
         Index("ix_tasks_project_status", "project_id", "status"),
         Index("ix_tasks_project_assignee", "project_id", "assignee"),
+        # The task list's page, in its own order (0198).
+        Index("ix_tasks_project_created", "project_id", "created_at"),
         # One task per declared key per document. This is the constraint, not a convention: it is
         # what makes re-approving a document add what is new instead of duplicating everything.
         #
@@ -1855,7 +1863,15 @@ class Run(Base):
 
     __table_args__ = (
         CheckConstraint("initiator IN ('operator', 'autonomous')", name="ck_runs_initiator"),
-        Index("ix_runs_project_agent", "project_id", "agent"),
+        # With the three moments, so an agent's latest is read from the index alone (0198).
+        Index(
+            "ix_runs_project_agent_moments",
+            "project_id",
+            "agent",
+            "started_at",
+            "ended_at",
+            "last_heartbeat_at",
+        ),
         Index("ix_runs_project_status", "project_id", "status"),
         Index("ix_runs_conversation_started", "conversation_id", "started_at"),
     )
@@ -1918,7 +1934,8 @@ class TurnUsage(Base):
         CheckConstraint(
             "total_tokens IS NULL OR total_tokens >= 0", name="ck_turn_usage_total_nonnegative"
         ),
-        Index("ix_turn_usage_project_agent", "project_id", "agent"),
+        # With `runner`, so each agent's and runner's newest row is found from the index (0198).
+        Index("ix_turn_usage_project_agent_runner", "project_id", "agent", "runner"),
         Index("ix_turn_usage_project_observed", "project_id", "observed_at"),
     )
 
@@ -2049,8 +2066,9 @@ class TraceSettings(Base):
     record_reads: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", nullable=False
     )
-    # How many days of spans the Hub keeps (migration 0145, `the-database-stays-fast-as-history-
-    # grows` D4). NULL: the Hub's default, `trace_retention.DEFAULT_RETENTION_DAYS`.
+    # RETIRED (`history-stays-bounded`, D1): nothing reads it. Migration 0197 copied each chosen
+    # window into the project's `traces` row of `history_policies`, which `GET`/`PUT
+    # /traces/settings` now read and write. The column stays until a later migration drops it.
     retention_days: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=_now, onupdate=_now, nullable=False
@@ -3381,6 +3399,8 @@ class RequirementEvidence(Base):
         ),
         Index("ix_requirement_evidence_requirement", "requirement_id", "produced_at"),
         Index("ix_requirement_evidence_project", "project_id"),
+        # A firing asks what evidence a candidate task has, and whose (0198).
+        Index("ix_requirement_evidence_task", "task_id"),
     )
 
 
@@ -4107,6 +4127,35 @@ class CheckTestOutcome(Base):
     __table_args__ = (
         Index("ix_test_history_test", "project_id", "check_name", "test_id", "id"),
         Index("ix_test_history_run", "check_run_id"),
+        # Migration 0197 (`history-stays-bounded`, D4): the retention pass and its preview find a
+        # project's results older than the window without scanning the table.
+        Index("ix_test_history_project_recorded", "project_id", "recorded_at"),
+    )
+
+
+class HistoryPolicy(Base):
+    """A project's retention policy for one kind of history (`history-stays-bounded`, D1, migration
+    0197). No row, or a NULL field, means the kind's default in `history_retention.DEFAULTS`
+    (D2). The `measured_*` figures and `archive_state` are written by the maintenance pass, and the
+    settings route reads them as they are (FR-12)."""
+
+    __tablename__ = "history_policies"
+
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), primary_key=True)
+    # `traces`, `test_results`, `agent_output` or `event_log`.
+    kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    window_days: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # `delete` or `archive`.
+    action: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    # `active`, `stopped` or `unused`; NULL until a pass has archived or failed to.
+    archive_state: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    archive_stopped_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    measured_rows: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    measured_bytes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    oldest_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    measured_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=_now, onupdate=_now, nullable=False
     )
 
 

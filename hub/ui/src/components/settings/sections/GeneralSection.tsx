@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { readableApiError } from '@/api/client'
 import { useAgents } from '@/api/agents'
+import { useHistorySettings } from '@/api/history'
 import {
   useCheckUsualDurations,
   useMainBranchSuggestion,
@@ -11,6 +12,7 @@ import {
   useRepositoryPreview,
   useUpdateProjectSettings,
   type ProjectSettings,
+  type ProjectSummary,
 } from '@/api/projects'
 import { permissionModeValues, resolveCatalogModel, useModelCatalog, type ModelCatalogResponse } from '@/api/modelCatalog'
 import { useRunners, type Runner } from '@/api/runners'
@@ -57,6 +59,14 @@ function runnerDeclaresModel(
   if (!model || !runner || !catalog) return true
   const entry = catalog.providers.find((provider) => provider.provider === runner.cli)
   return resolveCatalogModel(entry, model) !== null
+}
+
+/** The delete confirmation, reading the project's archive only once it is open: deleting leaves
+ *  that file, and the dialog says where it is. */
+function DeleteWithArchive({ project, onClose }: { project: ProjectSummary; onClose: () => void }) {
+  const { data: history, error: historyError } = useHistorySettings()
+  const archivePath = !historyError && history?.archive.exists ? history.archive.path : null
+  return <DeleteProjectDialog project={project} archivePath={archivePath} onClose={onClose} onDeleted={onClose} />
 }
 
 export function GeneralSection({ part = 'general' }: { part?: ProjectPart }) {
@@ -241,7 +251,7 @@ export function GeneralSection({ part = 'general' }: { part?: ProjectPart }) {
         }
         onDeleteProject={() => setDeleting(true)}
       />
-      <DeleteProjectDialog project={deleting ? project : null} onClose={() => setDeleting(false)} onDeleted={() => setDeleting(false)} />
+      {deleting && project ? <DeleteWithArchive project={project} onClose={() => setDeleting(false)} /> : null}
     </>
   )
 }

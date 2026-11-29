@@ -363,6 +363,8 @@ async def _apply_and_write(
     move = {"from": document.step, "to": reached}
     if reached is not None:
         document.step = reached
+    if spec_journey.has_journey(document):
+        spec_journey.stage_pre_mortem(session, document, spec_journey.load(workspace))
 
     # Stored as the payload plus the row's hub block (FR-1); the page is rendered when it is read.
     # Refused if the file changed after `existing_content` was read (FR-16): every caller awaits
@@ -1763,21 +1765,30 @@ async def _pre_mortem_gap(
     from . import pre_mortem
 
     try:
-        counted = await pre_mortem.unanswered(session, document)
+        found = await pre_mortem.open_findings(session, document.project_id, document.id)
     except Exception:  # noqa: BLE001 -- a gap, never a gate
         logger.warning("pre-mortem answers could not be read for %s", document.path, exc_info=True)
         return []
-    if counted is None or counted[0] == 0:
+    if found is None or not found.unanswered:
         return []
-    left, total = counted
-    return [
-        spec_completeness.Finding(
-            "pre_mortem_unanswered",
-            "pre_mortem",
-            f"{left} of {total} pre-mortem findings unanswered: the author answers each with a "
-            "note of what it did (answer_pre_mortem)",
-        )
+    lines = [
+        f"{len(found.unanswered)} of {len(found.findings)} pre-mortem findings unanswered "
+        f"(firing '{found.firing.id}'):"
     ]
+    for number in found.unanswered:
+        item = found.findings[number - 1]
+        kind = f", kind {item['kind']}" if item.get("kind") else ""
+        cites = f" (cites: {', '.join(item['cites'])})" if item.get("cites") else ""
+        lines.append(
+            f"{number}. [{item.get('requirement') or 'no requirement'}{kind}] "
+            f"{item.get('story', '')}{cites}"
+        )
+    lines.append(
+        f"The author answers each with a note of what it did: "
+        f'answer_pre_mortem(path="{document.path}", firing="{found.firing.id}", '
+        "note=..., finding=<number>)."
+    )
+    return [spec_completeness.Finding("pre_mortem_unanswered", "pre_mortem", "\n".join(lines))]
 
 
 async def phase_findings(

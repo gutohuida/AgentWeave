@@ -918,7 +918,7 @@ async def agent_timeline(
     # The `project_id` predicate is enforcement, not inference. The ids do come from rows this
     # route already filtered, so the query would be safe without it — but the map is a new
     # cross-project leak surface, `test_bola.py` covers this route because that matters, and
-    # `ix_runs_project_agent` makes the predicate free.
+    # `ix_runs_project_agent_moments` makes the predicate free.
     run_ids = set()
     for event in events:
         run_id = (event.data or {}).get("run_id")

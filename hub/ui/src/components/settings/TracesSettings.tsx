@@ -84,6 +84,8 @@ export function TracesSettings({
   onChange,
   onDownload,
   onClear,
+  historyAction,
+  onOpenHistory,
 }: {
   settings: TraceSettings
   now: Date
@@ -95,6 +97,10 @@ export function TracesSettings({
   onDownload: () => void
   /** Opens the confirm the container owns. */
   onClear: () => void
+  /** What the traces window does to older spans, from History; unset until it is read. */
+  historyAction?: 'delete' | 'archive'
+  /** Opens Settings > History, where the window is changed with its preview. */
+  onOpenHistory?: () => void
 }) {
   const [headersOpen, setHeadersOpen] = React.useState(false)
   const held = settings.otlp_header_names
@@ -131,11 +137,19 @@ export function TracesSettings({
         <SettingsRow
           label="Keep traces for"
           htmlFor="trace-retention"
-          description={`Older spans are deleted on their own. The Hub's default is ${settings.retention_days_default} days.`}
+          description={`${historyAction === 'archive' ? 'Older spans are archived, then removed' : 'Older spans are deleted on their own'}. The Hub's default is ${settings.retention_days_default} days.`}
           changed={settings.retention_days_chosen}
           origin={{ kind: 'changed', other: `${settings.retention_days_default} days` }}
           onReset={() => onChange({ retention_days: null }, `Traces kept for the default ${settings.retention_days_default} days`)}
           control={
+            onOpenHistory ? (
+              <span className="aw-committed">
+                <span className="aw-row-value" id="trace-retention" data-testid="trace-retention-value">{settings.retention_days} days</span>
+                <Button variant="ghost" size="sm" onClick={onOpenHistory} data-testid="trace-retention-history">
+                  Change in History
+                </Button>
+              </span>
+            ) : (
             <CommittedInput
               id="trace-retention"
               numeric
@@ -145,6 +159,7 @@ export function TracesSettings({
               validate={wholeNumber(1, 3650, 'days')}
               onCommit={(v) => onChange({ retention_days: Number(v) }, `Traces kept for ${v} days`)}
             />
+            )
           }
         />
       </SettingsGroup>

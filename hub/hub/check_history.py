@@ -26,7 +26,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import text
+from sqlalchemy import insert, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .db.engine import async_session_factory
@@ -140,20 +140,28 @@ async def record(
         return
     try:
         now = datetime.now(timezone.utc)
+        # One executemany, not the ORM's `add_all`: that flushed one INSERT ... RETURNING per
+        # row, four driver round trips each (202 for a 50-test run), all while holding the write
+        # lock, and under a screen's poll burst each trip waited its turn on the event loop -- a
+        # run's results took 300-500 ms on the operator's copy (`history-stays-bounded` FR-11,
+        # HSB-10). No id is read back.
         async with async_session_factory() as session:
-            session.add_all(
-                CheckTestOutcome(
-                    project_id=project_id,
-                    check_name=check_name,
-                    test_id=test,
-                    file=file,
-                    outcome=outcome,
-                    check_run_id=check_run_id,
-                    phase=phase,
-                    commit_sha=commit_sha,
-                    recorded_at=now,
-                )
-                for test, file, outcome in rows
+            await session.execute(
+                insert(CheckTestOutcome),
+                [
+                    {
+                        "project_id": project_id,
+                        "check_name": check_name,
+                        "test_id": test,
+                        "file": file,
+                        "outcome": outcome,
+                        "check_run_id": check_run_id,
+                        "phase": phase,
+                        "commit_sha": commit_sha,
+                        "recorded_at": now,
+                    }
+                    for test, file, outcome in rows
+                ],
             )
             await session.commit()
     except Exception:  # noqa: BLE001

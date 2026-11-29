@@ -71,10 +71,16 @@ def test_a_cli_change_runs_the_tests_that_scan_src():
 
 
 @pytest.mark.parametrize(
-    "path", ["docs/index.md", "spec/changes/x/spec.json", "hub/hub/static/ui/index.js", "README.md"]
+    "path", ["docs/index.md", "openspec/specs/x/spec.md", "hub/hub/static/ui/index.js", "README.md"]
 )
 def test_a_change_no_sweep_test_reads_runs_none(path):
     assert _affected(path) == []
+
+
+def test_a_spec_document_change_runs_the_test_that_reads_every_document():
+    assert _affected("spec/changes/x/spec.json") == [
+        "hub/tests/test_drive_fields_leave_old_documents_unchanged.py",
+    ]
 
 
 @pytest.mark.parametrize(

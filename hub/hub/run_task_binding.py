@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Set, Tuple
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import readable_ids
@@ -422,6 +422,13 @@ class TaskAttendance:
         return sorted(found, key=lambda item: (item[1].how == ATTENDING_REFUSED, item[0]))
 
 
+# The queue's own order, as `+sequence`: the bare column is the table's rowid, and SQLite would
+# rather walk the whole table in rowid order (every entry's content, ~27 MB on the operator's
+# database) than read the few rows of one state through `ix_inbound_queue_project_agent_state_
+# arrival` and sort them. Unary `+` keeps the order and drops the column from the planner's choice.
+_QUEUE_ORDER = literal_column(f"+{InboundQueueEntry.__tablename__}.sequence")
+
+
 def _is_refused(entry: InboundQueueEntry) -> bool:
     """A delivery that was refused and counted: both columns, because each alone means else.
 
@@ -470,7 +477,7 @@ async def task_attendance(
                 ),
             )
         )
-        .order_by(InboundQueueEntry.sequence)
+        .order_by(_QUEUE_ORDER)
     )
     by_agent: "Dict[str, List[InboundQueueEntry]]" = {}
     for entry in rows.scalars().all():
@@ -538,7 +545,7 @@ async def _standing_abandonments(
         .where(InboundQueueEntry.state == "withdrawn")
         .where(InboundQueueEntry.abandoned_reason.isnot(None))
         .where(InboundQueueEntry.task_id.isnot(None))
-        .order_by(InboundQueueEntry.sequence)
+        .order_by(_QUEUE_ORDER)
     )
     standing: "Dict[Tuple[str, str], Tuple[Run, str]]" = {}
     for entry, run in rows.all():

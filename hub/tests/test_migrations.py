@@ -37,7 +37,7 @@ ALEMBIC_INI = Path(__file__).parent.parent / "hub" / "alembic.ini"
 # The revision `alembic upgrade head` must land on. Named once so the assertion and its failure
 # message cannot disagree — they did, for two head bumps, telling anyone debugging a failure to go
 # read the wrong migration.
-HEAD_REVISION = "0196"
+HEAD_REVISION = "0198"
 
 
 # ---------------------------------------------------------------------------
@@ -6336,3 +6336,36 @@ def test_migration_0196_indexes_the_conversation_list_reads_and_drops_them_on_do
     assert not names & indexes()
     _upgrade_to(db_url, "0196")
     assert names <= indexes()
+
+
+def test_migration_0198_indexes_the_poll_reads_and_restores_the_replaced_ones_on_downgrade(
+    tmp_path,
+) -> None:
+    """`history-stays-bounded` FR-11 (HSB-8): 0198 indexes evidence by task and tasks by project and
+    creation, and widens turn usage's by-agent index with the runner and runs' with their three
+    moments; the downgrade puts back exactly what was there."""
+    path = tmp_path / "poll_reads.db"
+    db_url = f"sqlite+aiosqlite:///{path}"
+    added = {
+        "ix_requirement_evidence_task",
+        "ix_tasks_project_created",
+        "ix_turn_usage_project_agent_runner",
+        "ix_runs_project_agent_moments",
+    }
+    replaced = {"ix_turn_usage_project_agent", "ix_runs_project_agent"}
+
+    def indexes() -> set:
+        with sqlite3.connect(path) as conn:
+            return {
+                row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+            }
+
+    _run_alembic_with(db_url)
+    assert added <= indexes()
+    assert not replaced & indexes()
+    _downgrade_to(db_url, "0197")
+    assert not added & indexes()
+    assert replaced <= indexes()
+    _upgrade_to(db_url, "0198")
+    assert added <= indexes()
+    assert not replaced & indexes()

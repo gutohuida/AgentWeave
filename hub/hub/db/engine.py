@@ -54,6 +54,24 @@ def connect_args_for(database_url: str) -> dict:
     return {"check_same_thread": False, "timeout": SQLITE_BUSY_TIMEOUT_SECONDS}
 
 
+#: How many SQLite connections the pool keeps open between requests: a screen's poll, 24 reads at
+#: once (hub-responsiveness-under-agent-load). With SQLAlchemy's default of five kept, each poll
+#: opened ten more and closed them after it, and every fresh connection paid its worker thread, its
+#: pragmas, a parse of the whole schema and a cold page cache: on the operator's database a burst
+#: took 1.6-1.8 s of CPU against 0.7 s for the same requests one by one, and its median ~60 ms
+#: longer than with 24 kept (`history-stays-bounded` FR-11, HSB-8). Beyond these, connections
+#: still open on demand, up to `SQLITE_POOL_OVERFLOW` more.
+SQLITE_POOL_SIZE = 24
+SQLITE_POOL_OVERFLOW = 16
+
+
+def pool_args_for(database_url: str) -> dict:
+    """The pool *database_url* is opened with: on a SQLite file, `SQLITE_POOL_SIZE` kept open."""
+    if "sqlite" not in database_url or ":memory:" in database_url:
+        return {}
+    return {"pool_size": SQLITE_POOL_SIZE, "max_overflow": SQLITE_POOL_OVERFLOW}
+
+
 def make_engine(database_url: str) -> AsyncEngine:
     """An async engine opened the way the Hub opens its database: the driver arguments above, and on
     SQLite the journal every connection runs in (WAL, full sync, a bounded WAL file;
@@ -62,6 +80,7 @@ def make_engine(database_url: str) -> AsyncEngine:
         database_url,
         echo=False,
         connect_args=connect_args_for(database_url),
+        **pool_args_for(database_url),
     )
     sqlite_pragmas.install(built.sync_engine)
     return built
