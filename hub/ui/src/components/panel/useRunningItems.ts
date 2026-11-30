@@ -13,7 +13,8 @@ const SUMMARISED_BUILDS = 30
 const CLOCK_MS = 30_000
 
 /** The items Running lists, from the Hub's three reads: builds, loops and jobs. Live: each read is a
- *  query the app's event-driven invalidation already refreshes (`useSSE`). Shared by the tab and by
+ *  query the app's event-driven invalidation already refreshes (`useSSE`), except a finished build's
+ *  summary, which is read again only when that build moves (`useBuildReads`). Shared by the tab and by
  *  the launcher's count so the two cannot disagree. */
 export function useRunningItems(): {
   items: RunningItem[]

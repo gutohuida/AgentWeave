@@ -19,6 +19,8 @@ vi.mock('@/hooks/useSSE', () => ({
   useSSE: () => {},
   getBufferedEvents: () => [],
   cancelReconnect: () => {},
+  // The Running list's build reads re-read finished builds after a reconnect.
+  onSseReconnect: () => () => {},
   __resetSSEStateForTest: () => {},
 }))
 
