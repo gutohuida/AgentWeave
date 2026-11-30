@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { Icon } from '@/components/common/Icon'
+import { quietWords } from '@/lib/quiet'
 import { TraceDrawerPanel } from '@/components/traces/TraceDrawer'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
@@ -256,6 +257,7 @@ function BuildViewLoaded({ read, now, address, onAddressChange, refreshError, on
             Runs of the build itself <span className="aw-bv-count">{read.build_runs.length}</span>
           </h2>
           <p className="aw-bv-order">Counted in the build’s totals; they worked the build’s flow, not one task.</p>
+          <QuietNotice runs={read.build_runs} now={now} />
           <Timeline
             items={timelineOf(read.build_runs, [], now)}
             regionLabel="Runs of the build itself"
@@ -678,6 +680,8 @@ function TaskRow({
         </div>
       ) : null}
 
+      <QuietNotice runs={task.runs} now={now} />
+
       {open ? (
         <div className="aw-bv-panel" id={panelId}>
           {task.requirements.length ? (
@@ -708,6 +712,20 @@ function TaskRow({
         </div>
       ) : null}
     </li>
+  )
+}
+
+/** Shown while a running turn of these runs has gone quiet. Words and a clock glyph, not colour
+ *  alone; the turn is still running, and the notice goes when it is not quiet any more. */
+function QuietNotice({ runs, now }: { runs: BuildRunRead[]; now: Date }) {
+  const quiet = runs.find((r) => r.status === 'running' && r.quiet)
+  if (!quiet?.quiet) return null
+  return (
+    <div className="aw-bv-needs aw-bv-quiet" data-testid="build-quiet" role="status">
+      <Icon name="schedule" size={13} />
+      <b>{quiet.agent} is quiet:</b>
+      <span className="aw-bv-needs-text">{quietWords(quiet.quiet, now)}</span>
+    </div>
   )
 }
 

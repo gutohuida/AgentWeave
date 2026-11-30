@@ -35,6 +35,8 @@ class _FakeSession:
         self.returncode = returncode
         self._stderr_tail = stderr_tail
         self.lost = None
+        # The real session's reader stamps this on every message; the quiet check reads it.
+        self.last_message_at = None
 
     async def request(self, method, params, timeout=30.0):
         self.sent_requests.append((method, params))
@@ -793,7 +795,9 @@ class TestRunTurnFailureModes:
 
     @pytest.mark.asyncio
     async def test_process_death_mid_turn_fails_fast_not_after_full_timeout(self, monkeypatch):
-        """Task 2.7: process death mid-turn must not hang for the full turn_timeout."""
+        """Task 2.7: process death mid-turn ends the turn at once, with no time limit to fall
+        back on (`a-long-command-does-not-kill-a-codex-or-copilot-turn`, real-failures-still-end-
+        turn)."""
         fake = _FakeSession(
             responses={
                 "initialize": {},
@@ -805,17 +809,19 @@ class TestRunTurnFailureModes:
         fake._running = False  # simulate the process having already exited
         _patch_spawn(monkeypatch, fake)
 
-        outcome = await run_turn(
-            cli="codex",
-            cwd="/workspace",
-            env=None,
-            prompt="hi",
-            model=None,
-            resume_thread_id=None,
-            yolo=False,
-            mcp_command=None,
-            on_event=_noop,
-            turn_timeout=120.0,  # would hang 2 minutes if death weren't detected
+        outcome = await asyncio.wait_for(
+            run_turn(
+                cli="codex",
+                cwd="/workspace",
+                env=None,
+                prompt="hi",
+                model=None,
+                resume_thread_id=None,
+                yolo=False,
+                mcp_command=None,
+                on_event=_noop,
+            ),
+            timeout=10,  # there is no deadline: without the death check this would never end
         )
 
         assert outcome.status == "failed"
@@ -848,7 +854,6 @@ class TestRunTurnFailureModes:
                 yolo=False,
                 mcp_command=None,
                 on_event=_noop,
-                turn_timeout=120.0,
             ),
             timeout=10,
         )
@@ -858,17 +863,39 @@ class TestRunTurnFailureModes:
         assert fake.closed_with_force is not None
 
     @pytest.mark.asyncio
-    async def test_timeout_fails_and_closes_session(self, monkeypatch):
-        fake = _FakeSession(
+    async def test_a_silent_turn_longer_than_the_old_limit_completes(self, monkeypatch):
+        """`a-long-command-does-not-kill-a-codex-or-copilot-turn` FR-1: twelve silent minutes --
+        an 11-minute command with nothing on its output -- and then the turn's end. The loop's
+        clock is moved a minute on at every silent second it waits, so the old 600 s deadline
+        would have cut it at the tenth; with no deadline it ends as the app-server reports."""
+        loop = asyncio.get_running_loop()
+        real_time = loop.time
+        offset = {"s": 0.0}
+        monkeypatch.setattr(loop, "time", lambda: real_time() + offset["s"])
+        silent_minutes = {"n": 0}
+
+        class _SilentCommand(_FakeSession):
+            async def next_notification(self, timeout=None):
+                if self._notifications:
+                    return self._notifications.pop(0)
+                if silent_minutes["n"] < 12:
+                    silent_minutes["n"] += 1
+                    offset["s"] += 60.0
+                    await asyncio.sleep(0)
+                    raise asyncio.TimeoutError()
+                return {"method": "turn/completed", "params": {"turn": {"status": "completed"}}}
+
+        fake = _SilentCommand(
             responses={
                 "initialize": {},
                 "thread/start": THREAD_START_RESULT,
                 "turn/start": TURN_START_RESULT,
             },
-            notifications=[],  # nothing ever arrives
+            notifications=[],
         )
         _patch_spawn(monkeypatch, fake)
 
+        # No `wait_for` guard: its timer runs on the same moved clock and would fire first.
         outcome = await run_turn(
             cli="codex",
             cwd="/workspace",
@@ -879,12 +906,18 @@ class TestRunTurnFailureModes:
             yolo=False,
             mcp_command=None,
             on_event=_noop,
-            turn_timeout=0.3,
         )
 
-        assert outcome.status == "failed"
-        assert "timed out" in outcome.error
-        assert fake.is_running() is False
+        assert silent_minutes["n"] == 12
+        assert outcome.status == "completed"
+        assert outcome.error is None
+
+    def test_run_turn_takes_no_turn_timeout(self):
+        import inspect
+
+        assert "turn_timeout" not in inspect.signature(run_turn).parameters
+        assert not hasattr(codex_appserver, "DEFAULT_TURN_TIMEOUT_SECONDS")
+        assert not hasattr(codex_appserver, "TURN_TIMEOUT_ERROR_KIND")
 
 
 class TestRunTurnInterrupt:
@@ -922,6 +955,44 @@ class TestRunTurnInterrupt:
         # F1162: the turn's commands are ended before the interrupt, while the tree is whole.
         methods = [m for m, _ in fake.sent_requests]
         assert methods.index("<end_commands>") < methods.index("turn/interrupt")
+
+    @pytest.mark.asyncio
+    async def test_a_stop_the_app_server_never_answers_still_ends_the_turn(self, monkeypatch):
+        """stop-ends-quiet-turn: with no time limit to fall back on, a stopped turn whose
+        app-server never reports the end is ended as interrupted after the grace, and closed
+        with force so the command it was running is ended."""
+        monkeypatch.setattr(codex_appserver, "INTERRUPT_GRACE_SECONDS", 0.3)
+        fake = _FakeSession(
+            responses={
+                "initialize": {},
+                "thread/start": THREAD_START_RESULT,
+                "turn/start": TURN_START_RESULT,
+                "turn/interrupt": {},
+            },
+            notifications=[],  # a silent command, and no turn/completed after the interrupt
+        )
+        _patch_spawn(monkeypatch, fake)
+
+        outcome = await asyncio.wait_for(
+            run_turn(
+                cli="codex",
+                cwd="/workspace",
+                env=None,
+                prompt="hi",
+                model=None,
+                resume_thread_id=None,
+                yolo=False,
+                mcp_command=None,
+                on_event=_noop,
+                should_interrupt=lambda: True,
+            ),
+            timeout=10,
+        )
+
+        assert outcome.status == "interrupted"
+        assert outcome.error is None
+        assert fake.closed_with_force is True
+        assert "<end_commands>" in [m for m, _ in fake.sent_requests]
 
 
 class TestRunTurnReportsRefusals:

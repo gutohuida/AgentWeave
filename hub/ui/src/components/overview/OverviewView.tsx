@@ -86,6 +86,8 @@ export interface AgentStripItem {
   usd: number | null
   /** The status word for the row's accessible name ("Open claude, Stalled"). */
   statusLabel?: string
+  /** Set while a running turn of the agent has been quiet for an hour: how long, in words. */
+  quiet?: { text: string }
   /** Controls of the agent's own, beside the row and never inside its button (its posture). */
   extra?: React.ReactNode
   /** The way into the profile's own page (its settings, models and threads), beside the row. */
@@ -437,6 +439,13 @@ export function OverviewView({
                       ) : null}
                     </span>
                   </div>
+                  {a.quiet ? (
+                    <div className="aw-quiet-notice" data-testid={`agent-quiet-${a.name}`} role="status">
+                      <Icon name="schedule" size={13} />
+                      <b>Quiet:</b>
+                      <span>{a.quiet.text}</span>
+                    </div>
+                  ) : null}
                   {a.extra ? <div className="aw-ov-agent-extra">{a.extra}</div> : null}
                 </li>
               )

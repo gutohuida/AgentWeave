@@ -18,6 +18,7 @@ from ... import (
     agent_profiles,
     bound_address,
     project_workspace,
+    quiet_turns,
     route_words,
     spec_documents,
     spec_journey,
@@ -391,6 +392,7 @@ async def list_agents(
                 conversation_id=conversation_id,
                 task_id=task_id,
                 started_at=started_at,
+                quiet=quiet_turns.notice_of(run_id),
             )
         )
     agents_with_active_run = set(running_conversation_by_agent)
@@ -2672,15 +2674,13 @@ async def _render_hub_agent_context(
                 "`HEAD detached` — that is correct and expected, not a problem to fix."
             )
             # F491: "run its test suite" sent a Copilot reviewer of this repository through the whole
-            # suite, past its runner's 600 s turn limit, three times on a two-line change; each
-            # attempt was billed and the review was reassigned. The change's own tests are the
-            # evidence. Nothing stops a reviewer running more when the change reaches further.
+            # suite three times on a two-line change; each attempt was billed. The change's own
+            # tests are the evidence. Nothing stops a reviewer running more when the change
+            # reaches further.
             lines.append(
                 "- Read it, search it, and **run the tests that cover what changed**. Verifying the "
                 "evidence yourself is the reason you were given a checkout rather than a diff. Run "
-                "the whole suite only if the change reaches across the project: on some runners a "
-                "turn ends after ten minutes, and a review that runs out of time has reviewed "
-                "nothing."
+                "the whole suite only if the change reaches across the project."
             )
             lines.append(
                 "- Do not fix what you find. Report it. The author makes the change, through "

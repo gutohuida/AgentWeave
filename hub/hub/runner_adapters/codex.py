@@ -221,6 +221,7 @@ class CodexAppServerTransport(RpcTransport):
             developer_instructions=req.developer_instructions,
             surfaces=req.surfaces,
             render_surface=cb.render_surface,
+            quiet=cb.quiet,
         )
 
 

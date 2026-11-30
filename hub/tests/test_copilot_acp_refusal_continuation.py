@@ -624,33 +624,25 @@ async def test_a_continuation_that_fails_after_output_fails_the_run(monkeypatch)
     assert "copilot.refusal_continuation_failed" not in _codes(events)
 
 
-async def test_the_continuation_uses_the_remaining_deadline(monkeypatch):
-    # The verdict is the deadline each prompt waits on, read as it is handed over, not how long the
-    # turn took: a fresh deadline for the continuation is a later value than the first prompt's,
-    # however slow the machine. (It was `elapsed < 6.0` against a fresh deadline's 6.7 s, which a
-    # loaded machine could cross.) The cut still has to happen, inside the continuation.
-    monkeypatch.setattr(copilot_acp, "CANCEL_GRACE_SECONDS", 0.2)
-    # The judge's first decision in a process imports `mcp_server` (and FastMCP), 2-3 s cold; run
-    # alone, this test spent it inside the deadline and timed the first prompt out. Paid here.
-    import hub.mcp_server  # noqa: F401
-
-    deadlines = []
+async def test_the_continuation_waits_for_its_answer_with_no_deadline(monkeypatch):
+    # `a-long-command-does-not-kill-a-codex-or-copilot-turn` FR-1: a turn has no time limit, so
+    # neither prompt waits on a deadline and the follow-up is not cancelled however long it takes.
+    states = []
     real_send = copilot_acp._send_and_wait
 
     async def _send(*args, state, **kwargs):  # noqa: ANN002, ANN003, ANN202
-        deadlines.append(state["deadline"])
+        states.append(dict(state))
         return await real_send(*args, state=state, **kwargs)
 
     monkeypatch.setattr(copilot_acp, "_send_and_wait", _send)
-    hang = asyncio.Event()
-    script = _new_with() + [{"sleep": 0.5}] + _refused_root() + [END_TURN, {"hang": hang}]
-    fake, events, outcome = await _drive(monkeypatch, script, turn_timeout=4.0)
+    script = _new_with() + [{"sleep": 0.5}] + _refused_root() + [END_TURN, {"sleep": 0.5}, END_TURN]
+    fake, events, outcome = await _drive(monkeypatch, script)
     assert len(_continuations(fake)) == 1
-    assert [m for m, _ in fake.sent_notifications].count("session/cancel") == 1
-    assert len(deadlines) == 2 and deadlines[1] == deadlines[0], deadlines
+    assert "session/cancel" not in [m for m, _ in fake.sent_notifications]
+    assert len(states) == 2 and all("deadline" not in s for s in states), states
     assert outcome.status == "completed"
-    assert fake.closed_with_force is True
-    assert "copilot.refusal_continuation_failed" in _codes(events)
+    assert "copilot.refusal_continued" in _codes(events)
+    assert "copilot.refusal_continuation_failed" not in _codes(events)
 
 
 async def test_a_cancelled_task_during_the_continuation_propagates(monkeypatch):

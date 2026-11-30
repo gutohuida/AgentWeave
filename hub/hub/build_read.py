@@ -17,7 +17,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import build_needs, work_tally
+from . import build_needs, quiet_turns, work_tally
 from .db.models import (
     Build,
     RequirementEvidence,
@@ -201,6 +201,8 @@ async def build_read(
                 else None
             ),
             "moves": moves_of_run.get(run.id, []),
+            # Shown while the run's turn is quiet (`quiet_turns`), else null.
+            "quiet": quiet_turns.notice_of(run.id),
             "mend": (
                 {
                     "cause": stall.cause,

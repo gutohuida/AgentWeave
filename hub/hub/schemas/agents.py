@@ -77,6 +77,21 @@ class AgentPoolEntryOut(BaseModel):
     default: bool = False
 
 
+class QuietNotice(BaseModel):
+    """A running Codex or Copilot turn the harness has sent nothing for in an hour
+    (`quiet_turns`, `a-long-command-does-not-kill-a-codex-or-copilot-turn` FR-3). It keeps
+    running; this says so until the harness sends something, the turn ends or Stop is pressed."""
+
+    run_id: str = Field(max_length=64)
+    agent: str = Field(max_length=64)
+    task_id: Optional[str] = Field(default=None, max_length=64)
+    build_id: Optional[str] = Field(default=None, max_length=64)
+    #: How long it had been quiet when the notice was raised, and since when.
+    quiet_seconds: int
+    quiet_since: str
+    raised_at: str
+
+
 class RunningRun(BaseModel):
     """One of an agent's running runs, with what it is working on (FR-11). A profile running in
     parallel can have several, and the roster lists every one rather than the newest."""
@@ -86,6 +101,8 @@ class RunningRun(BaseModel):
     conversation_id: Optional[str] = Field(default=None, max_length=64)
     task_id: Optional[str] = Field(default=None, max_length=64)
     started_at: Optional[datetime] = None
+    #: Shown while the run's turn is quiet, else null.
+    quiet: Optional[QuietNotice] = None
 
 
 class AgentSummary(BaseModel):

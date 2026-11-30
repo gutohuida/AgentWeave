@@ -42193,3 +42193,33 @@ Driving `task-stages-in-the-build-view-and-dependency-map` on the trial Hub (239
 **Tier:** 0
 
 `pre_mortem._fire_automatic` looked for a completed firing (`has_completed`) and only then took the document's claim (`_running`), with awaits between. A first firing that completed in that gap left both checks passing for the second leave, which fired again: a second paid model call, and a second "empty" row. The claim is now taken before anything awaits, and the completed-firing look happens under it. `test_pre_mortem.py::test_a_firing_that_completes_while_a_second_looks_for_one_is_not_fired_twice` forces the interleaving; it fails before the fix.
+
+## F1215 — The Build dialog put the recommendation back over the operator's choices on every refetch
+
+**Status:** fixed 2026-11-30 (Tier 0, task-a535b3aba843 / AW-291)
+**Source:** reported by the operator 2026-11-28: a change made seconds after opening Build reverted by itself.
+**Theme:** Specifications (build)
+**Ready:** yes
+**Tier:** 0
+
+`BuildPlanDialog` recomputed `initial` from `[recommended, tasks, agents, pullRequestLanding]` and ran `useEffect(() => { if (open) setPlan(initial) }, [open, initial])`. Those props are react-query results, so every refetch (run_* and agent events invalidate the agent list, `spec_updated` the document) handed over new identities with equal values, and the effect overwrote the plan while the dialog stayed open. Now the plan is reset to the recommendation only when the dialog opens; once the operator changes anything it is theirs until the dialog closes (until then it still follows late-arriving data). `hub/ui/src/__tests__/buildPlanDialogRefetch.test.tsx` rerenders the open dialog with new-but-equal props after a builder and landing change and fails before the fix; it also checks that reopening shows the recommendation. Driven by `scripts/drive/d1130_build_dialog_refetch.py` on :8010 with a real Haiku run: before the fix the builder reverted within the 30 s window, after it both choices stayed.
+
+## F1216 — A build's PR landing sends a task back as merge-needed for a build-branch-vs-main conflict the task already resolved
+
+**Status:** fixed 2026-11-30 (Tier 0)
+**Source:** found by driving: LOCDN-6 (task-0f04732db281) bounced twice as merge-needed (lbat-2244041eb881, lbat-aa235d248c77), reproduced by QA at 4108f87.
+**Theme:** Landing
+**Ready:** yes
+**Tier:** 0
+
+`pull_requests.prepare()` merged GitHub's main into the local build branch before it looked at the task's targets, and returned that merge's conflict as the task's. Build branch e3b7716 against master f8ef6c7 conflicted in 177 generated `hub/hub/static/ui/assets/*` paths, while the task's 4108f87 already contained both and merged cleanly onto main. No commit on the task branch could clear it. Two gaps: the build-vs-main merge never applied the project's generated-files rebuild, which `build_chain` applies to task merges, and it never noticed that a target already descends from both. Now (`_settle_with_main`), when a target descends from both, the task's work is merged starting from that target. `merged` is then the target itself, a fast-forward of the build branch. The checks compare against `base`: the build branch merged with main, with its conflicting paths taken from the target and renames off. It holds no other task work. A first attempt used that resolved merge as the start, too, and still conflicted on the real commits: hashed bundle names are paired up as renames, so resolving path by path leaves files behind. Otherwise a generated-only conflict is merged with those paths rebuilt, and only what is left is a conflict with main. `test_generated_files_rebuild.py::test_a_task_that_merged_both_prepares_over_a_build_branch_conflicting_with_main` and `::test_a_generated_only_build_branch_conflict_with_main_is_rebuilt` fail before the fix. The fix takes effect in a Hub only after that Hub restarts.
+
+## F1217 — `test_landing_holds_accepted` failed on CI with "database is busy" 0.8 s into the test
+
+**Status:** open
+**Source:** found by CI: build-fbd697a0c013's PR at fab6a91, run 46411005987, `hub-test-shard (1)` (job 141821583833), gw3. Its `drive_to(... "approved")` answered 503 "The database is busy: another process held it locked for longer than the Hub waits (30s)". The test started at 11:40:29.75 and failed at 11:40:30.59. The same file's `test_check_run_holds_accepted` had just passed on the same worker. It passed 7/7 locally, and 4/4 when run four at a time. master's CI at 5505ac5 was green, and the branch does not touch the test or the landing/checks path it drives.
+**Theme:** Tests (flaky)
+**Ready:** no (needs a repro)
+**Tier:** 0
+
+Two defects show. (1) The message is wrong for this case. A 30 s busy timeout cannot expire in 0.8 s, so this was SQLite's immediate `SQLITE_BUSY` on a deferred read-to-write upgrade, which skips the busy handler. `hub/hub/main.py:895` turns every `database is locked` into "held it locked for longer than the Hub waits". (2) Something in the test process was writing while approval landed the task. Suspects: the earlier test's check run or landing work still in flight, not drained between tests (`project_checks.drain()` is called only inside `_check_run_and_drain`), or the completion's own scheduled check request (F1084's shape). To confirm: run the file under `-p xdist -n 4` in a loop with a `drain()` assertion in teardown, and log which coroutine holds the write.

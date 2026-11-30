@@ -244,6 +244,8 @@ async def test_the_turn_context_says_this_is_a_review_and_names_the_task_and_com
     # tests are the evidence; the reviewer is still free to run more.
     assert "run the tests that cover what changed" in context.lower()
     assert "run its test suite" not in context.lower()
+    # And it names no turn limit: a turn has none (`a-long-command-does-not-kill-...` FR-2).
+    assert "turn ends after" not in context.lower()
 
 
 @pytest.mark.asyncio

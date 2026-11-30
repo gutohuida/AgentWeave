@@ -27,6 +27,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import weakref
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -52,12 +53,14 @@ from ... import (
     mcp_announce,
     project_checks,
     project_workspace,
+    quiet_turns,
     readable_ids,
     requirement_evidence,
     review_on_completion,
     review_turn,
     run_liveness,
     run_secrets,
+    run_waits,
     runner_config_guard,
     task_workspace,
     tool_server,
@@ -4813,20 +4816,27 @@ async def _await_operator_permission(
         },
     )
 
-    deadline = asyncio.get_event_loop().time() + (
+    wait_seconds = (
         timeout_seconds if timeout_seconds is not None else CODEX_OPERATOR_DECISION_TIMEOUT
     )
-    while asyncio.get_event_loop().time() < deadline:
-        await asyncio.sleep(CODEX_OPERATOR_POLL_SECONDS)
-        async with async_session_factory() as db:
-            row = await db.get(PermissionRequest, request_id)
-            status_now = row.status if row is not None else "denied"
-        if status_now == "allowed":
-            return True
-        if status_now in ("denied", "expired"):
-            # The bool cannot tell a Deny from nobody answering; the runner reads this (F784).
-            subject["card_status"] = status_now
-            return False
+    deadline = asyncio.get_event_loop().time() + wait_seconds
+    # The card is the operator's wait, not the turn going quiet, whichever runner asked: Codex
+    # awaits it inline, Copilot inside its request handler (`a-long-command-...` FR-6).
+    run_waits.begin(run_id, request_id, time.time() + wait_seconds)
+    try:
+        while asyncio.get_event_loop().time() < deadline:
+            await asyncio.sleep(CODEX_OPERATOR_POLL_SECONDS)
+            async with async_session_factory() as db:
+                row = await db.get(PermissionRequest, request_id)
+                status_now = row.status if row is not None else "denied"
+            if status_now == "allowed":
+                return True
+            if status_now in ("denied", "expired"):
+                # The bool cannot tell a Deny from nobody answering; the runner reads this (F784).
+                subject["card_status"] = status_now
+                return False
+    finally:
+        run_waits.end(run_id, request_id)
 
     async with async_session_factory() as db:
         row = await db.get(PermissionRequest, request_id)
@@ -4835,6 +4845,19 @@ async def _await_operator_permission(
             await db.commit()
     subject["card_status"] = "expired"
     return False
+
+
+async def _run_task_and_build(run_id: str) -> Tuple[Optional[str], Optional[str]]:
+    """The task *run_id* works and the build that task belongs to, each None when it has none."""
+    try:
+        async with async_session_factory() as db:
+            run = await db.get(Run, run_id)
+            task_id = run.task_id if run is not None else None
+            task = await db.get(Task, task_id) if task_id else None
+            return task_id, (task.build_id if task is not None else None)
+    except Exception:  # the notice still names the agent without them
+        logger.warning("reading run %s's task and build failed", run_id, exc_info=True)
+        return None, None
 
 
 @dataclass
@@ -4851,6 +4874,8 @@ class RpcCallbacks:
     on_session_missing: Callable[[str], Awaitable[None]]
     should_interrupt: Callable[[], bool]
     on_refusal: Callable[[str, Dict[str, Any]], Awaitable[None]]
+    #: The run's quiet watch, handed on to the transport's turn loop (`quiet_turns`).
+    quiet: Optional["quiet_turns.QuietWatch"] = None
 
 
 @dataclass
@@ -5030,6 +5055,7 @@ async def _execute_copilot_run(
                 on_session_missing=cb.on_session_missing,
                 should_interrupt=cb.should_interrupt,
                 on_refusal=cb.on_refusal,
+                quiet=cb.quiet,
                 # D1/D9: this run's own test, for a run given the server.
                 on_mcp_status=(
                     (lambda status: _record_harness_report(run_id, status)) if mcp_command else None
@@ -5181,6 +5207,7 @@ async def _execute_rpc_run(
                     should_interrupt=cb.should_interrupt,
                     on_refusal=cb.on_refusal,
                     on_mcp_status=on_mcp_status,
+                    quiet=cb.quiet,
                     # D9: a transport that tests itself records and is told after its test.
                     render_surface=(
                         make_render_surface(
@@ -5214,6 +5241,9 @@ async def _execute_rpc_run(
 
     assert runner is not None and start_turn is not None and refusal_label is not None
     run_liveness.active_app_server_runs.add(run_id)
+    # The run's quiet hour (`a-long-command-does-not-kill-a-codex-or-copilot-turn` FR-3): told
+    # once, never acted on. Bound to the run's task and build when it has them, so the build shows it.
+    quiet: Optional[quiet_turns.QuietWatch] = None
     # The same recorder `_execute_run` builds, for the same run-long reasons — this transport
     # never reaches `_flush_line`, so without its own instance and its own `note` call below the
     # change would cover two transports of three (task 4.3b).
@@ -5239,6 +5269,15 @@ async def _execute_rpc_run(
         # `_execute_run`'s counterpart, at the same point of the run: writes `[]` so that a clean
         # run on this transport is distinguishable from an unwatched one too.
         await outside_writes.watch()
+
+        quiet_task_id, quiet_build_id = await _run_task_and_build(run_id)
+        quiet = quiet_turns.QuietWatch(
+            project_id=project_id,
+            run_id=run_id,
+            agent=agent,
+            task_id=quiet_task_id,
+            build_id=quiet_build_id,
+        )
 
         session_id = known_session_id
         binding_conflict: Optional[str] = None
@@ -5417,6 +5456,7 @@ async def _execute_rpc_run(
                     on_session_missing=_forget_missing_session,
                     should_interrupt=lambda: run_id in _stop_requested,
                     on_refusal=_on_refusal,
+                    quiet=quiet,
                 )
             )
         except (FileNotFoundError, AppServerError, asyncio.TimeoutError, OSError) as exc:
@@ -5712,6 +5752,11 @@ async def _execute_rpc_run(
     finally:
         run_liveness.active_app_server_runs.discard(run_id)
         _wake_decision_waiters(project_id, run_id)
+        # After the release and the wake, which nothing that could raise may precede. The turn
+        # loop ends the quiet watch as the turn ends; this is for a turn that never reached its loop.
+        if quiet is not None:
+            quiet.end()
+        run_waits.clear(run_id)
         recorded_evidence = run_id in run_liveness.runs_that_recorded_evidence
         run_liveness.runs_that_recorded_evidence.discard(run_id)
         _stop_requested.discard(run_id)

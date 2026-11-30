@@ -516,3 +516,90 @@ async def test_a_rebuild_is_in_the_commit_the_landing_and_the_tasks_history(
     assert (await app.get(f"{TASKS}/{T1}/transitions", headers=auth_headers)).json()[
         "rebuilds"
     ] == []
+
+
+# --- F1216: the build branch conflicts with main, and the task has already merged both -----------
+
+
+def _build_branch_conflicting_with_main(tmp_path, one, two):
+    """main holds T1; the build branch `aw-build-x` holds T2, so the two conflict in gen.txt. The
+    task's target merges both, with gen.txt rebuilt, as a builder who merged main in would."""
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "T1", one)
+    remote = _bare_remote(tmp_path)
+    git(tmp_path, "branch", "aw-build-x", two)
+    git(tmp_path, "checkout", "-q", "-b", "task-work", two)
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge main", "main")
+    write(tmp_path, "gen.txt", generated("a2\n", "b2\n"))
+    write(tmp_path, "c.txt", "task\n")
+    git(tmp_path, "add", "gen.txt", "c.txt")
+    git(tmp_path, "commit", "-q", "--no-edit")
+    target = git(tmp_path, "rev-parse", "HEAD").stdout.strip()
+    git(tmp_path, "checkout", "-q", "main")
+    return remote, target
+
+
+@pytest.mark.asyncio
+async def test_a_task_that_merged_both_prepares_over_a_build_branch_conflicting_with_main(
+    app, auth_headers, tmp_path
+):
+    """F1216: prepare() merged main into the build branch before looking at the task, and sent back
+    a conflict no commit on the task branch could clear, though the task already held both."""
+    from hub.pull_requests import prepare
+
+    one, two = await fixture_project(tmp_path)
+    remote, target = _build_branch_conflicting_with_main(tmp_path, one, two)
+    build = git(tmp_path, "rev-parse", "aw-build-x").stdout.strip()
+
+    prepared = prepare(tmp_path, remote, "main", "aw-build-x", T2, [target])
+
+    assert not prepared.conflict and not prepared.error, prepared
+    assert show(tmp_path, prepared.merged, "gen.txt") == generated("a2\n", "b2\n")
+    assert show(tmp_path, prepared.merged, "c.txt") == "task\n"
+    assert prepared.merged == target, "the target already is the merge: a fast-forward"
+    for ancestor in (build, main_sha(tmp_path), target):
+        assert (
+            git(tmp_path, "merge-base", "--is-ancestor", ancestor, prepared.merged).returncode == 0
+        )
+    assert (
+        prepared.base != prepared.merged
+    ), "the base the checks compare against holds no task work"
+    assert show(tmp_path, prepared.base, "c.txt") == ""
+
+
+@pytest.mark.asyncio
+async def test_a_generated_only_build_branch_conflict_with_main_is_rebuilt(
+    app, auth_headers, tmp_path
+):
+    """F1216 (b): with gen.txt declared generated, the build-vs-main merge itself is rebuilt, for a
+    task that has not merged main."""
+    from hub.pull_requests import prepare
+
+    settings = await declare()
+    one, two = await fixture_project(tmp_path)
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "T1", one)
+    remote = _bare_remote(tmp_path)
+    git(tmp_path, "branch", "aw-build-x", two)
+    three = commit_files(tmp_path, "task-three", {"c.txt": "three\n"})
+
+    prepared = prepare(tmp_path, remote, "main", "aw-build-x", T2, [three], settings)
+
+    assert not prepared.conflict and not prepared.error, prepared
+    assert show(tmp_path, prepared.base, "gen.txt") == generated("a2\n", "b2\n")
+    assert show(tmp_path, prepared.merged, "c.txt") == "three\n"
+
+
+@pytest.mark.asyncio
+async def test_a_build_branch_conflict_with_main_the_task_did_not_settle_is_still_sent_back(
+    app, auth_headers, tmp_path
+):
+    from hub.pull_requests import prepare
+
+    one, two = await fixture_project(tmp_path)
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "T1", one)
+    remote = _bare_remote(tmp_path)
+    git(tmp_path, "branch", "aw-build-x", two)
+    three = commit_files(tmp_path, "task-three", {"c.txt": "three\n"})
+
+    prepared = prepare(tmp_path, remote, "main", "aw-build-x", T2, [three])
+
+    assert prepared.conflict == ["gen.txt"] and prepared.with_main

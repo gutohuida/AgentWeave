@@ -3,6 +3,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { useConfigStore } from '@/store/configStore'
 import { buildReadKey, useBuildRead } from '@/api/buildRead'
+import { GATHER_SPACING_MS } from '@/hooks/useSSE'
 
 // Drive run 132112: a landing moving from its checks to the merge announces nothing the board hears,
 // and the build view found Landing on its own poll while the board and the map, which read the task
@@ -60,7 +61,9 @@ describe('a build read that moves a stage refetches the task list', () => {
     await act(async () => {
       await client.refetchQueries({ queryKey: buildReadKey('p', 'b1') })
     })
-    await waitFor(() => expect(tasks()).toBe(2))
+    // The ask is gathered and spaced up to GATHER_SPACING_MS after the mount's own task read, which
+    // is waitFor's whole default timeout: a loaded CI runner missed it by 0.1 s.
+    await waitFor(() => expect(tasks()).toBe(2), { timeout: GATHER_SPACING_MS * 3 })
   })
 
   it('an unchanged read leaves the task list alone', async () => {
