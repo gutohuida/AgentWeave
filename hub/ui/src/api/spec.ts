@@ -2,7 +2,7 @@ import type { PoolEntryChoice } from './agentPool'
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, deleteJson, getJson, patchJson, postJson, putJson } from './client'
 import { useConfigStore } from '@/store/configStore'
-import { useSSE } from '@/hooks/useSSE'
+import { requestRefresh, useSSE } from '@/hooks/useSSE'
 import type { BuildPullRequest } from './pullRequests'
 import type { KeptWork } from '@/store/specDeletionStore'
 
@@ -969,22 +969,22 @@ export function useSpecEvents() {
   useSSE((event) => {
     const d = event.data as { path?: string; previous_path?: string; project_id?: string }
     if (event.type === 'spec_updated' && d.project_id === projectId) {
-      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'specs'] })
-      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'specDocuments'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'specs'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'specDocuments'] })
       // Coverage moves on a save (a rewording makes evidence stale) and on evidence arriving,
       // and both arrive as `spec_updated`.
-      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'specCoverage'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'specCoverage'] })
       // A piece an agent records while a row is open, and a recording run's end (`{run_ended}`,
       // which un-greys a piece held as still being recorded), both arrive here with no path.
-      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'specEvidence'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'specEvidence'] })
       // A save that retires a requirement arrives here: the requirement list and an open
       // requirement's detail move with it.
-      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'specRequirements'] })
-      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'specRequirement'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'specRequirements'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'specRequirement'] })
       // A scan or an answer (`{path: null, drift: true}`) moves this document's drift strip.
-      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'specDrift'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'specDrift'] })
       if (d?.path) {
-        queryClient.invalidateQueries({ queryKey: ['project', projectId, 'spec', d.path] })
+        requestRefresh(queryClient, { queryKey: ['project', projectId, 'spec', d.path] })
       }
       // A rename leaves a cache entry under a path that no longer resolves. Dropping it matters
       // more than the usual invalidation: nothing will ever refetch that key again.

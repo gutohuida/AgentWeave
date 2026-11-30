@@ -1,7 +1,7 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getJson, fetchWithAuth } from './client'
 import { useConfigStore } from '@/store/configStore'
-import { useSSE } from '@/hooks/useSSE'
+import { requestRefresh, useSSE } from '@/hooks/useSSE'
 import { coalescedReads, coalescedReadsByGroup } from '@/lib/coalescedReads'
 
 export interface QueueStatus {
@@ -31,7 +31,7 @@ export function useQueuedEntries(agent: string | null) {
     const d = (event.data ?? {}) as { agent?: string; project_id?: string }
     if (d.project_id !== projectId || !agent || d.agent !== agent) return
     if (event.type.startsWith('queue_entry') || event.type.startsWith('run_')) {
-      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'queue', agent, 'entries'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'queue', agent, 'entries'] })
     }
   })
 
@@ -61,7 +61,7 @@ export function useQueueStatus(agent: string | null) {
       || event.type === 'queue_entry_withdrawn' || event.type === 'queue_chain_suspended'
       || event.type === 'queue_entry_released'
     ) {
-      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'queue', agent, 'status'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'queue', agent, 'status'] })
     }
   })
 

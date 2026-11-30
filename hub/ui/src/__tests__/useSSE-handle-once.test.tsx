@@ -3,7 +3,7 @@ import { render, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { useConfigStore } from '@/store/configStore'
 import { useAgentConversations, useProjectConversations } from '@/api/agentChat'
-import { useSSE, cancelReconnect, __resetSSEStateForTest } from '@/hooks/useSSE'
+import { useSSE, cancelReconnect, __resetSSEStateForTest, GATHER_SPACING_MS } from '@/hooks/useSSE'
 
 // The dashboard handles each stream event once per tab, however many components subscribe, and a
 // refresh asked for while the same request is in flight is coalesced into one follow-up.
@@ -69,7 +69,7 @@ describe('stream events are handled once per tab', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
       push(frame('context_warning', { agent: 'a' }))
-      await new Promise((r) => setTimeout(r, 100))
+      await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 100))
     })
     expect(fetches).toBe(2)
   })
@@ -103,7 +103,7 @@ describe('stream events are handled once per tab', () => {
     const base = fetches
     await act(async () => {
       for (let i = 0; i < 5; i += 1) push(frame('context_warning', { agent: 'a' }))
-      await new Promise((r) => setTimeout(r, 400))
+      await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 400))
     })
     expect(fetches - base).toBeGreaterThanOrEqual(1)
     expect(fetches - base).toBeLessThanOrEqual(2)
@@ -132,7 +132,7 @@ describe('stream events are handled once per tab', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
       push(frame('context_warning', { agent: 'a' }))
-      await new Promise((r) => setTimeout(r, 100))
+      await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 100))
     })
     expect(list).toBe(2)
     expect(seed).toBe(1)
@@ -172,7 +172,7 @@ describe('stream events are handled once per tab', () => {
     for (const k of Object.keys(hits)) hits[k] = 0
     await act(async () => {
       push(frame('message_created', { agent: 'a', conversation_id: 'c1' }))
-      await new Promise((r) => setTimeout(r, 200))
+      await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 200))
     })
     expect(Object.values(hits).sort()).toEqual([1, 1])
   })

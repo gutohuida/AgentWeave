@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getJson, postJson } from './client'
-import { useSSE } from '@/hooks/useSSE'
+import { requestRefresh, useSSE } from '@/hooks/useSSE'
 import { useConfigStore } from '@/store/configStore'
 
 export interface Checkpoint {
@@ -47,7 +47,7 @@ export function useCheckpoints(conversationId: string | null) {
     if (event.type !== 'checkpoint_ready' && event.type !== 'conversation_cut_over') return
     const data = (event.data ?? {}) as { conversation_id?: string }
     if (data.conversation_id !== conversationId) return
-    queryClient.invalidateQueries({
+    requestRefresh(queryClient, {
       queryKey: ['project', projectId, 'checkpoints', conversationId],
     })
   })
@@ -245,7 +245,7 @@ export function useProjectCheckpoints(
   const queryClient = useQueryClient()
   useSSE((event) => {
     if (event.type !== 'checkpoint_ready' && event.type !== 'conversation_cut_over') return
-    queryClient.invalidateQueries({ queryKey: ['project', projectId, 'checkpoints', 'project-list'] })
+    requestRefresh(queryClient, { queryKey: ['project', projectId, 'checkpoints', 'project-list'] })
   })
   const params = new URLSearchParams()
   if (filters.agent) params.set('agent', filters.agent)

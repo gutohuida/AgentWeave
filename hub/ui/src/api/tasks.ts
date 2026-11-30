@@ -381,13 +381,10 @@ export function useTaskChecks(taskId: string, enabled: boolean) {
         },
       ),
     enabled: isConfigured && !!projectId && enabled,
-    // A run takes minutes and announces nothing, so a running one is polled until it ends.
+    // A pre-review run announces its start and end (`task_checks_started`/`task_checks_finished`),
+    // which refresh this key; only a landing in flight is polled, as its batch moves unannounced.
     refetchInterval: (query) =>
-      query.state.data?.running ||
-      query.state.data?.runs[0]?.state === 'running' ||
-      LANDING_IN_FLIGHT.includes(query.state.data?.landing?.state ?? 'landed')
-        ? 5000
-        : false,
+      LANDING_IN_FLIGHT.includes(query.state.data?.landing?.state ?? 'landed') ? 5000 : false,
   })
 }
 

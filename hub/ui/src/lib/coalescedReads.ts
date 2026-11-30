@@ -1,4 +1,4 @@
-import { ApiError } from '@/api/client'
+import { ApiError, sendingFor, takeSendReceivers, type SendReceiver } from '@/api/client'
 
 /** What a many-key read answers: each found key's body, and the keys it does not have. */
 export interface ManyAnswer<V> {
@@ -29,7 +29,10 @@ export function coalescedReads<V>(
   missingDetail: (key: string) => string,
   maxKeys = Infinity,
 ): (key: string) => Promise<V> {
-  type Callers = Map<string, Array<{ resolve: (value: V) => void; reject: (error: unknown) => void }>>
+  type Callers = Map<
+    string,
+    Array<{ resolve: (value: V) => void; reject: (error: unknown) => void; told: SendReceiver[] }>
+  >
   let waiting: Callers | null = null
 
   const flush = () => {
@@ -41,6 +44,13 @@ export function coalescedReads<V>(
   }
 
   const send = (batch: Callers, keys: string[]) => {
+    // Whoever expected each caller's request is told the one that carries it (`expectSend`).
+    const told = keys.flatMap((key) => (batch.get(key) ?? []).flatMap((caller) => caller.told))
+    const readOneFor = (key: string) =>
+      sendingFor(
+        (batch.get(key) ?? []).flatMap((caller) => caller.told),
+        () => readOne(key),
+      )
     const settle = (key: string, outcome: { value: V } | { error: unknown }) => {
       for (const caller of batch.get(key) ?? []) {
         if ('value' in outcome) caller.resolve(outcome.value)
@@ -48,13 +58,13 @@ export function coalescedReads<V>(
       }
     }
     if (keys.length === 1) {
-      readOne(keys[0]).then(
+      readOneFor(keys[0]).then(
         (value) => settle(keys[0], { value }),
         (error) => settle(keys[0], { error }),
       )
       return
     }
-    readMany(keys).then(
+    sendingFor(told, () => readMany(keys)).then(
       (answer) => {
         // An answer without the expected shape is read key by key below, never taken as "none".
         const found = answer?.found ?? {}
@@ -65,7 +75,7 @@ export function coalescedReads<V>(
             settle(key, { error: new ApiError(404, JSON.stringify({ detail: missingDetail(key) })) })
           } else {
             // Not answered either way: read it on its own rather than invent an answer.
-            readOne(key).then(
+            readOneFor(key).then(
               (value) => settle(key, { value }),
               (error) => settle(key, { error }),
             )
@@ -76,7 +86,7 @@ export function coalescedReads<V>(
       // that serves it) still answers every key from its own route, as before.
       () =>
         keys.forEach((key) =>
-          readOne(key).then(
+          readOneFor(key).then(
             (value) => settle(key, { value }),
             (error) => settle(key, { error }),
           ),
@@ -93,7 +103,7 @@ export function coalescedReads<V>(
         setTimeout(flush, 0)
       }
       const callers = waiting.get(key) ?? []
-      callers.push({ resolve, reject })
+      callers.push({ resolve, reject, told: takeSendReceivers() })
       waiting.set(key, callers)
     })
 }

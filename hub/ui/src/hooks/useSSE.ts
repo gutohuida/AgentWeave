@@ -6,6 +6,7 @@ import type { AgentConversation, ProjectConversations } from '@/api/agentChat'
 import type { ProjectSummary } from '@/api/projects'
 import { managerRunsKey, type ManagerEndedRun, type ManagerRunningRun } from '@/api/manager'
 import { applyStageFrame, watchStageReads } from '@/api/taskStagePush'
+import { expectSend } from '@/api/client'
 
 export interface SSEEvent {
   type: string
@@ -165,7 +166,7 @@ const stateListeners = new Set<(state: SSEConnectionState) => void>()
 
 /** Refetch every open task story (`['project', pid, 'tasks', id, 'story']`) of project *pid*. */
 function invalidateTaskStories(queryClient: QueryClient, pid: string | undefined): void {
-  invalidateCoalesced(queryClient, {
+  requestRefresh(queryClient, {
     predicate: (query) => {
       const key = query.queryKey
       return key[0] === 'project' && key[1] === pid && key[2] === 'tasks' && key[4] === 'story'
@@ -476,7 +477,7 @@ export function useSSEConnectionState(): SSEConnectionState {
 
 /** Refresh the agent roster without its per-agent sub-resources (output seed, lines, timeline):
  *  those keys sit under the same prefix but are fed by their own events. */
-function agentListFilter(pid: string | undefined) {
+export function agentListFilter(pid: string | undefined) {
   return {
     queryKey: ['project', pid, 'agents'],
     predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey.length <= 4,
@@ -574,7 +575,7 @@ function applyManagerRun(queryClient: QueryClient, pid: string | undefined, even
 /** Apply one stream event to *queryClient*'s cache. Called once per event per tab (see
  *  `acquireInvalidator`), however many components subscribe. */
 function applyInvalidation(queryClient: QueryClient, event: SSEEvent): void {
-  const inv = (filters?: InvalidateFilters) => invalidateOncePerEvent(queryClient, event, filters)
+  const inv = (filters?: InvalidateFilters) => requestRefresh(queryClient, filters)
   const pid = (event.data as { project_id?: string } | null)?.project_id
   if (OVERVIEW_EVENT.test(event.type)) inv({ queryKey: ['project', pid, 'overview'] })
   switch (event.type) {
@@ -657,7 +658,13 @@ function applyInvalidation(queryClient: QueryClient, event: SSEEvent): void {
           applyManagerRun(queryClient, pid, event)
           inv({ queryKey: managerRunsKey(pid, 'running') })
           inv({ queryKey: managerRunsKey(pid, 'unseen') })
-          if (event.type === 'manager_run_ended') inv({ queryKey: ['project', pid, 'manager', 'activity'] })
+          if (event.type !== 'manager_run_seen') {
+            // A run's start or end moves what these show; none of them is polled.
+            if (event.type === 'manager_run_ended') inv({ queryKey: ['project', pid, 'manager', 'activity'] })
+            inv({ queryKey: ['project', pid, 'manager', 'runs', 'log'] })
+            inv({ queryKey: ['project', pid, 'manager', 'retrospectives'] })
+            inv({ queryKey: ['project', pid, 'manager', 'pre-mortems'] })
+          }
           break
         case 'stall_recorded':
         case 'stall_ended':
@@ -700,7 +707,7 @@ function applyInvalidation(queryClient: QueryClient, event: SSEEvent): void {
         case 'agent_heartbeat':
           inv({ queryKey: ['project', pid, 'tasks'] })
           inv(agentListFilter(pid))
-          refreshProjectsSoon(queryClient)
+          inv({ queryKey: ['projects'] })
           break
         case 'main_behind_github':
           inv({ queryKey: ['project', pid, 'mainAgainstGitHub'] })
@@ -729,6 +736,7 @@ function applyInvalidation(queryClient: QueryClient, event: SSEEvent): void {
           // build stays there until its last landing lands (`running-shows-landing`).
           // The build view rows carry each task's check state, so every check event refreshes the read.
           inv({ queryKey: ['project', pid, 'builds'] })
+          if (event.type !== 'task_landing_changed') inv({ queryKey: ['project', pid, 'buildFigures'] })
           break
         }
         case 'run_started':
@@ -743,6 +751,8 @@ function applyInvalidation(queryClient: QueryClient, event: SSEEvent): void {
           // A review run starting is what moves its task from Ready for review to In review, so the
           // build view refetches with the board and the map (`same-stage-everywhere`).
           if (event.type === 'run_started') inv({ queryKey: ['project', pid, 'builds', 'read'] })
+          // The build's figures (runs, time, cost) move with every run.
+          inv({ queryKey: ['project', pid, 'buildFigures'] })
           if (event.type !== 'run_started') {
             // A terminal run status is the moment a loop firing's own JobRun leaves
             // "in_progress" (design D13, task A4.3: `finalize_job_run_for_conversation` runs
@@ -766,9 +776,8 @@ function applyInvalidation(queryClient: QueryClient, event: SSEEvent): void {
           inv({ queryKey: ['project', pid, 'accounting'] })
           // A run's spend and divergence are ledger lanes.
           refreshWorkSoon(queryClient, pid)
-          // The rail's running marks follow a few seconds later, after the stage reads this same
-          // event asks for (`refreshProjectsSoon`).
-          refreshProjectsSoon(queryClient)
+          // The rail's running marks; sent after the stage reads this same event asks for.
+          inv({ queryKey: ['projects'] })
           // A run belongs to a task's story (its cost, its duration); an open drawer refetches it.
           invalidateTaskStories(queryClient, pid)
           // F250: a turn's checkout is provisioned before `run_started` is sent, and its snapshot
@@ -992,49 +1001,260 @@ export function refreshWorkSoon(queryClient: QueryClient, projectId: string | un
   )
 }
 
-/** How long the project collection waits, after a run or heartbeat event, before it is read again. */
-export const PROJECTS_REFRESH_MS = 3000
-const projectTimers = new WeakMap<QueryClient, ReturnType<typeof setTimeout>>()
+/** How long a stream listener's ask for a refresh waits for others to gather with it. */
+export const GATHER_MS = 500
+/** No resource is read twice by events within this, measured between requests as they leave the
+ *  browser: a check's later requests wait behind its earlier ones for the tab's few connections to
+ *  the Hub, 100-360 ms (drive runs 021029, 021536), so a spacing measured in the page let two reads
+ *  of one resource leave 0.84 s apart. */
+export const GATHER_SPACING_MS = 1000
+/** Added to the spacing for the two clocks a request's send time and `Date.now()` are read from. */
+const SPACING_SLACK_MS = 20
+/** How long a check waits, once, for an answered request's send time to be reported. */
+const SEND_TIME_WAIT_MS = 50
 
-/** The project collection (`GET /projects`) is read over every registered project, seconds of Hub
- *  work on a Hub with a couple of hundred, and every run event and agent heartbeat moves a project's
- *  running marks. Refetched on each such event by every open page, one was in flight almost all the
- *  time a build ran, and the task lists and build read the same events ask for answered seconds
- *  apart on the three pages (drive run 174800, `same-stage-everywhere`). So a burst costs one read,
- *  a few seconds after the stage reads, and none while one is still being answered. */
-export function refreshProjectsSoon(queryClient: QueryClient): void {
-  if (projectTimers.has(queryClient)) return
-  projectTimers.set(
-    queryClient,
-    setTimeout(function fire() {
-      const reading = queryClient.getQueryCache().find({ queryKey: ['projects'], exact: true })
-      if (reading?.state.fetchStatus === 'fetching') {
-        projectTimers.set(queryClient, setTimeout(fire, PROJECTS_REFRESH_MS))
-        return
-      }
-      projectTimers.delete(queryClient)
-      void queryClient.invalidateQueries({ queryKey: ['projects'] })
-    }, PROJECTS_REFRESH_MS),
-  )
+/** One query's latest request: when it was handed to the browser, and the URL it was sent to. */
+interface Sent {
+  at: number
+  perfAt: number
+  url?: string
+  settledAt?: number
 }
 
-const handledKeys = new WeakMap<SSEEvent, Set<string>>()
+interface Gatherer {
+  asks: Array<{ filters?: InvalidateFilters; at: number }>
+  /** When this window's asks are resolved to queries; null while no window is open. */
+  windowAt: number | null
+  /** Each query an ask matched that has not been read since, with the time of its latest ask. */
+  owed: Map<Query, number>
+  timer: ReturnType<typeof setTimeout> | null
+  timerAt: number
+  sent: WeakMap<Query, Sent>
+  /** The time every request a check sends is stamped with, while it sends them. */
+  flushing: number | null
+}
+const gatherers = new WeakMap<QueryClient, Gatherer>()
 
-/** `invalidateCoalesced`, at most once per event per query key: hooks that react to an event
- *  themselves (one instance per mounted component) share this, so N instances cost one refresh. */
-export function invalidateOncePerEvent(
-  queryClient: QueryClient,
-  event: SSEEvent,
-  filters?: InvalidateFilters,
-): void {
-  if (filters && !filters.predicate) {
-    let seen = handledKeys.get(event)
-    if (!seen) handledKeys.set(event, (seen = new Set()))
-    const id = JSON.stringify([filters.queryKey ?? null, filters.exact ?? false])
-    if (seen.has(id)) return
-    seen.add(id)
+/** When each request left the browser, by URL, as Resource Timing reports it. */
+const sendTimes = new Map<string, { startTime: number; requestStart: number }>()
+let observing = false
+
+function absolute(url: string): string {
+  try {
+    return new URL(url, globalThis.location?.href).href
+  } catch {
+    return url
   }
-  invalidateCoalesced(queryClient, filters)
+}
+
+function observeSends(): void {
+  if (observing) return
+  observing = true
+  if (typeof PerformanceObserver === 'undefined') return
+  try {
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries() as PerformanceResourceTiming[]) {
+        sendTimes.delete(entry.name)
+        sendTimes.set(entry.name, { startTime: entry.startTime, requestStart: entry.requestStart })
+        if (sendTimes.size > 500) sendTimes.delete(sendTimes.keys().next().value as string)
+      }
+    }).observe({ type: 'resource' })
+  } catch {
+    // No Resource Timing: a request's send time is taken as the time it was handed over.
+  }
+}
+
+/** When *sent* left on the wire, or undefined while that is not reported (yet, or at all: a
+ *  cross-origin Hub reports no `requestStart`). */
+function wireTime(sent: Sent): number | undefined {
+  const entry = sent.url ? sendTimes.get(sent.url) : undefined
+  if (!entry || entry.startTime < sent.perfAt - 5 || entry.requestStart <= 0) return undefined
+  return sent.at + Math.max(0, entry.requestStart - sent.perfAt)
+}
+
+function gathererFor(queryClient: QueryClient): Gatherer {
+  let g = gatherers.get(queryClient)
+  if (g) return g
+  observeSends()
+  const created: Gatherer = {
+    asks: [],
+    windowAt: null,
+    owed: new Map(),
+    timer: null,
+    timerAt: Infinity,
+    sent: new WeakMap(),
+    flushing: null,
+  }
+  gatherers.set(queryClient, (g = created))
+  queryClient.getQueryCache().subscribe((e) => {
+    if (e.type !== 'updated') return
+    if (e.action.type === 'fetch') {
+      // The query function runs in this same call, so the next request handed over is this one's
+      // (or, for a read sent later, is passed on to it: `takeSendReceivers`).
+      const sent: Sent = { at: created.flushing ?? Date.now(), perfAt: performance.now() }
+      created.sent.set(e.query, sent)
+      expectSend((url) => (sent.url = absolute(url)))
+    } else if (e.action.type === 'success' || e.action.type === 'error') {
+      const sent = created.sent.get(e.query)
+      if (sent) sent.settledAt = Date.now()
+      if (created.owed.has(e.query)) scheduleCheck(queryClient, created, Date.now())
+    }
+  })
+  return g
+}
+
+function scheduleCheck(queryClient: QueryClient, g: Gatherer, at: number): void {
+  if (g.timer && g.timerAt <= at) return
+  if (g.timer) clearTimeout(g.timer)
+  g.timerAt = at
+  g.timer = setTimeout(() => checkGathered(queryClient, g), Math.max(0, at - Date.now()))
+}
+
+type Verdict = { kind: 'gone' | 'mark' | 'answered' | 'now' } | { kind: 'wait'; at?: number }
+
+/** What one query owes an ask made at *askedAt*. An ask is answered, at no cost, by a request that
+ *  left after it; a query whose request is in flight is decided when that answers; any other is
+ *  read `GATHER_SPACING_MS` after its last request left, or now if that has passed. */
+function verdictFor(g: Gatherer, cache: ReturnType<QueryClient['getQueryCache']>, q: Query, askedAt: number, now: number): Verdict {
+  if (cache.get(q.queryHash) !== q) return { kind: 'gone' }
+  // Nothing shows it: marked stale for its next mount, not read.
+  if (!q.isActive()) return { kind: 'mark' }
+  const sent = g.sent.get(q)
+  if (sent && sent.at >= askedAt) return { kind: 'answered' }
+  if (q.state.fetchStatus === 'fetching') return { kind: 'wait' }
+  let wire = sent ? wireTime(sent) : undefined
+  if (sent?.url && wire === undefined && sendTimes.size > 0 && now - (sent.settledAt ?? 0) < SEND_TIME_WAIT_MS) {
+    // Answered moments ago, and its send time not reported yet: look again shortly.
+    return { kind: 'wait', at: (sent.settledAt ?? now) + SEND_TIME_WAIT_MS }
+  }
+  wire ??= sent?.at
+  if (wire !== undefined && wire > askedAt) return { kind: 'answered' }
+  const at = wire === undefined ? now : spacedSend(wire, askedAt)
+  return at <= now ? { kind: 'now' } : { kind: 'wait', at }
+}
+
+/** When a read owed an ask made at *askedAt* is sent, its last request having left at *wire*: no
+ *  sooner than `GATHER_SPACING_MS` after that request, and no later than that long after the ask, so
+ *  it is both spaced from the last read and within a second of the event. The slack goes first when
+ *  the two cannot both have it: an event landing 8 ms after a read (drive run 040036) put a slacked
+ *  read 1.014 s after it. */
+function spacedSend(wire: number, askedAt: number): number {
+  const spaced = wire + GATHER_SPACING_MS
+  return Math.max(spaced, Math.min(spaced + SPACING_SLACK_MS, askedAt + GATHER_SPACING_MS - SPACING_SLACK_MS))
+}
+
+/** The project collection is a read over every project, seconds on a large Hub: it is sent after
+ *  the stage reads of the same check, so it does not take their connections first. */
+const readsProjects = (filters?: InvalidateFilters) => filters?.queryKey?.[0] === 'projects'
+
+/** Resolve the window's asks to the cached queries they match, and read each query that is due
+ *  once, however many events and listeners asked for it (`verdictFor`); the rest stay owed and are
+ *  looked at again when they are due or their request answers. An ask whose queries are all due is
+ *  sent with its own filters, as it was asked. */
+function checkGathered(queryClient: QueryClient, g: Gatherer): void {
+  g.timer = null
+  g.timerAt = Infinity
+  const now = Date.now()
+  const cache = queryClient.getQueryCache()
+  const sends: Array<InvalidateFilters | undefined> = []
+  const taken = new Set<Query>()
+  let next = Infinity
+  const owe = (q: Query, askedAt: number, at?: number) => {
+    if ((g.owed.get(q) ?? -Infinity) < askedAt) g.owed.set(q, askedAt)
+    if (at !== undefined) next = Math.min(next, at)
+  }
+  if (g.windowAt !== null && now >= g.windowAt) {
+    g.windowAt = null
+    const distinct = new Map<string | number, { filters?: InvalidateFilters; at: number }>()
+    g.asks.forEach((ask, i) => {
+      const f = ask.filters
+      const id = f && !f.predicate ? JSON.stringify([f.queryKey ?? null, f.exact ?? false]) : i
+      const seen = distinct.get(id)
+      distinct.delete(id)
+      distinct.set(id, { filters: f, at: Math.max(ask.at, seen?.at ?? -Infinity) })
+    })
+    g.asks = []
+    const ordered = [...distinct.values()].sort((a, b) => Number(readsProjects(a.filters)) - Number(readsProjects(b.filters)))
+    for (const ask of ordered) {
+      const queries = cache.findAll(ask.filters ?? {})
+      const mine = new Set<Query>()
+      let whole = true
+      for (const q of queries) {
+        if (taken.has(q)) {
+          whole = false
+          continue
+        }
+        taken.add(q)
+        const askedAt = Math.max(ask.at, g.owed.get(q) ?? -Infinity)
+        g.owed.delete(q)
+        const verdict = verdictFor(g, cache, q, askedAt, now)
+        if (verdict.kind === 'now' || verdict.kind === 'mark') {
+          mine.add(q)
+        } else {
+          whole = false
+          if (verdict.kind === 'wait') owe(q, askedAt, verdict.at)
+        }
+      }
+      if (whole) sends.push(ask.filters)
+      else if (mine.size > 0) sends.push({ ...ask.filters, predicate: (q) => mine.has(q) })
+    }
+  }
+  const later: Query[] = []
+  g.owed.forEach((askedAt, q) => {
+    if (taken.has(q)) return
+    const verdict = verdictFor(g, cache, q, askedAt, now)
+    if (verdict.kind === 'wait') {
+      if (verdict.at !== undefined) next = Math.min(next, verdict.at)
+      return
+    }
+    g.owed.delete(q)
+    if (verdict.kind === 'now' || verdict.kind === 'mark') later.push(q)
+  })
+  if (later.length > 0) {
+    const projects = (q: Query) => q.queryKey[0] === 'projects'
+    for (const group of [later.filter((q) => !projects(q)), later.filter(projects)]) {
+      const these = new Set(group)
+      if (these.size > 0) sends.push({ predicate: (q) => these.has(q) })
+    }
+  }
+  g.flushing = now
+  try {
+    for (const filters of sends) void (filters ? queryClient.invalidateQueries(filters) : queryClient.invalidateQueries())
+  } finally {
+    g.flushing = null
+  }
+  if (g.windowAt !== null) next = Math.min(next, g.windowAt)
+  if (next < Infinity) scheduleCheck(queryClient, g, next)
+}
+
+/** The time an ask made now is dated: while a check is sending its requests, that check's time,
+ *  so a query function asking from inside one is answered by the requests sent beside it. */
+export function refreshClock(queryClient: QueryClient): number {
+  return gathererFor(queryClient).flushing ?? Date.now()
+}
+
+/** The one way a stream listener asks for a refresh. Asks are gathered for `GATHER_MS`, and then
+ *  each cached query they match is read once, however many events and listeners asked for it, and
+ *  never within `GATHER_SPACING_MS` of its last request (`checkGathered`). `immediate` skips the
+ *  window: only the open chat's live parts use it. `asOf` dates the ask earlier than now: a request
+ *  that left after that answers it. The operator's own actions never come here — a mutation calls
+ *  `invalidateQueries` itself, which is how a click is told apart from an event. */
+export function requestRefresh(
+  queryClient: QueryClient,
+  filters?: InvalidateFilters,
+  options: { immediate?: boolean; asOf?: number } = {},
+): void {
+  const g = gathererFor(queryClient)
+  if (options.immediate) {
+    invalidateCoalesced(queryClient, filters)
+    return
+  }
+  const now = Date.now()
+  g.asks.push({ filters, at: options.asOf ?? now })
+  if (g.windowAt === null) {
+    g.windowAt = now + GATHER_MS
+    scheduleCheck(queryClient, g, g.windowAt)
+  }
 }
 
 interface Invalidator {

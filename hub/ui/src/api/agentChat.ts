@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AgentRunFacts, ContextUsage } from './agents'
 import { ApiError, deleteJson, getJson, patchJson, postJson } from './client'
 import { useConfigStore } from '@/store/configStore'
-import { useSSE } from '@/hooks/useSSE'
+import { agentListFilter, requestRefresh, useSSE } from '@/hooks/useSSE'
 import { NEW_SESSION_ID } from '@/lib/constants'
 import { hubDate } from '@/lib/hubTime'
 import { coalescedReads, coalescedReadsByGroup } from '@/lib/coalescedReads'
@@ -447,8 +447,18 @@ export function useAgentChatHistory(agent: string | null, conversationId: string
   const queryClient = useQueryClient()
 
   useSSE((event) => {
-    const d = (event.data ?? {}) as { project_id?: string }
-    if (agent && d.project_id === projectId && eventTargetsAgent(event.type, event.data, agent)) {
+    const d = (event.data ?? {}) as { project_id?: string; agent?: string; conversation_id?: string | null }
+    if (!agent || d.project_id !== projectId) return
+    // The open conversation's run starting or ending shows at once, not after a gathering window
+    // (`open-chat-immediate`): its history, and whether its agent is working (folded into the
+    // roster). `run_started` names no conversation, so a run of this agent naming none counts.
+    const openRun =
+      !!conversationId &&
+      event.type.startsWith('run_') &&
+      d.agent === agent &&
+      (!d.conversation_id || d.conversation_id === conversationId)
+    if (openRun) requestRefresh(queryClient, agentListFilter(projectId ?? undefined), { immediate: true })
+    if (eventTargetsAgent(event.type, event.data, agent)) {
       const queryKey = ['project', projectId, 'agent', agent, 'chat', conversationId]
       if (event.type === 'agent_output') {
         // A line carries everything the history route would say about it: apply it, do not
@@ -459,7 +469,7 @@ export function useAgentChatHistory(agent: string | null, conversationId: string
         if (conversationId && line.conversation_id !== conversationId) return
         if (applyStreamedOutput(queryClient, queryKey, event.data)) return
       }
-      queryClient.invalidateQueries({ queryKey })
+      requestRefresh(queryClient, { queryKey }, { immediate: openRun })
     }
   })
 
@@ -485,7 +495,7 @@ export function useAgentRecentChat(agent: string | null, limit: number = 50) {
       if (event.type === 'agent_output' && applyStreamedOutput(queryClient, queryKey, event.data, limit)) {
         return
       }
-      queryClient.invalidateQueries({ queryKey })
+      requestRefresh(queryClient, { queryKey })
     }
   })
 

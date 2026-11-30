@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getJson } from './client'
 import { useConfigStore } from '@/store/configStore'
-import { useSSE } from '@/hooks/useSSE'
+import { requestRefresh, useSSE } from '@/hooks/useSSE'
 
 export interface StatusData {
   project_id: string
@@ -50,7 +50,7 @@ export function useSessionSync() {
   useSSE((event) => {
     const d = (event.data ?? {}) as { project_id?: string }
     if (event.type === 'session_synced' && d.project_id === projectId) {
-      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'session-sync'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'session-sync'] })
     }
   })
 

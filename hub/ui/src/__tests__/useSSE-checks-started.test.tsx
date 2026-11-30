@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { useConfigStore } from '@/store/configStore'
-import { useSSE, cancelReconnect, __resetSSEStateForTest } from '@/hooks/useSSE'
+import { useSSE, cancelReconnect, __resetSSEStateForTest, GATHER_SPACING_MS } from '@/hooks/useSSE'
 
 // A pre-review run starting, getting its slot, or ending refetches the task list and the build read,
 // and so does a review run starting, which moves its task to In review, and a firing, which starts a
@@ -64,7 +64,8 @@ describe('check events refetch the task list and the build read', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
       push(frame(type, data))
-      await new Promise((r) => setTimeout(r, 250))
+      // Stream refreshes are gathered for a window before they are sent.
+      await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 100))
     })
     expect(tasks).toBeGreaterThanOrEqual(2)
     expect(read).toBeGreaterThanOrEqual(2)
@@ -150,7 +151,8 @@ describe('a stage event on a read in flight gets one follow-up, after it answers
       push(frame(type, data))
       push(frame(type, data))
       push(frame(type, data))
-      await new Promise((r) => setTimeout(r, 100))
+      // Past the gathering window, which finds the read still in flight.
+      await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 100))
     })
     // Nothing more is sent while the first is unanswered.
     expect(calls).toBe(2)
