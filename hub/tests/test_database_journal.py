@@ -37,7 +37,7 @@ def _refuse_wal(sync_engine) -> None:  # noqa: ANN001
 async def _pragmas(conn) -> dict:  # noqa: ANN001
     return {
         name: (await conn.execute(text(f"PRAGMA {name}"))).scalar()
-        for name in ("journal_mode", "synchronous", "journal_size_limit")
+        for name in ("journal_mode", "synchronous", "journal_size_limit", "cache_size")
     }
 
 
@@ -59,10 +59,18 @@ async def test_every_pooled_connection_runs_wal_full_sync_and_a_wal_bound(tmp_pa
                 "journal_mode": "wal",
                 "synchronous": 2,
                 "journal_size_limit": sqlite_pragmas.JOURNAL_SIZE_LIMIT_BYTES,
+                "cache_size": -sqlite_pragmas.PAGE_CACHE_KIB,
             }
         ]
         * 3
     )
+
+
+def test_every_pooled_connections_page_cache_together_stays_within_a_gigabyte() -> None:
+    """The page cache is per connection, so its worst case is the pool full: the operator's ceiling
+    for it is 1 GB (2026-11-30), on a 24 GB work VDI."""
+    connections = engine_module.SQLITE_POOL_SIZE + engine_module.SQLITE_POOL_OVERFLOW
+    assert connections * sqlite_pragmas.PAGE_CACHE_KIB * 1024 <= 1024**3
 
 
 def test_the_hubs_own_engine_carries_the_pragmas() -> None:
