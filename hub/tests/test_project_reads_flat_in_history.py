@@ -74,14 +74,7 @@ PARAMS: Dict[str, str] = {
 
 #: Routes whose statements grow with the fixture today, each with why. A debt, not an exemption to
 #: add to: fix the route rather than list a new one.
-GROWS: Dict[str, str] = {
-    # `task_stage.review_waits` calls `project_checks.review_wait` per completed task, and each
-    # call reads the project row again (`session.get` misses: the identity map holds it weakly);
-    # with a main branch and review checks configured each call also reads its check runs. It
-    # grows with tasks awaiting review -- open work, not history -- which this fixture piles up.
-    "tasks": "one review_wait per completed task (task_stage.review_waits)",
-    "tasks/board": "one review_wait per completed task (task_stage.review_waits)",
-}
+GROWS: Dict[str, str] = {}
 
 _IN_REQUEST = contextvars.ContextVar("in_request", default=False)
 

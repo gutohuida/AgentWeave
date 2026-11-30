@@ -323,22 +323,34 @@ async def review_waits(session: AsyncSession, task_ids: Sequence[str]) -> Dict[s
             .distinct()
         )
     }
-    for task in (await session.execute(select(Task).where(Task.id.in_(list(task_ids))))).scalars():
+    tasks = (await session.execute(select(Task).where(Task.id.in_(list(task_ids))))).scalars().all()
+    # Each project read once, and held: the session's identity map keeps an object only while
+    # something refers to it, so without this every `review_wait` below read the project row again,
+    # one statement per completed task on every task list (`test_project_reads_flat_in_history`).
+    # A project with no review checks holds nothing, which is what `review_wait` answers for it.
+    checked: Dict[str, Optional[Project]] = {}
+    for project_id in {task.project_id for task in tasks}:
+        project = await session.get(Project, project_id)
+        checked[project_id] = (
+            project
+            if project is not None
+            and project.main_branch
+            and project_checks.configured_checks(project, project_checks.PHASE_REVIEW)
+            else None
+        )
+    for task in tasks:
+        if checked[task.project_id] is None:
+            holds[task.id] = None
+            continue
         try:
             hold = await project_checks.review_wait(session, task)
             if hold is None and task.id in at_work:
-                project = await session.get(Project, task.project_id)
-                if (
-                    project is not None
-                    and project.main_branch
-                    and project_checks.configured_checks(project, project_checks.PHASE_REVIEW)
-                ):
-                    hold = project_checks.ReviewWait(
-                        "missing",
-                        None,
-                        "its checks run on this work once the turn completing it ends and its "
-                        "work is committed; its review is offered once they pass",
-                    )
+                hold = project_checks.ReviewWait(
+                    "missing",
+                    None,
+                    "its checks run on this work once the turn completing it ends and its "
+                    "work is committed; its review is offered once they pass",
+                )
             holds[task.id] = hold
         except Exception:  # noqa: BLE001 -- a read never fails for a stage
             holds[task.id] = None
