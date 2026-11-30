@@ -35,7 +35,18 @@ import os
 import re
 from collections import deque
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Deque, Dict, List, Mapping, Optional, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Awaitable,
+    Callable,
+    Deque,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Tuple,
+)
 
 from .model_catalog import FULL_ACCESS_PERMISSION_MODE, WORKSPACE_PERMISSION_MODE
 from .process_job import ProcessJob, terminate_descendants
@@ -53,6 +64,9 @@ from .runner_events import (
     tool_use_event,
 )
 from .subprocess_windows import no_console_kwargs
+
+if TYPE_CHECKING:
+    from .quiet_turns import QuietWatch
 
 # Transport sentinels. Both may appear in a bound Runner's `flags` list; neither is a real
 # `codex` CLI argument, so the caller strips them before `flags` reaches argv.
@@ -756,12 +770,10 @@ def map_turn_failure(carrier: Dict[str, Any]) -> RunEvent:
 
 logger = logging.getLogger(__name__)
 
-# No protocol-level turn timeout exists (implications.md §2) — the Hub enforces its own so a
-# stuck app-server cannot wedge an agent forever (task 2.7).
-DEFAULT_TURN_TIMEOUT_SECONDS = 600.0
-#: The failure kind of a turn cut at that deadline (F782): the Hub's own, not one a provider reports.
-TURN_TIMEOUT_ERROR_KIND = "turn_timeout"
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 30.0
+#: How long a stopped turn waits for the app-server to report it ended before the Hub ends it as
+#: interrupted itself. A turn has no time limit, so this is what makes Stop always end one.
+INTERRUPT_GRACE_SECONDS = 10.0
 
 
 #: How much of the child's error stream is kept for a failure report. Bounded twice — by lines,
@@ -877,6 +889,9 @@ class AppServerProcess:
         self._output_lost: Optional[str] = None
         #: Windows: everything the app-server starts, its commands' orphans included (F1162).
         self._job: Optional[ProcessJob] = None
+        #: When the child last sent anything, on the loop's clock: its turn's activity, read by the
+        #: quiet watch (`quiet_turns`, FR-4). Every message counts, the ones the turn drops too.
+        self.last_message_at: Optional[float] = None
 
     @classmethod
     async def spawn(
@@ -994,6 +1009,7 @@ class AppServerProcess:
                         "codex app-server emitted a non-JSON stdout line: %r", line[:200]
                     )
                     continue
+                self.last_message_at = asyncio.get_running_loop().time()
                 msg_id = msg.get("id")
                 if msg_id is not None and ("result" in msg or "error" in msg):
                     pending = self._pending.pop(msg_id, None)
@@ -1199,7 +1215,6 @@ async def run_turn(
     on_accounting: "Optional[Callable[[AccountingSample], Awaitable[None]]]" = None,
     on_thread_started: "Optional[Callable[[str], Awaitable[None]]]" = None,
     should_interrupt: "Optional[Callable[[], bool]]" = None,
-    turn_timeout: float = DEFAULT_TURN_TIMEOUT_SECONDS,
     posture: Optional[str] = None,
     workspace: Optional[str] = None,
     request_approval: "Optional[Callable[[str, Dict[str, Any]], Awaitable[bool]]]" = None,
@@ -1213,6 +1228,7 @@ async def run_turn(
         "Optional[Callable[[str, Optional[bool], Optional[str]], Awaitable[List[str]]]]"
     ) = None,
     mcp_wait_seconds: Optional[float] = None,
+    quiet: "Optional[QuietWatch]" = None,
 ) -> TurnOutcome:
     """Drive one Codex turn over `app-server`: spawn, initialize, start-or-resume a thread,
     start a turn, answer every server request, map every item/usage notification to the
@@ -1240,13 +1256,19 @@ async def run_turn(
     instructions go on `thread/start`, which is sent before the test can be read. If the run is
     stopped during the wait, the turn ends `interrupted`, with nothing told and no turn started.
 
-    The protocol supplies no turn-level timeout (implications.md §2) — `turn_timeout` is the
-    Hub's own, and a process that dies mid-turn (crash, `close()` from a stop request) fails
-    the turn immediately rather than waiting out the full budget (task 2.7).
+    The turn has no time limit (`a-long-command-does-not-kill-a-codex-or-copilot-turn` FR-1): it
+    ends when the app-server reports it finished, when the process ends or its output is lost --
+    either fails the turn at once (task 2.7) -- or when `should_interrupt` asks it to stop. The
+    loop still wakes every second, so those checks run while a command is silent.
+
+    `quiet`, when given, is the run's quiet watch (`quiet_turns`): the loop hands it the moment
+    the app-server last sent anything at every wake, ends it on a Stop, and ends it with the turn.
+    It only publishes; nothing it does reaches the turn (FR-8).
     """
     resolved = resolve_executable([cli, "app-server"])
     session = await AppServerProcess.spawn(resolved, cwd=cwd, env=env)
     interrupted = False
+    interrupt_sent_at: Optional[float] = None
     try:
         await session.request(
             "initialize",
@@ -1349,7 +1371,6 @@ async def run_turn(
         )
         turn_id = turn_response["result"]["turn"]["id"]
 
-        deadline = asyncio.get_running_loop().time() + turn_timeout
         status = "failed"
         error: Optional[str] = None
         # The app-server repeats each startup-status transition -- measured live, every
@@ -1368,24 +1389,28 @@ async def run_turn(
         while True:
             if should_interrupt is not None and should_interrupt() and not interrupted:
                 interrupted = True
+                interrupt_sent_at = asyncio.get_running_loop().time()
+                if quiet is not None:
+                    quiet.stop()
                 # F1162: end what the turn is running while its tree is still whole. Interrupting
                 # first let Codex end its shell and orphan the command, out of every reach.
                 await session.end_commands()
-                # Best-effort: if interrupt itself can't be delivered, the deadline/process-
-                # death checks below still guarantee this loop ends.
+                # Best-effort: if the interrupt is never answered, the grace below ends the turn.
                 with contextlib.suppress(AppServerError, asyncio.TimeoutError):
                     await session.request(
                         "turn/interrupt", {"threadId": thread_id, "turnId": turn_id}, timeout=10
                     )
 
-            remaining = deadline - asyncio.get_running_loop().time()
-            if remaining <= 0:
-                status, error = "failed", "turn timed out with no turn/completed notification"
+            if (
+                interrupt_sent_at is not None
+                and asyncio.get_running_loop().time() - interrupt_sent_at >= INTERRUPT_GRACE_SECONDS
+            ):
+                status, error = "interrupted", None
                 break
             lost = session.output_lost()
             if lost is not None:
                 # The child may still be working, but nothing it says can reach this loop again:
-                # waiting would only show a frozen turn until the deadline.
+                # waiting would only show a frozen turn.
                 status, error = "failed", lost
                 break
             if not session.is_running():
@@ -1399,11 +1424,13 @@ async def run_turn(
                 )
                 break
 
+            if quiet is not None:
+                quiet.check(session.last_message_at)
             if backlog:
                 msg = backlog.pop(0)
             else:
                 try:
-                    msg = await session.next_notification(timeout=min(remaining, 1.0))
+                    msg = await session.next_notification(timeout=1.0)
                 except asyncio.TimeoutError:
                     continue
 
@@ -1567,7 +1594,9 @@ async def run_turn(
             # mcpServer/startupStatus/updated. `turn/diff/updated` was absent from the version of
             # this list written from memory, and neither delta notification is a parity gap --
             # `exec` does not stream partial text either, so both transports show a message when
-            # it completes.
+            # it completes. `outputDelta` is still the turn's activity: the reader stamped it, and
+            # the quiet watch reads that (FR-4), while the command's output reaches the timeline
+            # once, as its `item/completed` result (FR-5).
 
         return TurnOutcome(
             thread_id=thread_id,
@@ -1579,4 +1608,6 @@ async def run_turn(
             stderr_tail=session.stderr_tail() or None,
         )
     finally:
+        if quiet is not None:
+            quiet.end()
         await session.close(force=interrupted)

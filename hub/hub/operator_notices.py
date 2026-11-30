@@ -51,6 +51,15 @@ def _str(d: Dict[str, Any], key: str) -> str:
     return v if isinstance(v, str) else ""
 
 
+def _span(d: Dict[str, Any]) -> str:
+    """How long a quiet turn has been quiet, in whole minutes up to two hours, then hours."""
+    seconds = d.get("quiet_seconds")
+    minutes = int(seconds) // 60 if isinstance(seconds, (int, float)) else 0
+    if minutes < 120:
+        return f"{minutes} minutes"
+    return f"{minutes // 60} hours"
+
+
 def _classify(event_type: str, d: Dict[str, Any]) -> Optional[tuple[str, str, str]]:
     """`(kind, text, agent)` for an event that calls the operator, else None."""
     if event_type == "run_completed":
@@ -88,6 +97,11 @@ def _classify(event_type: str, d: Dict[str, Any]) -> Optional[tuple[str, str, st
     if event_type == "stall_recorded":
         reason = _str(d, "reason")
         return "fail", (f"Work stalled: {reason}" if reason else "Work stalled"), ""
+    if event_type == "run_quiet":
+        # `quiet_turns`: a Codex or Copilot turn the harness has sent nothing for in an hour. It
+        # keeps running; the notice is the operator's cue to look, and Stop is theirs.
+        agent = _str(d, "agent")
+        return "fail", f"{agent or 'An agent'}'s turn has been quiet for {_span(d)}", agent
     if event_type == "run_failed":
         agent = _str(d, "agent")
         return "fail", f"{agent or 'An agent'}'s run failed", agent

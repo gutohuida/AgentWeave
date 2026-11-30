@@ -9,12 +9,26 @@ import { PERMISSION_MODE_CONTROL } from './modelCatalog'
 import type { ReachGrants } from './projects'
 import type { AgentPoolEntry, PoolEntryWrite } from './agentPool'
 
+/** A running turn the harness has sent nothing for in an hour (the Hub's `quiet_turns`). The turn
+ *  keeps running; the notice goes when the harness sends something, the turn ends or Stop is pressed. */
+export interface QuietNotice {
+  run_id: string
+  agent: string
+  task_id: string | null
+  build_id: string | null
+  quiet_seconds: number
+  quiet_since: string
+  raised_at: string
+}
+
 /** One of an agent's running runs (`AgentSummary.running_runs`). */
 export interface RunningRun {
   run_id: string
   conversation_id: string | null
   task_id: string | null
   started_at: string | null
+  /** Set while the turn is quiet; null or absent otherwise (and from an older Hub). */
+  quiet?: QuietNotice | null
 }
 
 export interface AgentSummary {

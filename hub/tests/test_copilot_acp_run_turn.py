@@ -4790,42 +4790,47 @@ async def test_a_raising_log_scrub_logs_no_payload_and_keeps_the_error_card(
     assert outcome.status == "failed"
 
 
-class TestADeadlineCutIsNotRerun:
-    """F782 (`the-turn-clock-counts-work-not-waiting`, FR-2): a turn cut at its deadline names the
-    limit and is unretryable, so the same long work is not sent again unchanged."""
+class TestATurnHasNoTimeLimit:
+    """`a-long-command-does-not-kill-a-codex-or-copilot-turn` FR-1: a Copilot turn ends when the
+    prompt is answered, when the process ends, or on a Stop -- never because of how long it ran."""
 
-    async def test_the_cut_is_turn_timeout_and_not_retryable(self, monkeypatch):
-        script = _new_with() + [{"sleep": 60}]
-        _fake, _events, outcome = await _drive(monkeypatch, script, turn_timeout=1)
+    async def test_a_prompt_longer_than_the_old_limit_completes_uncancelled(self, monkeypatch):
+        # The loop's clock is moved five minutes on at every poll, so a prompt that answers after
+        # thirty simulated minutes outlasts the old 600 s deadline three times over.
+        loop = asyncio.get_running_loop()
+        real_time = loop.time
+        offset = {"s": 0.0}
+        monkeypatch.setattr(loop, "time", lambda: real_time() + offset["s"])
+        polls = {"n": 0}
 
-        assert outcome.status == "failed"
-        assert "1 s" in outcome.error
-        assert outcome.error_kind == "turn_timeout"
-        assert outcome.retryable is False
+        def _poll():
+            polls["n"] += 1
+            offset["s"] += 300.0
+            return False
 
-    async def test_the_cut_waits_for_the_cancelled_prompts_usage(self, monkeypatch):
-        """F786: the deadline sends the cancel and then waits the same grace a Stop does, so the
-        premium request the cancelled prompt still reports reaches the ledger."""
-        accounting = []
-        script = _new_with() + [
-            {"sleep": 2},
-            _checkpoint(5_000_000, 0.33),
-            {"response": {"stopReason": "cancelled", "usage": {"inputTokens": 10}}},
-        ]
-        _fake, _events, outcome = await _drive(
-            monkeypatch, script, turn_timeout=1, on_accounting=_collector(accounting)
-        )
+        script = _new_with() + [{"sleep": 1800}, _END_TURN]
+        # No `wait_for` guard: its timer runs on the same moved clock and would fire first.
+        fake, _events, outcome = await _drive(monkeypatch, script, should_interrupt=_poll)
 
-        assert outcome.status == "failed"
-        assert outcome.error_kind == "turn_timeout"
-        assert "1 s" in outcome.error
-        [sample] = accounting
-        assert sample.session_premium_requests_total == 0.33
+        assert polls["n"] >= 2
+        assert "session/cancel" not in [m for m, _ in fake.sent_notifications]
+        assert outcome.status == "completed"
+        assert outcome.error is None
+        assert outcome.error_kind is None
 
-    async def test_a_prompt_that_never_answers_the_cancel_is_still_cut(self, monkeypatch):
-        monkeypatch.setattr(copilot_acp, "CANCEL_GRACE_SECONDS", 0.5)
-        script = _new_with() + [{"sleep": 60}]
-        _fake, _events, outcome = await _drive(monkeypatch, script, turn_timeout=1)
+    async def test_a_process_that_ends_mid_prompt_still_fails_the_turn_at_once(self, monkeypatch):
+        """real-failures-still-end-turn: with no deadline to fall back on, a process that ends
+        while the prompt is in flight fails the turn with the process-ended error."""
+        script = _new_with() + [{"sleep": 0.3}, {"process_exited": True}]
+        _fake, _events, outcome = await asyncio.wait_for(_drive(monkeypatch, script), timeout=10)
 
         assert outcome.status == "failed"
-        assert outcome.error_kind == "turn_timeout"
+        assert "process ended" in outcome.error
+        assert outcome.error_kind is None
+
+    async def test_run_turn_takes_no_turn_timeout(self):
+        import inspect
+
+        assert "turn_timeout" not in inspect.signature(run_turn).parameters
+        assert "turn_timeout" not in copilot_acp.UNRETRYABLE_ERROR_KINDS
+        assert not hasattr(copilot_acp, "run_waits")

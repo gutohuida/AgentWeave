@@ -34,10 +34,10 @@ import json
 import logging
 import os
 import re
-import time
 from collections import deque
 from dataclasses import dataclass
 from typing import (
+    TYPE_CHECKING,
     Any,
     Awaitable,
     Callable,
@@ -50,13 +50,14 @@ from typing import (
     Tuple,
 )
 
-from . import run_secrets, run_waits
+from . import run_secrets
+
+if TYPE_CHECKING:
+    from .quiet_turns import QuietWatch
 from .codex_appserver import (
     DEFAULT_REQUEST_TIMEOUT_SECONDS,
-    DEFAULT_TURN_TIMEOUT_SECONDS,
     STDERR_TAIL_CHARS,
     STDERR_TAIL_LINES,
-    TURN_TIMEOUT_ERROR_KIND,
     AppServerError,
 )
 from .copilot_home import HUB_MCP_SERVER_NAME, MCP_CONFIG_NAME, agent_marker
@@ -1005,9 +1006,8 @@ def _subagent_id(params: Mapping[str, Any], data: Mapping[str, Any]) -> Optional
 _ERROR_TYPE_RE = re.compile(r"^[a-z_]{1,32}$")
 
 #: Root `errorType`s the same input cannot get past by being sent again: a refused credential
-#: stays refused until the operator changes it, and a spent quota until it resets (F489). And the
-#: Hub's own `turn_timeout`: the same input re-sent does the same long work and is cut again (F782).
-UNRETRYABLE_ERROR_KINDS = frozenset({"authentication", "quota", TURN_TIMEOUT_ERROR_KIND})
+#: stays refused until the operator changes it, and a spent quota until it resets (F489).
+UNRETRYABLE_ERROR_KINDS = frozenset({"authentication", "quota"})
 _SUBAGENT_PHASES = {
     "subagent.started": "subagent_started",
     "subagent.completed": "subagent_completed",
@@ -1809,6 +1809,9 @@ class ACPProcess:
         self._stderr: Deque[str] = deque(maxlen=STDERR_TAIL_LINES)
         self._write_lock = asyncio.Lock()
         self._closed = False
+        #: When the child last sent anything, on the loop's clock: its turn's activity, read by the
+        #: quiet watch (`quiet_turns`, FR-4).
+        self.last_message_at: Optional[float] = None
 
     @classmethod
     async def spawn(
@@ -1901,6 +1904,7 @@ class ACPProcess:
                     logger.warning("copilot emitted a non-JSON stdout line: %r", line[:200])
                     continue
                 if isinstance(msg, dict):
+                    self.last_message_at = asyncio.get_running_loop().time()
                     await self._dispatch(msg)
         except asyncio.CancelledError:
             pass
@@ -2276,12 +2280,12 @@ async def run_turn(
     request_approval: "Optional[Callable[[str, Dict[str, Any]], Awaitable[bool]]]" = None,
     on_refusal: "Optional[Callable[[str, Dict[str, Any]], Awaitable[None]]]" = None,
     on_decision: "Optional[Callable[[str, Dict[str, Any], bool], Awaitable[None]]]" = None,
-    turn_timeout: float = DEFAULT_TURN_TIMEOUT_SECONDS,
     await_mcp_announce: "Optional[Callable[[], Awaitable[bool]]]" = None,
     render_surface: (
         "Optional[Callable[[str, Optional[bool], Optional[str]], Awaitable[List[str]]]]"
     ) = None,
     on_mcp_status: "Optional[Callable[[str], Awaitable[Any]]]" = None,
+    quiet: "Optional[QuietWatch]" = None,
 ) -> TurnOutcome:
     """Drive one Copilot turn over ACP and return how it ended.
 
@@ -2304,6 +2308,10 @@ async def run_turn(
     Raises (`CopilotACPError`, `FileNotFoundError`, `OSError`, `asyncio.TimeoutError`) only before
     the prompt is written; returns a `TurnOutcome` for everything after (D12, R3). A stop sends
     `session/cancel`, waits up to 10 s for `cancelled`, and ends `interrupted` (D17).
+
+    `quiet`, when given, is the run's quiet watch (`quiet_turns`): the prompt's wait hands it the
+    moment Copilot last sent anything at every poll, ends it on a Stop, and the turn ends it as it
+    ends. It only publishes; nothing it does reaches the turn (FR-8).
     """
     posture = posture_for(permission_mode, yolo=yolo)
     spec_turn = bool(restrict_spec_writes)
@@ -2391,6 +2399,7 @@ async def run_turn(
         # Kept root text chunks and root tool starts seen, so a follow-up can tell whether it
         # produced anything before it failed (wpc1-h).
         "root_activity": 0,
+        "quiet": quiet,
     }
 
     async def emit(events: List[RunEvent]) -> None:
@@ -2628,13 +2637,7 @@ async def run_turn(
                         github_mcp=github_mcp,
                         grants=run_grants,
                     )
-                    # The card's wait is the operator's, not the turn's work (F783, D1).
-                    card = f"card-{id(params)}"
-                    run_waits.begin(run_id, card, time.time() + _card_wait_seconds(env))
-                    try:
-                        allowed = bool(await request_approval(PERMISSION_METHOD, subject))
-                    finally:
-                        run_waits.end(run_id, card)
+                    allowed = bool(await request_approval(PERMISSION_METHOD, subject))
             else:
                 allowed = outcome == ALLOW
             subject["reason"] = decided.get("reason")
@@ -2976,26 +2979,15 @@ async def run_turn(
             emit=emit,
             check_interrupt=check_interrupt,
             send_cancel=send_cancel,
-            turn_timeout=turn_timeout,
             run_id=run_id,
         )
         return await deliver_accounting(outcome, session_was_new)
     finally:
-        # The turn is over, so nothing it waited on can pause its clock any more (D1).
-        run_waits.clear(run_id)
+        if quiet is not None:
+            quiet.end()
         if prompt_written:
             close_forced = bool(state.get("close_forced"))
         await session.close(force=close_forced)
-
-
-def _card_wait_seconds(env: Optional[Mapping[str, str]]) -> int:
-    """How long this run's Ask me card may wait, and so the bound on the pause it puts on the turn
-    clock (F783): the wait the trigger hands `request_approval`, read by the trigger's own rule, so
-    an out-of-range `AW_DECISION_TIMEOUT` cannot end the pause while the card is still open."""
-    # Imported here, not at module scope: `agent_trigger` imports this module.
-    from .api.v1.agent_trigger import _decision_timeout
-
-    return _decision_timeout(dict(env or {}))
 
 
 #: Follow-up prompts the Hub may send in one turn after a refusal ended a prompt (F660 D3, wpc1-c).
@@ -3048,42 +3040,36 @@ async def _send_and_wait(
     ledger: CopilotUsageLedger,
     check_interrupt: Callable[[], Awaitable[None]],
     send_cancel: Callable[[], Awaitable[None]],
-    turn_timeout: float,
     run_id: Optional[str] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """Send one prompt and wait for its result while its notifications are delivered, until the
-    turn's deadline (`state["deadline"]`, shared by every prompt of the turn). Returns the result
-    (None when there was none) and the failure, if any; the result's `usage` and a quota error's
-    fields go to the ledger (D2, D3, D8). Raises nothing but the cancellation of the run's task.
+    """Send one prompt and wait for its result while its notifications are delivered. Returns the
+    result (None when there was none) and the failure, if any; the result's `usage` and a quota
+    error's fields go to the ledger (D2, D3, D8). Raises nothing but the cancellation of the run's
+    task.
 
-    The deadline moves forward by every poll interval the run spends waiting on the operator
-    (`run_waits`, `the-turn-clock-counts-work-not-waiting` D2), so it bounds the turn's own work."""
+    There is no time limit (`a-long-command-does-not-kill-a-codex-or-copilot-turn` FR-1): the
+    wait ends on the prompt's result, on its failure (the process ended or its output was lost),
+    or `CANCEL_GRACE_SECONDS` after a Stop. It wakes every `POLL_SECONDS` to check for a Stop and
+    to let the run's quiet watch (`state["quiet"]`) look at when Copilot last sent anything."""
     loop = asyncio.get_running_loop()
+    quiet = state.get("quiet")
     prompt_task = asyncio.ensure_future(
         session.request("session/prompt", {"sessionId": session_id, "prompt": blocks}, timeout=None)
     )
-    timed_out = False
-    last_poll = loop.time()
     try:
         while True:
             done, _ = await asyncio.wait({prompt_task}, timeout=POLL_SECONDS)
             if done:
                 break
             await check_interrupt()
-            now = loop.time()
-            if run_waits.paused(run_id):
-                state["deadline"] += now - last_poll
-            last_poll = now
-            deadline = state["deadline"]
+            if quiet is not None:
+                if state["interrupted"]:
+                    quiet.stop()
+                else:
+                    quiet.check(getattr(session, "last_message_at", None))
             cancel_sent_at = state["cancel_sent_at"]
-            if cancel_sent_at is not None and now - cancel_sent_at >= CANCEL_GRACE_SECONDS:
+            if cancel_sent_at is not None and loop.time() - cancel_sent_at >= CANCEL_GRACE_SECONDS:
                 break
-            if now >= deadline and not timed_out:
-                # The cancel is answered with the prompt's result, which carries the usage the
-                # ledger needs (F786): wait the grace a Stop waits, then cut.
-                timed_out = True
-                state["turn_timed_out"] = True
-                await send_cancel()
     finally:
         if not prompt_task.done():
             prompt_task.cancel()
@@ -3093,15 +3079,13 @@ async def _send_and_wait(
     #: The prompt result, read in one place; its `usage` goes to the ledger (D2, D3).
     prompt_result: Optional[Dict[str, Any]] = None
     failure: Optional[str] = None
-    if timed_out:
-        failure = f"Copilot did not finish the turn within {int(turn_timeout)} s"
     if not prompt_task.cancelled():
         exc = prompt_task.exception()
         if isinstance(exc, (AppServerError, asyncio.TimeoutError, OSError)):
-            failure = failure or str(exc) or type(exc).__name__
+            failure = str(exc) or type(exc).__name__
         elif exc is not None:
             logger.warning("Copilot's prompt ended with an unexpected error", exc_info=exc)
-            failure = failure or f"{type(exc).__name__}: {exc}"
+            failure = f"{type(exc).__name__}: {exc}"
         else:
             prompt_result = prompt_task.result()
         # D8: a JSON-RPC error's structured quota fields count as a refusal; never its message.
@@ -3112,9 +3096,6 @@ async def _send_and_wait(
         # Cumulative within the process, so a follow-up's result replaces the first's (wpc1-d).
         with contextlib.suppress(Exception):
             ledger.observe_prompt_result(prompt_result.get("usage"))
-    if timed_out:
-        # A cut turn has no result: its `cancelled` stop reason must not read as a Stop (F786).
-        return None, failure
     return prompt_result, failure
 
 
@@ -3129,13 +3110,11 @@ async def _await_prompt(
     emit: Callable[[List[RunEvent]], Awaitable[None]],
     check_interrupt: Callable[[], Awaitable[None]],
     send_cancel: Callable[[], Awaitable[None]],
-    turn_timeout: float,
     run_id: Optional[str] = None,
 ) -> TurnOutcome:
     """Send the prompt, plus at most `REFUSAL_CONTINUATIONS_PER_TURN` follow-ups when a refusal
     ended it (F660 D3), and return how the turn ended. Every failure from here on is returned, not
     raised (D12, R3); the cancellation of the run's task is never absorbed (F660 D7)."""
-    state["deadline"] = asyncio.get_running_loop().time() + turn_timeout
 
     async def send(
         prompt_blocks: List[Dict[str, Any]], ordinal: int
@@ -3148,7 +3127,6 @@ async def _await_prompt(
             ledger=ledger,
             check_interrupt=check_interrupt,
             send_cancel=send_cancel,
-            turn_timeout=turn_timeout,
             run_id=run_id,
         )
         logger.info(
@@ -3173,7 +3151,7 @@ async def _await_prompt(
 
     prompt_result, failure = await send(blocks, 1)
     stop_reason = (prompt_result or {}).get("stopReason")
-    # A stop sent, a timeout, or a prompt that failed after it was written: a shell may still be
+    # A stop sent, or a prompt that failed after it was written: a shell may still be
     # running, so the process tree is ended forcibly (D17).
     close_forced = bool(
         state["cancel_sent_at"] is not None or failure is not None or prompt_result is None
@@ -3252,16 +3230,14 @@ async def _await_prompt(
 
     state["close_forced"] = close_forced
     error_kind: Optional[str] = None
-    # F782: a prompt the deadline cut; sending the same input again would be cut the same way.
-    cut_kind = TURN_TIMEOUT_ERROR_KIND if state.get("turn_timed_out") else None
     if state["forced_failure"] is not None:
         status, error = "failed", state["forced_failure"]
     elif state["interrupted"] or stop_reason == "cancelled":
         status, error = "interrupted", None
     elif failure is not None:
-        status, error, error_kind = "failed", failure, cut_kind
+        status, error = "failed", failure
     elif continuation_failure is not None:
-        status, error, error_kind = "failed", continuation_failure, cut_kind
+        status, error = "failed", continuation_failure
     elif mapper.root_error is not None:
         status, error = "failed", mapper.root_error
         error_kind = mapper.root_error_kind

@@ -1139,7 +1139,8 @@ async def _record_the_wait_and_park(
         )
         for question in blocking:
             question.wait_expires_at = expires_at
-            # The run is waiting on the operator now, so its turn clock stops (F783, D1).
+            # The run is waiting on the operator now, which is not its turn going quiet
+            # (`a-long-command-does-not-kill-a-codex-or-copilot-turn` FR-6).
             run_waits.begin(actor.run_id, question.id, expires_at.timestamp())
 
         # Everything below is the park, and it only applies to a run that holds a task. A wait on a

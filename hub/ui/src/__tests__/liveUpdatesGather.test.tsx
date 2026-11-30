@@ -230,7 +230,9 @@ describe('map-unchanged (FR-3)', () => {
       useSessionSync()
       return null
     }
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    // gcTime: the loop moves the clock 4 s per event type, and past the default 5 minutes the
+    // catalogue keys nothing observes would be collected and read as lost.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } })
     client.setQueryData(['projects'], [{ id: P, setup: { items: [{ key: 'specification' }], dismissed: [] } }])
     const cache = client.getQueryCache()
     for (const queryKey of FIXTURE.catalogue) {

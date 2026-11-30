@@ -119,6 +119,8 @@ export interface BuildRunRead {
   tokens: { input: number | null; output: number | null; cache_read: number | null; cache_write: number | null } | null
   /** The task moves this run made, in sequence order (empty when it made none). */
   moves: Array<{ from: string | null; to: string }>
+  /** Set while the run's turn is quiet (nothing from the harness for an hour); null otherwise. */
+  quiet?: { quiet_seconds: number; quiet_since: string; raised_at: string } | null
   /** For a mender run: the stall it worked and how that ended. */
   mend: { cause: string; outcome: string | null; detail: string | null } | null
 }

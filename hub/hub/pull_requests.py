@@ -659,6 +659,110 @@ def _merge_tree(root: Path, ours: str, theirs: str) -> Tuple[Optional[str], List
     return None, paths or ["(unknown path)"]
 
 
+def _settle_with_main(
+    root: Path,
+    local: str,
+    remote_main: str,
+    shas: Sequence[str],
+    generated: Optional["generated_files.Settings"],
+    paths: List[str],
+    tree: Optional[str],
+    message: str,
+) -> Any:
+    """The build branch *local* with GitHub's main merged in (FR-8), as `(base, start)`: *base* is
+    what the checks compare against, *start* what the task's targets are merged onto. Or a
+    `Prepared` reporting why neither can be had. *tree*/*paths* are `_merge_tree(local,
+    remote_main)`.
+
+    Where that merge conflicts and a task target already descends from both, the task has made
+    that merge, and its work starts from the target (F1216); *base* is the merge with the
+    conflicting paths resolved as the target resolved them, holding none of the task's other work.
+    A conflict only in the project's generated paths is merged with them rebuilt, as
+    `build_chain` does for task work. Only otherwise is it a conflict with main, which nothing on
+    the task branch could clear."""
+    from . import generated_files
+
+    if tree is None:
+        for sha in reversed(list(shas)):
+            if _contains(root, local, sha) and _contains(root, remote_main, sha):
+                resolved = _resolved_as(root, local, remote_main, sha)
+                note = f"{message}\n\nConflicts resolved as {sha[:12]} resolved them."
+                made = _commit_merge(root, resolved, local, remote_main, note) if resolved else None
+                return (made if isinstance(made, str) else remote_main), sha
+        if generated_files.rebuildable(generated, paths):
+            assert generated is not None
+            outcome = generated_files.rebuild(root, local, remote_main, generated, message, paths)
+            if isinstance(outcome, generated_files.Rebuilt):
+                return outcome.commit, outcome.commit
+            return Prepared(conflict=paths, with_main=True, rebuild_failure=outcome)
+        return Prepared(conflict=paths, with_main=True)
+    made = _commit_merge(root, tree, local, remote_main, message)
+    return (made, made) if isinstance(made, str) else made
+
+
+def _commit_merge(root: Path, tree: str, ours: str, theirs: str, message: str) -> Any:
+    """The merge commit of *tree* with parents *ours* and *theirs*, or a `Prepared` error."""
+    commit = _git(root, "commit-tree", tree, "-p", ours, "-p", theirs, "-m", message)
+    if commit.returncode != 0:
+        return Prepared(error=f"git commit-tree failed: {(commit.stderr or '').strip()[:300]}")
+    return commit.stdout.strip()
+
+
+def _resolved_as(root: Path, ours: str, theirs: str, target: str) -> Optional[str]:
+    """The tree of *theirs* merged onto *ours* with each conflicting path taken from *target*
+    (absent there: removed), built in a scratch index. None where git cannot.
+
+    The merge is path by path (`no-renames`): with rename detection a conflict between two hashed
+    bundle names is reported under one of them, and taking that one path from *target* leaves the
+    other side's file behind, which conflicts again when *target* is merged on."""
+    merged = _git(
+        root, "merge-tree", "--write-tree", "--name-only", "-X", "no-renames", ours, theirs
+    )
+    lines = (merged.stdout or "").splitlines()
+    if merged.returncode != 1 or not lines:
+        return None
+    paths: List[str] = []
+    for line in lines[1:]:
+        if not line.strip():
+            break
+        paths.append(line.strip())
+    with tempfile.TemporaryDirectory(prefix="aw-resolve-") as scratch:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
+
+        def git(*args: str, env: Dict[str, str]) -> subprocess.CompletedProcess:
+            try:
+                return traces.run(
+                    ["git", *args],
+                    ok_codes=(0, 1, 128),
+                    cwd=str(root),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=NETWORK_TIMEOUT_SECONDS,
+                    env=env,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                return subprocess.CompletedProcess(args, 1, "", f"{type(exc).__name__}: {exc}")
+
+        if git("read-tree", lines[0].strip(), env=env).returncode != 0:
+            return None
+        for path in paths:
+            entry = (_git(root, "ls-tree", target, "--", path).stdout or "").strip()
+            if entry:
+                meta, _, _name = entry.partition("\t")
+                mode, _kind, blob = meta.split()
+                cacheinfo = f"{mode},{blob},{path}"
+                done = git("update-index", "--add", "--cacheinfo", cacheinfo, env=env)
+            else:
+                done = git("update-index", "--force-remove", "--", path, env=env)
+            if done.returncode != 0:
+                return None
+        written = git("write-tree", env=env)
+    tree = (written.stdout or "").strip()
+    return tree if written.returncode == 0 and tree else None
+
+
 @dataclass
 class Prepared:
     """What `prepare` built: the tree a PR build's task is checked on, and what would be pushed."""
@@ -705,26 +809,16 @@ def prepare(
     if remote_main is None:
         return Prepared(error=f"{remote} has no branch {main_branch}")
     local = _sha(root, f"refs/heads/{branch}")
-    base = local or remote_main
+    base = start = local or remote_main
     if local is not None and not _contains(root, remote_main, local):
         tree, paths = _merge_tree(root, local, remote_main)
-        if tree is None:
-            return Prepared(remote_main=remote_main, conflict=paths, with_main=True)
-        commit = _git(
-            root,
-            "commit-tree",
-            tree,
-            "-p",
-            local,
-            "-p",
-            remote_main,
-            "-m",
-            f"Merge {remote}/{main_branch} into {branch}",
-        )
-        if commit.returncode != 0:
-            return Prepared(error=f"git commit-tree failed: {(commit.stderr or '').strip()[:300]}")
-        base = commit.stdout.strip()
-    chain = build_chain(root, base, [(task_id, list(shas))], generated)
+        message = f"Merge {remote}/{main_branch} into {branch}"
+        settled = _settle_with_main(root, local, remote_main, shas, generated, paths, tree, message)
+        if isinstance(settled, Prepared):
+            settled.remote_main = remote_main
+            return settled
+        base, start = settled
+    chain = build_chain(root, start, [(task_id, list(shas))], generated)
     if chain.error:
         return Prepared(remote_main=remote_main, base=base, error=chain.error)
     if chain.conflicts:
@@ -734,7 +828,7 @@ def prepare(
             conflict=list(chain.conflicts[0][1]),
             rebuild_failure=chain.rebuild_failures.get(task_id),
         )
-    merged = chain.prefixes[-1] if chain.prefixes else base
+    merged = chain.prefixes[-1] if chain.prefixes else start
     return Prepared(
         remote_main=remote_main,
         base=base,
@@ -749,6 +843,25 @@ class Pushed:
     error: str = ""
     #: The remote refused the lease: the branch on GitHub is not the one the Hub last pushed.
     refused: bool = False
+
+
+def _same_tree_there(root: Path, remote: str, ref: str, commit: str) -> Optional[str]:
+    """The commit *ref* names on *remote* when its tree is *commit*'s, else None: a branch moved
+    to the very content the Hub is pushing is not somebody else's work (LOCDN-10)."""
+    listed = _net(root, "ls-remote", remote, ref)
+    fields = (listed.stdout or "").split() if listed.returncode == 0 else []
+    there = fields[0] if fields else None
+    if not there:
+        return None
+    if _sha(root, there) is None:
+        _net(root, "fetch", "--quiet", "--no-tags", remote, ref)
+
+    def tree(rev: str) -> str:
+        found = _git(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{tree}}")
+        return (found.stdout or "").strip() if found.returncode == 0 else ""
+
+    ours = tree(commit)
+    return there if ours and tree(there) == ours else None
 
 
 def push(
@@ -774,17 +887,32 @@ def push(
             return Pushed(error=f"git commit-tree failed: {why}")
         commit = made.stdout.strip()
     ref = f"refs/heads/{branch}"
-    pushed = _net(
-        root,
-        "push",
-        "--porcelain",
-        f"--force-with-lease={ref}:{expected or ''}",
-        remote,
-        f"{commit}:{ref}",
-    )
+
+    def attempt(lease: Optional[str]) -> subprocess.CompletedProcess:
+        return _net(
+            root,
+            "push",
+            "--porcelain",
+            f"--force-with-lease={ref}:{lease or ''}",
+            remote,
+            f"{commit}:{ref}",
+        )
+
+    pushed = attempt(expected)
     if pushed.returncode != 0:
         said = ((pushed.stderr or "") + (pushed.stdout or "")).strip()[:2000]
         refused = any(word in said for word in ("stale info", "rejected", "fetch first"))
+        there = _same_tree_there(root, remote, ref, commit) if refused else None
+        if there is not None:
+            # Somebody moved the branch by hand to a commit holding exactly this tree (LOCDN-10:
+            # a fast-forward prescribed as an unblock). Replacing it loses nothing, so the lease
+            # moves to what is there now -- still refused if it moves again in between.
+            pushed = attempt(there)
+            if pushed.returncode == 0:
+                _git(root, "update-ref", ref, commit)
+                return Pushed(sha=commit)
+            said = ((pushed.stderr or "") + (pushed.stdout or "")).strip()[:2000]
+            refused = any(word in said for word in ("stale info", "rejected", "fetch first"))
         if refused:
             return Pushed(
                 error=(

@@ -160,3 +160,14 @@
 .aw-ov-calm .aw-overview-link { font-size: inherit; color: var(--text-2); }
 .aw-overview-notice { margin-bottom: 14px; padding: 8px 12px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--amber) 10%, transparent); font-size: 12.5px; }
 .aw-ov-agent-extra { padding: 0 12px 10px 30px; }
+
+/* A running turn the harness has sent nothing for in an hour: a clock glyph and the word "Quiet",
+   so the state never rests on the amber alone. Wraps on a narrow screen. */
+.aw-quiet-notice {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin: 0 12px 8px 30px; padding: 6px 9px;
+  border-radius: var(--radius-sm); background: color-mix(in oklab, var(--amber) 8%, var(--surface));
+  font-size: 12px; color: var(--text);
+}
+.aw-quiet-notice svg { flex: none; align-self: center; color: var(--amber); }
+.aw-quiet-notice b { flex: none; font-weight: 600; }
+.aw-quiet-notice span { min-width: 0; color: var(--text-2); }

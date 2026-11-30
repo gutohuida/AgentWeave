@@ -11,7 +11,6 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
-from .codex_appserver import DEFAULT_TURN_TIMEOUT_SECONDS, TURN_TIMEOUT_ERROR_KIND
 from .conversations import get_conversation_by_id, set_provider_session
 from .db.models import InboundQueueEntry, Project, Run
 from .file_mentions import MENTION_NOTICE, neutralise_file_mentions
@@ -418,17 +417,10 @@ CLAUDE_NOT_SIGNED_IN_KIND = "claude_not_signed_in"
 
 
 def unretryable_reason(failure_kind: Optional[str]) -> str:
-    """Why an entry was withdrawn after one attempt (F489). A deadline cut names the limit and what
-    to do instead, since the same input sent again would do the same long work (F782). A signed-out
-    CLI is told in one plain sentence (AW-126)."""
+    """Why an entry was withdrawn after one attempt (F489). A signed-out CLI is told in one plain
+    sentence (AW-126)."""
     if failure_kind == CLAUDE_NOT_SIGNED_IN_KIND:
         return CLAUDE_SIGNED_OUT_MESSAGE
-    if failure_kind == TURN_TIMEOUT_ERROR_KIND:
-        return (
-            f"the turn hit the Hub's {int(DEFAULT_TURN_TIMEOUT_SECONDS)} s turn limit, and the same"
-            " input would be cut the same way, so the Hub did not retry; run long commands in the"
-            " background, or split the work into smaller steps"
-        )
     return (
         f"the turn failed with `{failure_kind or 'an error'}`, which retrying cannot fix;"
         " the Hub did not retry"

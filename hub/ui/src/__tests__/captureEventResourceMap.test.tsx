@@ -185,7 +185,9 @@ type Call = { at: number; keys: string[] }
 async function capture(withScreens: boolean): Promise<Record<string, { now: string[]; delayed: string[] }>> {
   __resetSSEStateForTest()
   installFetch()
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  // gcTime: the capture moves the clock 4 s per event type, and past the default 5 minutes the
+  // catalogue keys nothing observes are collected, leaving the last event types' entries short.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } })
   client.setQueryData(['projects'], [{ id: P, setup: { items: [{ key: 'specification' }], dismissed: [] } }])
   const cache = client.getQueryCache()
   for (const queryKey of CATALOGUE) {

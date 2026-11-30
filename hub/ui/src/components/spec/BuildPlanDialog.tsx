@@ -147,11 +147,22 @@ export function BuildPlanDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [recommended, tasks, agents, pullRequestLanding],
   )
+  // The plan opens on the recommendation and is then the operator's: a refetch of the document, the
+  // agents or the settings hands `initial` new identities (and sometimes new values), and neither
+  // may overwrite a choice made while the dialog stays open. Until the operator touches it, the
+  // plan still follows the recommendation, so data that arrives after opening is shown.
   const [plan, setPlan] = React.useState(initial)
+  const touched = React.useRef(false)
+  const wasOpen = React.useRef(false)
   React.useEffect(() => {
-    if (open) setPlan(initial)
+    if (open && !wasOpen.current) touched.current = false
+    wasOpen.current = open
+    if (open && !touched.current) setPlan(initial)
   }, [open, initial])
-  const set = (patch: Partial<typeof plan>) => setPlan((p) => ({ ...p, ...patch }))
+  const set = (patch: Partial<typeof plan>) => {
+    touched.current = true
+    setPlan((p) => ({ ...p, ...patch }))
+  }
 
   const capValue = plan.cap.trim() === '' ? undefined : Number(plan.cap)
   const capInvalid = capValue !== undefined && !(Number.isFinite(capValue) && capValue > 0)

@@ -708,18 +708,18 @@ def test_escaping_does_not_collapse_an_existing_escape():
 
 
 @pytest.mark.asyncio
-async def test_a_deadline_cut_is_withdrawn_with_the_limit_named(app):
-    """F782: an entry whose turn hit the deadline is withdrawn after that one attempt, and the
-    reason says what the limit is and what to do instead of re-running it unchanged."""
-    from hub.codex_appserver import DEFAULT_TURN_TIMEOUT_SECONDS
+async def test_an_unretryable_failure_is_withdrawn_without_turn_limit_wording(app):
+    """F782 is moot (`a-long-command-does-not-kill-a-codex-or-copilot-turn` FR-2): a turn has no
+    time limit, so an entry withdrawn after one unretryable attempt names its failure and never a
+    Hub turn limit, nor advice to run long commands in the background or split the work."""
     from hub.copilot_acp import TurnOutcome
 
     outcome = TurnOutcome(
         session_id="sess-cut",
         status="failed",
-        error=f"Copilot did not finish the turn within {int(DEFAULT_TURN_TIMEOUT_SECONDS)} s",
+        error="Copilot refused the turn: the plan's quota is spent.",
         retryable=False,
-        error_kind="turn_timeout",
+        error_kind="quota",
     )
     async with async_session_factory() as db:
         entry = new_entry(
@@ -754,9 +754,19 @@ async def test_a_deadline_cut_is_withdrawn_with_the_limit_named(app):
         row = result.scalar_one()
     assert row.state == "withdrawn"
     assert row.delivery_attempts == 1
-    assert f"{int(DEFAULT_TURN_TIMEOUT_SECONDS)} s" in row.abandoned_reason
-    assert "background" in row.abandoned_reason
-    assert "split" in row.abandoned_reason
+    assert "`quota`" in row.abandoned_reason
+    for leftover in ("turn limit", " s ", "background", "split"):
+        assert leftover not in row.abandoned_reason, row.abandoned_reason
+
+
+def test_no_failure_kind_names_a_turn_limit():
+    from hub import codex_appserver, copilot_acp, inbound_queue
+
+    assert "turn_timeout" not in copilot_acp.UNRETRYABLE_ERROR_KINDS
+    for module in (codex_appserver, copilot_acp, inbound_queue):
+        assert not hasattr(module, "TURN_TIMEOUT_ERROR_KIND")
+        assert not hasattr(module, "DEFAULT_TURN_TIMEOUT_SECONDS")
+    assert "turn limit" not in inbound_queue.unretryable_reason("turn_timeout")
 
 
 _SIGNED_OUT = "Not logged in · Please run /login"

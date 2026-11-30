@@ -592,7 +592,7 @@ async def apply_answer(
             detail=_DECLINED_DETAIL if question.declined else _REANSWER_DETAIL,
         )
     await session.refresh(question)
-    # The asker's turn clock runs again: it is no longer waiting on the operator (F783, D1).
+    # The asker is no longer waiting on the operator: its quiet hour counts from now (FR-6).
     run_waits.end(question.created_by_run_id, question_id)
 
     # Operator answers are typed depth-zero queue entries, not magic "user"
@@ -705,7 +705,7 @@ async def decline_question(
             await session.rollback()
             raise HTTPException(status_code=409, detail=_ANSWERED_DETAIL)
 
-    # And the asker's turn clock runs again (F783, D1).
+    # And the asker's quiet hour counts from now (FR-6).
     run_waits.end(question.created_by_run_id, question_id)
     # Same function the answer path uses (design D3): the operator has said no answer is coming, so
     # a task held waiting on this question is no longer waiting on anyone.

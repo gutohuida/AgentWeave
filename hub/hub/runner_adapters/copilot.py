@@ -219,6 +219,7 @@ class CopilotAcpTransport(RpcTransport):
             should_interrupt=cb.should_interrupt,
             request_approval=cb.request_approval,
             on_refusal=cb.on_refusal,
+            quiet=cb.quiet,
             # No `on_decision`: `a-run-records-that-its-calls-were-allowed` has not landed, so a
             # Copilot run records refusals only, as Codex does (slice 2 task 7.3).
         )

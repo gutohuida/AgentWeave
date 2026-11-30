@@ -88,6 +88,9 @@ const SSE_EVENT_TYPES = [
   'workspace_preparing',
   'workspace_prepared',
   'run_started',
+  // A running turn gone quiet for an hour, and its notice going (`quiet_turns`).
+  'run_quiet',
+  'run_quiet_cleared',
   'run_completed',
   'run_failed',
   'run_stopped',
@@ -739,6 +742,12 @@ function applyInvalidation(queryClient: QueryClient, event: SSEEvent): void {
           if (event.type !== 'task_landing_changed') inv({ queryKey: ['project', pid, 'buildFigures'] })
           break
         }
+        case 'run_quiet':
+        case 'run_quiet_cleared':
+          // The agent card and the build read the notice from the roster and the build read.
+          inv(agentListFilter(pid))
+          inv({ queryKey: ['project', pid, 'builds'] })
+          break
         case 'run_started':
         case 'run_completed':
         case 'run_failed':

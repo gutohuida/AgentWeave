@@ -186,6 +186,9 @@ class RpcCallbacks:
     render_surface: Optional[
         Callable[[str, Optional[bool], Optional[str]], Awaitable[List[str]]]
     ] = None
+    #: The run's quiet watch (`quiet_turns.QuietWatch`), handed to the turn loop, which feeds it
+    #: what the harness sends (`a-long-command-does-not-kill-a-codex-or-copilot-turn` FR-3).
+    quiet: Optional[Any] = None
 
 
 class StreamTransport(ABC):
