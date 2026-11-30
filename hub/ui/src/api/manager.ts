@@ -238,7 +238,6 @@ export function useManagerActivity(limit = 50) {
       ).firings,
     enabled: isConfigured && !!projectId,
     retry: (count, error) => !isNoManager(error) && count < 2,
-    refetchInterval: (query) => (isNoManager(query.state.error) ? false : 10_000),
   })
 }
 
@@ -294,7 +293,6 @@ export function useManagerRunLog(job: string | null, pageSize = 50) {
     getNextPageParam: (last) => (last.has_more && last.runs.length ? last.runs[last.runs.length - 1].run_id : undefined),
     enabled: isConfigured && !!projectId,
     retry: (count, error) => !isNoManager(error) && count < 2,
-    refetchInterval: (query) => (isNoManager(query.state.error) ? false : 10_000),
   })
 }
 
@@ -488,7 +486,6 @@ export function useBuildRetrospectives(path: string) {
       ).retrospectives,
     enabled: isConfigured && !!projectId && !!path,
     retry: (count, error) => !isNoManager(error) && count < 2,
-    refetchInterval: (query) => (isNoManager(query.state.error) ? false : 10_000),
   })
 }
 
@@ -521,7 +518,6 @@ export function usePreMortems(path: string) {
       ).pre_mortems,
     enabled: isConfigured && !!projectId && !!path,
     retry: (count, error) => !isNoManager(error) && count < 2,
-    refetchInterval: (query) => (isNoManager(query.state.error) ? false : 10_000),
   })
 }
 

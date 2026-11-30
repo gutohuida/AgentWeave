@@ -1,11 +1,8 @@
 import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { getJson } from './client'
+import { refreshClock, requestRefresh } from '@/hooks/useSSE'
 import { useConfigStore } from '@/store/configStore'
 import type { BuildRead } from '@/components/builds/buildViewModel'
-
-/** A running build is read again this often as well as on every task and run event, so a missed
- *  event still shows within the 10 seconds the view promises. */
-export const BUILD_READ_REFRESH_MS = 6000
 
 /** The key sits under `['project', pid, 'builds']`, which the event stream already invalidates on
  *  every task and run event and on a build starting or stopping. */
@@ -25,14 +22,17 @@ function stagesOf(read: BuildRead | undefined): Map<string, string> {
  *  task list is refetched too. The board and the map read that list, and a move announces nothing
  *  when it is the read's own poll that found it (Landing checks -> Landing, drive run 132112), so
  *  without this the build view showed Landing while the other two still said Landing checks
- *  (`same-stage-everywhere`). */
+ *  (`same-stage-everywhere`). The ask is gathered and dated when this read was sent, so a task list
+ *  read sent beside it (one run end asks for both) answers it: asked at once, it read the list a
+ *  second time 0.3 s after the first (drive run 021536). */
 async function readBuild(queryClient: QueryClient, projectId: string | null | undefined, buildId: string): Promise<BuildRead> {
+  const asOf = refreshClock(queryClient)
   const read = await getJson<BuildRead>(readUrl(projectId, buildId), { first: true })
   const before = queryClient.getQueryData<BuildRead>(buildReadKey(projectId, buildId))
   if (before) {
     const was = stagesOf(before)
     if ([...stagesOf(read)].some(([id, now]) => was.has(id) && was.get(id) !== now)) {
-      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'tasks'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'tasks'] }, { asOf })
     }
   }
   return read
@@ -47,15 +47,13 @@ export function useBuildRead(buildId: string | null) {
     queryKey: buildReadKey(projectId, buildId ?? ''),
     queryFn: () => readBuild(queryClient, projectId, buildId ?? ''),
     enabled: isConfigured && !!projectId && !!buildId,
-    // Until the first answer says otherwise, the build is taken to be running.
-    refetchInterval: (query) => (query.state.data && query.state.data.build.state !== 'running' ? false : BUILD_READ_REFRESH_MS),
+    // No timer: every task, run and check event refreshes this key, and a reconnect refreshes all.
     // The last answer stays on screen while the next one is read: nothing jumps.
     placeholderData: (previous) => previous,
   })
 }
 
-/** The reads of several builds, by build id, for the compact summaries. A build whose state is
- *  running is read on the same interval; a finished one is read once. */
+/** The reads of several builds, by build id, for the compact summaries; the stream refreshes them. */
 export function useBuildReads(builds: Array<{ id: string; running: boolean }>): Record<string, BuildRead | undefined> {
   const { isConfigured, selectedProjectId: projectId } = useConfigStore()
   const queryClient = useQueryClient()
@@ -64,7 +62,6 @@ export function useBuildReads(builds: Array<{ id: string; running: boolean }>): 
       queryKey: buildReadKey(projectId, build.id),
       queryFn: () => readBuild(queryClient, projectId, build.id),
       enabled: isConfigured && !!projectId,
-      refetchInterval: build.running ? BUILD_READ_REFRESH_MS : false,
     })),
   })
   const byId: Record<string, BuildRead | undefined> = {}

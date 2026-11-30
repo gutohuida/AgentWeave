@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getJson, postJson } from './client'
 import { useConfigStore } from '@/store/configStore'
 import { backstopAfterFailure } from '@/lib/backstopPoll'
-import { useSSE } from '@/hooks/useSSE'
+import { requestRefresh, useSSE } from '@/hooks/useSSE'
 
 export interface PermissionRequest {
   id: string
@@ -49,7 +49,7 @@ export function usePendingPermissionRequests() {
       (event.type === 'permission_requested' || event.type === 'permission_decided') &&
       d.project_id === projectId
     ) {
-      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'permission-requests'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'permission-requests'] })
     }
   })
 

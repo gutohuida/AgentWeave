@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getJson } from './client'
 import { useConfigStore } from '@/store/configStore'
-import { useSSE } from '@/hooks/useSSE'
+import { requestRefresh, useSSE } from '@/hooks/useSSE'
 
 export interface EventLogEntry {
   id: string
@@ -62,7 +62,7 @@ export function useLogs(opts: LogsOpts = {}) {
       ? (event) => {
           const d = (event.data ?? {}) as { project_id?: string }
           if (d.project_id === projectId) {
-            queryClient.invalidateQueries({ queryKey: ['project', projectId, 'logs'] })
+            requestRefresh(queryClient, { queryKey: ['project', projectId, 'logs'] })
           }
         }
       : undefined

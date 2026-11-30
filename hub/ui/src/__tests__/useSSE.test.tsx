@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useConfigStore } from '@/store/configStore'
-import { useSSE, getBufferedEvents, onSseReconnect, __resetSSEStateForTest } from '@/hooks/useSSE'
+import { useSSE, getBufferedEvents, onSseReconnect, __resetSSEStateForTest, GATHER_SPACING_MS } from '@/hooks/useSSE'
 import type { ReactNode } from 'react'
 
 function makeSSEResponse(chunks: string[]): Response {
@@ -309,7 +309,8 @@ data: {"project_id":"proj-1","id":"x","agent":"claude","run_id":"run-1"}
     )
 
     await waitFor(() => expect(getBufferedEvents().some((e) => e.type === 'spec_updated')).toBe(true))
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Stream refreshes are gathered for a window before they are sent.
+    await new Promise((resolve) => setTimeout(resolve, GATHER_SPACING_MS))
     const projectsCalls = invalidateSpy.mock.calls.filter(
       (c) => JSON.stringify((c[0] as { queryKey?: unknown[] })?.queryKey) === JSON.stringify(['projects']),
     )
@@ -393,12 +394,13 @@ data: ${data}
       </QueryClientProvider>
     )
 
-    await waitFor(() => {
-      const worktreeCalls = invalidateSpy.mock.calls.filter(
-        ([filters]) => JSON.stringify(filters) === JSON.stringify({ queryKey: ['project', 'proj-1', 'worktrees'] }),
-      )
-      expect(worktreeCalls.length).toBe(2)
-    })
+    // Both events ask for it; arriving in one gathering window, they refresh it once.
+    await waitFor(() => expect(getBufferedEvents().some((e) => e.type === 'task_updated')).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, GATHER_SPACING_MS))
+    const worktreeCalls = invalidateSpy.mock.calls.filter(
+      ([filters]) => JSON.stringify(filters) === JSON.stringify({ queryKey: ['project', 'proj-1', 'worktrees'] }),
+    )
+    expect(worktreeCalls.length).toBe(1)
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['project', 'proj-1', 'worktree-conflicts'] })
   })
 

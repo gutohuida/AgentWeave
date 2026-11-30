@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { useConfigStore } from '@/store/configStore'
-import { useSSE, cancelReconnect, __resetSSEStateForTest } from '@/hooks/useSSE'
+import { useSSE, cancelReconnect, __resetSSEStateForTest, GATHER_SPACING_MS } from '@/hooks/useSSE'
 
 // A task's checks finishing refreshes the drawer's checks row; the PR notice has its own key.
 const enc = new TextEncoder()
@@ -55,13 +55,13 @@ describe('task_checks_finished and main_behind_github refresh what they should',
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
       push(frame('task_checks_finished', { task_id: 't1', state: 'passed' }))
-      await new Promise((r) => setTimeout(r, 150))
+      await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 100))
     })
     expect(checks).toBe(2)
     expect(notice).toBe(1)
     await act(async () => {
       push(frame('main_behind_github', {}))
-      await new Promise((r) => setTimeout(r, 150))
+      await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 100))
     })
     expect(notice).toBe(2)
     expect(checks).toBe(2)

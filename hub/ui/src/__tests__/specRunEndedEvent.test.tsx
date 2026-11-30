@@ -13,6 +13,9 @@ vi.mock('@/hooks/useSSE', () => ({
   useSSE: (fn: (event: { type: string; data: unknown }) => void) => {
     handler = fn
   },
+  // The listener's asks, sent at once here: which keys it asks for is what these tests read.
+  requestRefresh: (client: { invalidateQueries: (f: unknown) => unknown }, filters: unknown) =>
+    client.invalidateQueries(filters),
 }))
 
 import { useSpecEvents } from '@/api/spec'

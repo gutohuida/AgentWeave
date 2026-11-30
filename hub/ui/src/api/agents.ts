@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { deleteJson, getJson, patchJson, postJson } from './client'
 import { useConfigStore } from '@/store/configStore'
-import { invalidateOncePerEvent, onSseReconnect, useSSE, SSEEvent } from '@/hooks/useSSE'
+import { onSseReconnect, requestRefresh, useSSE, SSEEvent } from '@/hooks/useSSE'
 import { hubDate } from '@/lib/hubTime'
 import { BACKSTOP_MS } from '@/lib/backstopPoll'
 import { PERMISSION_MODE_CONTROL } from './modelCatalog'
@@ -620,7 +620,7 @@ export function useAgentTimeline(name: string | null) {
   useSSE((event) => {
     const d = (event.data ?? {}) as { project_id?: string }
     if (name && d.project_id === projectId && eventBelongsToTimeline(event, name)) {
-      invalidateOncePerEvent(queryClient, event, { queryKey: ['project', projectId, 'agents', name, 'timeline'] })
+      requestRefresh(queryClient, { queryKey: ['project', projectId, 'agents', name, 'timeline'] })
     }
   })
 

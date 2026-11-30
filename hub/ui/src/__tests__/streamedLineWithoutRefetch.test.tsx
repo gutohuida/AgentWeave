@@ -14,7 +14,7 @@ import { useAgents } from '@/api/agents'
 import { useQuestions } from '@/api/questions'
 import { usePendingPermissionRequests } from '@/api/permissions'
 import { backstopAfterFailure, BACKSTOP_MS } from '@/lib/backstopPoll'
-import { cancelReconnect, __resetSSEStateForTest } from '@/hooks/useSSE'
+import { cancelReconnect, __resetSSEStateForTest, GATHER_SPACING_MS } from '@/hooks/useSSE'
 
 // A streamed agent output line or context reading is applied from its payload: the tab does not
 // re-request the conversation's history, an agent's output or the agent list for it.
@@ -200,7 +200,8 @@ describe('a run ending refreshes what only the run end changes', () => {
       gets = []
       await act(async () => {
         push(frame(type, { agent: 'a', run_id: 'run-1' }))
-        await new Promise((r) => setTimeout(r, 150))
+        // Stream refreshes are gathered for a window before they are sent.
+        await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 100))
       })
       expect(gets.filter((g) => g.includes('/permission-requests')).length).toBe(1)
       expect(gets.filter((g) => g.includes('/questions')).length).toBe(1)

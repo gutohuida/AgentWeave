@@ -39,9 +39,11 @@ export interface BuildLanding {
   longest_waiting_seconds: number
 }
 
-const LIVE_REFRESH_MS = 5000
+/** A running build's figures are read again this long after their last request. Query updates
+ *  restart the interval, so an event that refreshes them (run and check events do) restarts it. */
+export const FIGURES_REFRESH_MS = 15_000
 
-/** The figures of each build, by build id. A running build is read again every few seconds (its
+/** The figures of each build, by build id. A running build is read again every 15 seconds (its
  *  numbers move as it works); a finished one is read once. */
 export function useBuildFigures(builds: Array<Pick<SpecBuild, 'id' | 'state'>>):Record<string, BuildFigures | undefined> {
   const { isConfigured, selectedProjectId: projectId } = useConfigStore()
@@ -50,7 +52,7 @@ export function useBuildFigures(builds: Array<Pick<SpecBuild, 'id' | 'state'>>):
       queryKey: ['project', projectId, 'buildFigures', build.id],
       queryFn: () => getJson<BuildFigures>(`/api/v1/projects/${projectId}/project/builds/${build.id}/figures`, { first: true }),
       enabled: isConfigured && !!projectId,
-      refetchInterval: build.state === 'running' ? LIVE_REFRESH_MS : false,
+      refetchInterval: build.state === 'running' ? FIGURES_REFRESH_MS : false,
     })),
   })
   const byId: Record<string, BuildFigures | undefined> = {}

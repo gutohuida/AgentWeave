@@ -7,9 +7,44 @@ export class ApiError extends Error {
   }
 }
 
+/** Told the URL of a request as it is handed to the browser. */
+export type SendReceiver = (url: string) => void
+let receivers: SendReceiver[] = []
+
+/** Tell *receiver* the URL of the next request handed over in this same call. The stream's gatherer
+ *  (`useSSE`) sets one as a query starts fetching, to learn when that query's request left. */
+export function expectSend(receiver: SendReceiver): void {
+  receivers = [receiver]
+  queueMicrotask(() => {
+    if (receivers[0] === receiver) receivers = []
+  })
+}
+
+/** Take the receivers the next request would tell: a read that sends later, from another task
+ *  (`coalescedReads`), passes them on with `sendingFor`. */
+export function takeSendReceivers(): SendReceiver[] {
+  const taken = receivers
+  receivers = []
+  return taken
+}
+
+/** Run *send*, telling *these* the URL of the request it hands over. */
+export function sendingFor<T>(these: SendReceiver[], send: () => T): T {
+  const before = receivers
+  receivers = these
+  try {
+    return send()
+  } finally {
+    receivers = before
+  }
+}
+
 export async function fetchWithAuth(path: string, options: RequestInit = {}): Promise<Response> {
   const { apiKey, hubUrl } = useConfigStore.getState()
   const url = `${hubUrl}${path}`
+  const told = receivers
+  receivers = []
+  told.forEach((receive) => receive(url))
   const res = await fetch(url, {
     ...options,
     headers: {

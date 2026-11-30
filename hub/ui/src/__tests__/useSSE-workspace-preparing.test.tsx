@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { useConfigStore } from '@/store/configStore'
-import { useSSE, cancelReconnect, __resetSSEStateForTest } from '@/hooks/useSSE'
+import { useSSE, cancelReconnect, __resetSSEStateForTest, GATHER_SPACING_MS } from '@/hooks/useSSE'
 
 // The UI has no node typings: read the file the way node does.
 // @ts-expect-error no node typings in the UI project
@@ -70,7 +70,7 @@ describe('checkout preparation refetches the task lists and the build read', () 
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
       push(frame(type, data))
-      await new Promise((r) => setTimeout(r, 250))
+      await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 250))
     })
     expect(tasks).toBeGreaterThanOrEqual(2)
     expect(board).toBeGreaterThanOrEqual(2)
@@ -93,7 +93,7 @@ describe('checkout preparation refetches the task lists and the build read', () 
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
       push(frame('workspace_preparing', { ...payload, task_id: null }))
-      await new Promise((r) => setTimeout(r, 250))
+      await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 250))
     })
     expect(tasks).toBe(1)
   })
