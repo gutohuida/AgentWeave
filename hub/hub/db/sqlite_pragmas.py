@@ -16,6 +16,16 @@ startup line (`hub/hub/main.py`) names the journal the database actually runs in
 database and every later one finds it already WAL. `synchronous` and `journal_size_limit` are
 per connection, which is why this runs on every connect rather than once.
 
+D4: a page cache of `PAGE_CACHE_KIB` per connection, not SQLite's default of about 2 MB. On a copy
+of the operator's 3 GB database (2026-11-30, interleaved runs of the hot reads) the time spent in
+SQLite fell by about a fifth on overview and spec defects, two fifths on project builds and three
+fifths on a build's tasks at 24 MB; the ledger needs 64 MB before it gains. The cache is per
+connection, so its ceiling is the pool full (`engine.SQLITE_POOL_SIZE` + `SQLITE_POOL_OVERFLOW`, 40):
+the operator set 1 GB for that on a 24 GB work VDI, and 24 MB is the largest size within it.
+Rejected: `temp_store=MEMORY`, which measured no gain and moves a dashboard query's sort into RAM;
+and `mmap_size`, because on Windows a file another connection has mapped cannot be truncated, which
+a compaction of the live database must do.
+
 Under WAL a backup is SQLite's backup API or `VACUUM INTO`, never a copy of the `.db` file: the
 newest commits may still be in `agentweave.db-wal` (D3, `.claude/reference/hubs.md`).
 
@@ -48,10 +58,14 @@ logger = logging.getLogger(__name__)
 #: (-1) never shrinks it, so one burst would leave its high-water mark on disk for good.
 JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024
 
+#: Each connection's page cache, in KiB (D4).
+PAGE_CACHE_KIB = 24 * 1024
+
 
 def apply_pragmas(dbapi_connection: Any) -> Optional[str]:
-    """Ask for WAL, full sync and the WAL bound on one fresh connection; return the journal mode
-    SQLite answered with (None if the request raised). Never raises for a refused WAL (D2)."""
+    """Ask for WAL, full sync, the WAL bound and the page cache on one fresh connection; return the
+    journal mode SQLite answered with (None if the request raised). Never raises for a refused WAL
+    (D2)."""
     cursor = dbapi_connection.cursor()
     try:
         mode: Optional[str] = None
@@ -63,6 +77,7 @@ def apply_pragmas(dbapi_connection: Any) -> Optional[str]:
             logger.debug("PRAGMA journal_mode=WAL was refused: %s", exc)
         cursor.execute("PRAGMA synchronous=FULL")
         cursor.execute(f"PRAGMA journal_size_limit={JOURNAL_SIZE_LIMIT_BYTES}")
+        cursor.execute(f"PRAGMA cache_size=-{PAGE_CACHE_KIB}")
         if mode == "wal":
             path = _database_file(cursor)
             if path is not None:
