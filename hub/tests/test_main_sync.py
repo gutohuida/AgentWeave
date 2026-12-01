@@ -374,6 +374,29 @@ def test_a_refused_push_is_classified():
     assert main_sync.classify("! [remote rejected] main -> main (pre-receive hook declined)") == (
         "rejected"
     )
+    assert (
+        main_sync.classify(
+            "fatal: unable to access 'https://x/': The requested URL returned error: 403"
+        )
+        == "credentials"
+    )
+
+
+@pytest.mark.parametrize(
+    "sha", ["715b120f441c22eaa5e04ac177a848aed5e85a42", "a403b120f441c22eaa5e04ac177a848aed401e42"]
+)
+def test_a_hook_rejection_is_rejected_whatever_digits_its_sha_or_path_hold(sha):
+    """A `--porcelain` push echoes the pushed commit's sha, and the remote's path, in its refusal:
+    a sha or path that happens to hold `401` or `403` is not an HTTP status, so a server hook's
+    refusal stays `rejected` (waits for Sync now) rather than `credentials` (retried at every
+    timed sync). Seen as a flaky `test_hook_rejection_waits_without_retry` on CI, 2026-12-01."""
+    said = (
+        "remote: denied by the server policy\n"
+        "error: failed to push some refs to '/tmp/pytest-401/remote403/remote.git'\n"
+        "To /tmp/pytest-401/remote403/remote.git\n"
+        f"!\t{sha}:refs/heads/main\t[remote rejected] (pre-receive hook declined)\nDone"
+    )
+    assert main_sync.classify(said) == "rejected"
 
 
 @pytest.mark.asyncio
