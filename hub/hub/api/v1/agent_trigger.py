@@ -2077,6 +2077,14 @@ async def _trigger_agent_directly(
             ) from exc
         workspace = resolved.path
         workspace_notes = resolved.notes
+        if resolved.replaced_note is not None:
+            # The task's own folder was left behind and this turn runs in a fresh checkout beside
+            # it (FR-11): the task says where the old one is (D6), and the conversation resumed in
+            # the old folder is not resumed here -- this turn starts from the task's brief (D2).
+            if binding.task is not None:
+                _note_on_task(binding.task, resolved.replaced_note)
+            resume_session_id = None
+            session_mode = "new"
         if creating:
             from ... import pull_requests
 
@@ -3880,6 +3888,17 @@ async def _queue_decision_notes(
                 recording_run_id,
                 exc_info=True,
             )
+
+
+def _note_on_task(task: Task, line: str) -> None:
+    """Add *line* to *task*'s notes, keeping what they held."""
+    notes = task.notes
+    if notes is None or notes == "":
+        task.notes = line
+    elif isinstance(notes, list):
+        task.notes = [*notes, line]
+    else:
+        task.notes = f"{notes}\n\n{line}"
 
 
 def _report_locked_checkout(

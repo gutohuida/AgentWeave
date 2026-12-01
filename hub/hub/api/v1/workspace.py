@@ -38,7 +38,7 @@ def _registered_checkout(repo_root: Path, branch: str, task) -> Optional[Path]:
     if task is not None:
         task_id = task.id if hasattr(task, "id") else task
         try:
-            path = worktrees.task_worktree_path(repo_root, task_id)
+            path = worktrees.task_checkout_path(repo_root, task_id)
         except ValueError:
             return None
         if not path.is_dir() or path.is_symlink():

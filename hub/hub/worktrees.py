@@ -39,6 +39,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tarfile
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -244,6 +245,46 @@ def task_worktree_path(repo_root: Path, task_id: str) -> Path:
     """Where *task_id*'s work happens (design D1). Pure — provisions nothing."""
     validate_task_id(task_id)
     return task_root(repo_root) / task_id
+
+
+#: What a replacement checkout appends to the task's own path: `-2`, `-3`, ... (D2 of
+#: `a-pull-request-build-lands-every-task-without-hand-repairs-...`, FR-11).
+_REPLACEMENT_SUFFIX_RE = re.compile(r"^-([2-9]|[1-9][0-9]+)$")
+
+
+def _replacement_checkout(repo_root: Path, task_id: str) -> Optional[Path]:
+    """A replacement checkout of *task_id*'s branch registered beside its own path, if there is one.
+
+    Made when the task's own folder was left behind with tracked files differing from its branch
+    (FR-11): that folder is never touched, so the checkout lives at the path with `-<n>` appended,
+    and every later turn has to find it there rather than reading the old folder again.
+    """
+    own = task_worktree_path(repo_root, task_id).absolute()
+    expected_ref = f"refs/heads/{task_branch_name(task_id)}"
+    try:
+        records = _worktree_records(repo_root)
+    except (GitCommandError, OSError, subprocess.SubprocessError):
+        return None
+    for record in records:
+        if record.get("branch") != expected_ref or "prunable" in record:
+            continue
+        registered = Path(record.get("worktree", "")).absolute()
+        if registered.parent != own.parent:
+            continue
+        # Compared as Paths so Windows' case-insensitivity applies to the name as it does to the
+        # parent; only the suffix after the task's own name is matched textually.
+        head = registered.name[: len(own.name)]
+        if Path(head) == Path(own.name) and _REPLACEMENT_SUFFIX_RE.match(
+            registered.name[len(own.name) :]
+        ):
+            return registered
+    return None
+
+
+def task_checkout_path(repo_root: Path, task_id: str) -> Path:
+    """Where *task_id*'s checkout is: a replacement beside its own path when one is registered
+    (FR-11), its own path otherwise. Asks git, unlike `task_worktree_path`; provisions nothing."""
+    return _replacement_checkout(repo_root, task_id) or task_worktree_path(repo_root, task_id)
 
 
 def task_branch_name(task_id: str) -> str:
@@ -616,21 +657,29 @@ def _registered_worktree_record(repo_root: Path, path: Path) -> Optional[Dict[st
     Path comparison is `absolute()`, deliberately not `resolve()`: following symlinks here would let
     an aliased path answer for a directory git does not actually track there.
     """
-    result = _run_git(repo_root, "worktree", "list", "--porcelain")
     expected_path = path.absolute()
-    record: Dict[str, str] = {}
+    for record in _worktree_records(repo_root):
+        registered_path = record.get("worktree")
+        if registered_path and Path(registered_path).absolute() == expected_path:
+            return record
+    return None
 
+
+def _worktree_records(repo_root: Path) -> List[Dict[str, str]]:
+    """Every record `git worktree list --porcelain` prints, as key/value dictionaries."""
+    result = _run_git(repo_root, "worktree", "list", "--porcelain")
+    records: List[Dict[str, str]] = []
+    record: Dict[str, str] = {}
     for raw_line in [*result.stdout.splitlines(), ""]:
         line = raw_line.strip()
         if line:
             key, _, value = line.partition(" ")
             record[key] = value
             continue
-        registered_path = record.get("worktree")
-        if registered_path and Path(registered_path).absolute() == expected_path:
-            return record
+        if record:
+            records.append(record)
         record = {}
-    return None
+    return records
 
 
 def _registered_worktree_branch(repo_root: Path, path: Path) -> Optional[str]:
@@ -1258,6 +1307,9 @@ class ResolvedWorkspace:
 
     path: Path
     notes: Tuple[str, ...] = ()
+    #: The task's own folder was left behind and this is a fresh checkout beside it (FR-11): the
+    #: sentence the Hub layer appends to the task's notes (D6). Also one of `notes`.
+    replaced_note: Optional[str] = None
 
 
 def catch_up_agent_worktree(repo_root: Path, worktree: Path, base: str) -> Optional[str]:
@@ -1417,6 +1469,19 @@ def _unwind_task_worktree(repo_root: Path, path: Path, branch: str) -> None:
     _run_git(repo_root, "worktree", "prune", check=False)
 
 
+@dataclass(frozen=True)
+class TaskCheckout:
+    """A task's provisioned checkout, and the sentence its task carries when it was replaced.
+
+    `replaced_note` is set only when the task's own folder was left behind with tracked files
+    differing from its branch and a fresh checkout was made beside it (FR-11): the Hub layer appends
+    it to the task's notes (D6), since this module does not read or write the database.
+    """
+
+    path: Path
+    replaced_note: Optional[str] = None
+
+
 def ensure_task_worktree(
     repo_root: Path,
     task_id: str,
@@ -1425,6 +1490,29 @@ def ensure_task_worktree(
     approved: Sequence[Tuple[str, str]] = (),
     names: Optional[Mapping[str, str]] = None,
 ) -> Path:
+    """Provision *task_id*'s isolated checkout at *base*, creating it if absent. Idempotent.
+
+    The path of `provision_task_checkout`. A replacement's sentence (FR-11) is kept for
+    `resolve_turn_workspace`, which made this call and collects it at once, keyed by the path.
+    """
+    checkout = provision_task_checkout(repo_root, task_id, base, prerequisites, approved, names)
+    if checkout.replaced_note is not None:
+        _replaced_notes[str(checkout.path)] = checkout.replaced_note
+    return checkout.path
+
+
+#: `ensure_task_worktree`'s replacement sentences, by checkout path, until its caller collects them.
+_replaced_notes: Dict[str, str] = {}
+
+
+def provision_task_checkout(
+    repo_root: Path,
+    task_id: str,
+    base: str,
+    prerequisites: Sequence[Tuple[str, str]] = (),
+    approved: Sequence[Tuple[str, str]] = (),
+    names: Optional[Mapping[str, str]] = None,
+) -> TaskCheckout:
     """Provision *task_id*'s isolated checkout at *base*, creating it if absent. Idempotent.
 
     The per-task counterpart of `ensure_worktree` (design D1). `base` and `prerequisites` are
@@ -1440,17 +1528,27 @@ def ensure_task_worktree(
 
     Provisioning is all-or-nothing: a prerequisite that cannot be brought in leaves no checkout
     and no branch behind, and refuses the turn.
+
+    **A half-removed checkout never refuses** (FR-10, FR-11): a folder at the task's path that git
+    no longer treats as its checkout (no `.git` link, or not registered) is registered again in
+    place when its tracked files match the branch tip, and otherwise left untouched while a fresh
+    checkout is made beside it (`_recover_half_removed`).
     """
     path = task_worktree_path(repo_root, task_id)
     branch = task_branch_name(task_id)
     expected_ref = f"refs/heads/{branch}"
 
+    replacement = _replacement_checkout(repo_root, task_id)
+    if replacement is not None and (replacement / ".git").exists():
+        # A fresh checkout made when this path was left behind (FR-11): later turns run there.
+        return TaskCheckout(_hand_over_registered(replacement, task_id, approved, names))
+
     _clear_empty_leftover(repo_root, path)
     if path.exists():
-        # Split for the same reason as `ensure_worktree`'s, and the three branches below are
-        # what the requirement's "a different obstruction at the same path states a different
-        # remedy" is about: at this one path, a link is removed, a foreign directory is removed,
-        # and a mid-merge checkout must **not** be — it is the right directory in a bad state.
+        # Split for the same reason as `ensure_worktree`'s, and the branches below are what the
+        # requirement's "a different obstruction at the same path states a different remedy" is
+        # about: at this one path, a link is removed, a half-removed checkout is recovered, and a
+        # mid-merge checkout must **not** be — it is the right directory in a bad state.
         if path.is_symlink():
             raise IsolationUnavailableError(
                 f"refusing existing path {path}: it is a symlink, and the checkout for {task_id} "
@@ -1459,7 +1557,13 @@ def ensure_task_worktree(
                 "untouched, and the next turn will provision the checkout."
             )
         record = _registered_worktree_record(repo_root, path)
-        if record is not None and record.get("branch") != expected_ref:
+        if record is None or not os.path.lexists(path / ".git"):
+            # Not registered, or registered with its `.git` link gone -- where every git command
+            # run inside it would walk up to the project checkout and answer about that instead.
+            return _recover_half_removed(
+                repo_root, path, task_id, base, prerequisites, approved, names
+            )
+        if record.get("branch") != expected_ref:
             # Registered, on another branch: a task's checkout holds the task's work, so it is
             # never switched on the Hub's own initiative -- but the refusal says what it is on.
             raise IsolationUnavailableError(
@@ -1469,37 +1573,61 @@ def ensure_task_worktree(
                 f"({_switch_command(path, branch, _resolves(repo_root, f'refs/heads/{branch}'))}) "
                 "once nothing on the other branch is lost; do not delete the directory."
             )
-        if record is None:
-            raise IsolationUnavailableError(
-                f"refusing existing path {path}: it is not the registered git worktree "
-                f"for {expected_ref}. Move or delete that directory (`rm -r {path}`) once you "
-                "have salvaged anything in it; the next turn runs `git worktree prune` and "
-                f"provisions the checkout for {task_id} itself."
-            )
-        if _is_mid_merge(path) and _merge_head(path) in {sha for _, sha in approved}:
-            # F695: the author's own unfinished merge of an approved prerequisite -- the merge its
-            # prompt told it to run. Handed back as it is, and `resolve_turn_workspace` tells the
-            # turn which paths are still conflicted. Nothing else is merged into a mid-merge tree.
-            return path
-        if _is_mid_merge(path):
-            # The one state a process killed between `worktree add` and the unwind can leave.
-            # `ensure_worktree`'s idempotent path returns any correctly-registered directory
-            # unexamined; handing this one over asks the agent to work out what happened to it
-            # from a tree full of conflict markers.
-            raise IsolationUnavailableError(
-                f"refusing the checkout for {task_id} at {path}: it was left in an unfinished "
-                f"merge. Finish it or abandon it in that checkout (`git -C {path} merge --abort`) "
-                "before this task runs again. Do not remove the directory: it is the registered "
-                "checkout for this task and carries its work."
-            )
-        _catch_up_prerequisites(path, task_id, approved, names)
+        return TaskCheckout(_hand_over_registered(path, task_id, approved, names))
+
+    return TaskCheckout(
+        _provision_at(repo_root, path, task_id, base, prerequisites, approved, names)
+    )
+
+
+def _hand_over_registered(
+    path: Path,
+    task_id: str,
+    approved: Sequence[Tuple[str, str]],
+    names: Optional[Mapping[str, str]],
+) -> Path:
+    """Hand over *task_id*'s registered checkout at *path*, caught up with approved prerequisites."""
+    if _is_mid_merge(path) and _merge_head(path) in {sha for _, sha in approved}:
+        # F695: the author's own unfinished merge of an approved prerequisite -- the merge its
+        # prompt told it to run. Handed back as it is, and `resolve_turn_workspace` tells the
+        # turn which paths are still conflicted. Nothing else is merged into a mid-merge tree.
         return path
+    if _is_mid_merge(path):
+        # The one state a process killed between `worktree add` and the unwind can leave.
+        # `ensure_worktree`'s idempotent path returns any correctly-registered directory
+        # unexamined; handing this one over asks the agent to work out what happened to it
+        # from a tree full of conflict markers.
+        raise IsolationUnavailableError(
+            f"refusing the checkout for {task_id} at {path}: it was left in an unfinished "
+            f"merge. Finish it or abandon it in that checkout (`git -C {path} merge --abort`) "
+            "before this task runs again. Do not remove the directory: it is the registered "
+            "checkout for this task and carries its work."
+        )
+    _catch_up_prerequisites(path, task_id, approved, names)
+    return path
 
-    _run_git(repo_root, "worktree", "prune", check=False)
 
-    branch_exists = (
+def _branch_exists(repo_root: Path, branch: str) -> bool:
+    return (
         _run_git(repo_root, "rev-parse", "--verify", "--quiet", branch, check=False).returncode == 0
     )
+
+
+def _provision_at(
+    repo_root: Path,
+    path: Path,
+    task_id: str,
+    base: str,
+    prerequisites: Sequence[Tuple[str, str]],
+    approved: Sequence[Tuple[str, str]],
+    names: Optional[Mapping[str, str]],
+) -> Path:
+    """Add a checkout of *task_id*'s branch at *path*, which nothing occupies, cutting the branch
+    from *base* when it does not exist yet."""
+    branch = task_branch_name(task_id)
+    _run_git(repo_root, "worktree", "prune", check=False)
+
+    branch_exists = _branch_exists(repo_root, branch)
     # The same refusal as `ensure_worktree`'s, and it belongs on this path too: a task turn hit
     # the identical `fatal: invalid reference` (measured 2026-09-22; F347 recorded only the agent
     # path). Asked of the ref this call uses — the task's own branch when it is being resumed,
@@ -1537,6 +1665,177 @@ def ensure_task_worktree(
 
     _symlink_shared_dependencies(repo_root, path)
     return path
+
+
+def _recover_half_removed(
+    repo_root: Path,
+    path: Path,
+    task_id: str,
+    base: str,
+    prerequisites: Sequence[Tuple[str, str]],
+    approved: Sequence[Tuple[str, str]],
+    names: Optional[Mapping[str, str]],
+) -> TaskCheckout:
+    """Recover *task_id*'s folder at *path* that git no longer treats as its checkout (D2).
+
+    Its tracked files are compared with the tip of the task's branch (`_tracked_files_differing`).
+    They match: the folder is registered again in place (FR-10) -- nothing is deleted or moved,
+    which a folder another process holds open on Windows would not allow anyway. They differ: the
+    folder is left exactly as it is, uncommitted work and all, and a fresh checkout of the branch
+    is made at the lowest free `<path>-<n>` (FR-11); the returned note says so for the task.
+
+    With no branch to compare against (deleted by hand) nothing can be registered as the task's
+    checkout, so the folder is compared with *base*, which a new branch is cut from, and replaced.
+    """
+    branch = task_branch_name(task_id)
+    # A registration whose `.git` link is gone is pruned first: it holds the branch, and leaving
+    # it would have git refuse both the registration in place and the fresh checkout.
+    _run_git(repo_root, "worktree", "prune", check=False)
+    branch_exists = _branch_exists(repo_root, branch)
+    compared_with = branch if branch_exists else base
+    _refuse_a_ref_that_names_no_commit(repo_root, compared_with)
+    differing = _tracked_files_differing(repo_root, path, compared_with)
+
+    # A `.git` directory is a repository of its own, not a checkout's link: never replaced.
+    own_repository = (path / ".git").is_dir() and not (path / ".git").is_symlink()
+    if branch_exists and differing == 0 and not own_repository:
+        _reregister_in_place(repo_root, path, branch)
+        _symlink_shared_dependencies(repo_root, path)
+        _catch_up_prerequisites(path, task_id, approved, names)
+        logger.info("registered the half-removed checkout %s on %s again", path, branch)
+        return TaskCheckout(path)
+
+    fresh = _free_replacement_path(path)
+    _provision_at(repo_root, fresh, task_id, base, prerequisites, approved, names)
+    note = (
+        f"Checkout {path} was left behind: {differing} tracked file(s) differ from "
+        f"{compared_with}. A fresh checkout is at {fresh}; the old folder was not changed."
+    )
+    logger.warning("%s", note)
+    return TaskCheckout(fresh, replaced_note=note)
+
+
+def _free_replacement_path(path: Path) -> Path:
+    """The lowest `<path>-<n>`, from 2, that nothing occupies (D2)."""
+    n = 2
+    while os.path.lexists(path.with_name(f"{path.name}-{n}")):
+        n += 1
+    return path.with_name(f"{path.name}-{n}")
+
+
+def _reregister_in_place(repo_root: Path, path: Path, branch: str) -> None:
+    """Make the existing folder *path* the registered checkout of *branch*, writing nothing in it
+    but its `.git` link (FR-10).
+
+    `git worktree add` refuses a non-empty directory, so the registration is made at an empty
+    sibling with `--no-checkout` (no files written), its `.git` link moved into *path*, and
+    `git worktree repair` pointed at the new place. The index is then read from the branch tip
+    (`reset` without `--hard` writes no working file), so git sees the files already there as the
+    checkout's own.
+    """
+    n = 1
+    while os.path.lexists(path.with_name(f"{path.name}.relink-{n}")):
+        n += 1
+    staging = path.with_name(f"{path.name}.relink-{n}")
+    _run_git(
+        repo_root,
+        "worktree",
+        "add",
+        "--no-checkout",
+        str(staging),
+        branch,
+        timeout=_WORKTREE_ADD_TIMEOUT_SECONDS,
+    )
+    try:
+        link = (staging / ".git").read_text(encoding="utf-8")
+        # Removed first, not overwritten: Git for Windows hides the link (`core.hideDotFiles`),
+        # and Windows refuses to truncate a hidden file.
+        if os.path.lexists(path / ".git"):
+            (path / ".git").unlink()
+        (path / ".git").write_text(link, encoding="utf-8")
+        (staging / ".git").unlink()
+    finally:
+        with contextlib.suppress(OSError):
+            staging.rmdir()
+    _run_git(repo_root, "worktree", "repair", str(path))
+    _run_git(path, "reset", "--quiet")
+    _run_git(path, "update-index", "-q", "--refresh", check=False)
+
+
+def _tracked_files_differing(repo_root: Path, folder: Path, ref: str) -> int:
+    """How many files *ref* tracks that *folder* does not hold as a checkout of it would (D2).
+
+    "As a checkout would" includes line endings: `git archive` applies the attributes and
+    `core.autocrlf` conversion a checkout applies on this machine, so its bytes are what is
+    compared, streamed rather than held. A tracked file that is missing, or a directory where it
+    should be, differs. Untracked and ignored files (build output, linked dependency folders) are
+    not looked at, nor are submodules. A file the archive leaves out (`export-ignore`) is compared
+    through git's clean filter instead.
+    """
+    listing = _run_git(repo_root, "ls-tree", "-r", "-z", "--full-tree", ref)
+    tracked: Dict[str, str] = {}
+    for item in listing.stdout.split("\0"):
+        meta, tab, name = item.partition("\t")
+        parts = meta.split()
+        if tab and len(parts) == 3 and parts[1] == "blob":
+            tracked[name] = parts[2]
+    differing = 0
+    seen = set()
+    args = ["git", "-c", "core.quotepath=off", "archive", "--format=tar", ref]
+    with traces.command(args):
+        process = subprocess.Popen(  # noqa: S603 -- a fixed git argv
+            args,
+            cwd=repo_root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            **no_console_kwargs(),
+        )
+        try:
+            assert process.stdout is not None
+            with tarfile.open(fileobj=process.stdout, mode="r|") as archive:
+                for member in archive:
+                    if member.name not in tracked:
+                        continue
+                    seen.add(member.name)
+                    on_disk = folder / member.name
+                    if member.issym():
+                        same = on_disk.is_symlink() and os.readlink(on_disk) == member.linkname
+                    elif member.isfile():
+                        source = archive.extractfile(member)
+                        same = source is not None and _same_bytes(on_disk, member.size, source)
+                    else:
+                        same = False
+                    differing += 0 if same else 1
+        finally:
+            if process.stdout is not None:
+                process.stdout.close()
+            process.wait(timeout=_GIT_TIMEOUT_SECONDS)
+    for name, sha in tracked.items():
+        if name in seen:
+            continue
+        on_disk = folder / name
+        if on_disk.is_symlink() or not on_disk.is_file():
+            differing += 1
+            continue
+        hashed = _run_git(repo_root, "hash-object", f"--path={name}", str(on_disk), check=False)
+        differing += 0 if hashed.stdout.strip() == sha else 1
+    return differing
+
+
+def _same_bytes(path: Path, size: int, source: Any) -> bool:
+    """Whether the regular file at *path* holds exactly the *size* bytes *source* yields."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+            return False
+        with path.open("rb") as handle:
+            while True:
+                expected = source.read(1 << 16)
+                if not expected:
+                    return bool(handle.read(1) == b"")
+                if handle.read(len(expected)) != expected:
+                    return False
+    except OSError:
+        return False
 
 
 def resolve_review_commit(repo_root: Path, sha: str) -> str:
@@ -2017,14 +2316,17 @@ def resolve_turn_workspace(
     # seeding, before there is anything to ignore.
     seed_repo_excludes(repo_root)
     if clear_stale_lock:
-        clear_stale_index_lock(task_worktree_path(repo_root, task_id))
+        clear_stale_index_lock(task_checkout_path(repo_root, task_id))
+    # Through `ensure_task_worktree`, the seam the suite stubs (conftest), with the replacement
+    # sentence collected from what that call just provisioned.
     path = ensure_task_worktree(repo_root, task_id, base, prerequisites, approved, names=names)
+    replaced = _replaced_notes.pop(str(path), None)
+    notes: List[str] = [replaced] if replaced else []
     # F695: an approved prerequisite whose merge conflicted was left for the author, who is told --
     # and told differently when it started that merge and left it unfinished.
     if not approved:
-        return ResolvedWorkspace(path)
+        return ResolvedWorkspace(path, tuple(notes), replaced_note=replaced)
     pending = unmerged_prerequisites(path, approved)
-    notes: List[str] = []
     merging = _merge_head(path)
     started = next((entry for entry in pending if entry.commit_sha == merging), None)
     if started is not None:
@@ -2032,7 +2334,7 @@ def resolve_turn_workspace(
         pending = [entry for entry in pending if entry is not started]
     if pending:
         notes.append(prerequisite_merge_note(task_id, pending, names))
-    return ResolvedWorkspace(path, tuple(notes))
+    return ResolvedWorkspace(path, tuple(notes), replaced_note=replaced)
 
 
 def takes_thread_workspace(repo_root: Path, config: Dict[str, Any], thread: Optional[str]) -> bool:
@@ -2348,7 +2650,7 @@ def release_task_worktree(
     (F695), so removing the directory would be the only copy of the author's partial resolution
     going. `released` is `False` and `kept_reason` names the paths.
     """
-    path = task_worktree_path(repo_root, task_id)
+    path = task_checkout_path(repo_root, task_id)
     branch = task_branch_name(task_id)
 
     if not path.exists():
@@ -2414,7 +2716,7 @@ def discard_task_checkout(repo_root: Path, task_id: str) -> DiscardResult:
     a checkout with uncommitted edits, or a half-resolved merge keeps the checkout *and* the
     branch, and the result says how much is there so the caller can tell the operator.
     """
-    path = task_worktree_path(repo_root, task_id)
+    path = task_checkout_path(repo_root, task_id)
     branch = task_branch_name(task_id)
     unmerged = len(_commits_not_on_head(repo_root, branch))
     unresolved = unresolved_merge_paths(path) if path.exists() else []
@@ -2604,7 +2906,13 @@ def list_workspace_branches(repo_root: Path) -> List[WorkspaceBranch]:
             task_id = suffix[len("task/") :]
             if not _TASK_ID_RE.fullmatch(task_id):
                 return
-            if actual == task_worktree_path(repo_root, task_id).resolve():
+            own = task_worktree_path(repo_root, task_id).resolve()
+            # A replacement made beside a left-behind folder is the task's checkout too (FR-11).
+            if actual == own or (
+                actual.parent == own.parent
+                and actual.name.startswith(own.name)
+                and _REPLACEMENT_SUFFIX_RE.match(actual.name[len(own.name) :]) is not None
+            ):
                 found.append(
                     WorkspaceBranch(
                         kind="task", name=task_id, branch=ref[len("refs/heads/") :], path=actual
