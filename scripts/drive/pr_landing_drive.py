@@ -47,7 +47,7 @@ number, state, last_asked_at, error}`); the PR check POST /project/builds/{id}/p
 `wait=true` for 'check now' and `wait=false` for the operator opening the build (it asks in the
 background and answers at once); a task's landing is its latest landing, GET /tasks/{id}/checks
 `landing` (`state` landed / not_landed, `landed_sha`); where main stands against GitHub's, GET
-/projects/{id}/main/github. A task carries its build's PR through its `build_id`.
+/projects/{id}/main/sync. A task carries its build's PR through its `build_id`.
 
     py -3.11 scripts/drive/pr_landing_drive.py
 """
@@ -497,9 +497,9 @@ def drive(state):
     # The drive does not fetch: the Hub must have brought the project's main to GitHub's.
     github = run(root, "git", "ls-remote", "origin", f"refs/heads/{main_name}").split()[:1]
     local = run(root, "git", "rev-parse", main_name)
-    _, against = api("GET", f"{base}/main/github")
+    _, against = api("GET", f"{base}/main/sync")
     check("lm-ac1: the local main equals GitHub's main", github == [local],
-          f"local {local} github {github}; main/github {against}")
+          f"local {local} github {github}; main/sync {against}")
 
 
 def is_banned(argv):

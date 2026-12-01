@@ -151,6 +151,8 @@ export interface ProjectSettings {
   generated_files?: GeneratedFiles | null
   /** Whether a build may land as one GitHub pull request; off until turned on. */
   pr_landing?: boolean
+  /** Which pull-request host the project's PRs are on: `auto` reads the remote, or a host's key. */
+  pr_host?: string
   /** Keep the local main and the remote's in step (`local-and-github-main-stay-in-sync`); follows
    *  PR landing until the operator sets it. */
   main_sync?: boolean

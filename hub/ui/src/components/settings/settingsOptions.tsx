@@ -20,6 +20,7 @@ export const PROJECT_DEFAULTS: Pick<
   | 'quarantine_threshold'
   | 'quarantine_exit_passes'
   | 'pr_landing'
+  | 'pr_host'
   | 'main_sync'
   | 'pr_ci_full_check'
   | 'pr_ci_check_names'
@@ -37,6 +38,7 @@ export const PROJECT_DEFAULTS: Pick<
   quarantine_threshold: 0.05,
   quarantine_exit_passes: 20,
   pr_landing: false,
+  pr_host: 'auto',
   main_sync: false,
   pr_ci_full_check: false,
   pr_ci_check_names: [],

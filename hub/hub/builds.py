@@ -16,13 +16,11 @@ migration recorded a level for it (an open task of a `contract`/`gate` document)
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
-from urllib.parse import quote
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,13 +94,34 @@ def micros_of(dollars: Optional[float]) -> Optional[int]:
 # --- reads ---------------------------------------------------------------------------------------
 
 
-def pull_request_view(build: Build) -> Optional[Dict[str, Any]]:
+def host_view(setting: str) -> Dict[str, str]:
+    """`{key, name}` of the host a project's *setting* selects, for text that says where an answer
+    came from. `auto` is the first host the Hub asks; a setting naming no host reads as that too."""
+    from .pr_hosts import base
+
+    try:
+        host = base.host_for(setting) if setting != base.AUTO else base.hosts()[0]
+    except ValueError:
+        host = base.hosts()[0]
+    return {"key": host.key, "name": host.name}
+
+
+async def project_pr_host(session: AsyncSession, project_id: str) -> str:
+    """The project's pull-request host setting (`auto` where it has none)."""
+    from .db.models import Project
+
+    project = await session.get(Project, project_id)
+    return (project.pr_host if project is not None else None) or "auto"
+
+
+def pull_request_view(build: Build, pr_host: str = "auto") -> Optional[Dict[str, Any]]:
     """The build's pull request as the build reads it (FR-13): its number, link, state, when the Hub
-    last asked GitHub, GitHub's last error and CI's last result on its head commit. None for a
-    build that does not land as one."""
+    last asked its host, the host's last error and CI's last result on its head commit, and the
+    `host` ({key, name}) *pr_host* selects. None for a build that does not land as one."""
     if build.landing != LANDING_PULL_REQUEST:
         return None
     return {
+        "host": host_view(pr_host),
         "number": build.pr_number,
         "url": build.pr_url,
         "state": build.pr_state,
@@ -640,7 +659,7 @@ async def view(session: AsyncSession, build: Build) -> Dict[str, Any]:
         "window_start": _iso(build.window_start),
         "window_end": _iso(build.window_end),
         "landing": build.landing,
-        "pull_request": pull_request_view(build),
+        "pull_request": pull_request_view(build, await project_pr_host(session, build.project_id)),
         "loop_id": build.loop_id,
         "stop_reason": build.stop_reason,
         "reopenings": list(build.reopenings or []),
@@ -805,7 +824,7 @@ async def document_entry(session: AsyncSession, build: Build) -> Dict[str, Any]:
         "window_start": _iso(build.window_start),
         "window_end": _iso(build.window_end),
         "landing": build.landing,
-        "pull_request": pull_request_view(build),
+        "pull_request": pull_request_view(build, await project_pr_host(session, build.project_id)),
         "started_at": _iso(build.created_at),
         "ended_at": _iso(build.stopped_at) if build.state != RUNNING else None,
         "stop_reason": build.stop_reason,
@@ -932,53 +951,17 @@ class Settings:
 MAIN_PROTECTED = "main_protected"
 
 
-def main_protection(root: Path, branch: str) -> Optional[str]:
-    """Why the host does not accept direct pushes to *branch*, or None where it does or cannot say
-    (FR-5): a ruleset applying to it that requires pull requests, or classic branch protection
-    that does. Two `gh api` GETs: the rules that apply to the branch (the read
-    `pull_requests.required_checks` already makes), then the branch's classic protection, the one
-    protection read `pull_requests.check_gh_call` allows. GitHub answers that second read only to
-    a repository admin; a refused or failed read is not a refusal, and a push git refuses is
-    classified there instead (D6), as it is for a project with no GitHub remote or no `gh`.
-    Blocking: runs the CLI, so call it off the event loop."""
-    from . import pull_requests
+def main_protection(root: Path, branch: str, setting: str = "auto") -> Optional[str]:
+    """Why the project's pull-request host does not accept direct pushes to *branch*, or None where
+    it does or cannot say (FR-5), as the host answers it (`PullRequestHost.main_protection`). A
+    project with no remote a host recognises answers None: a push git refuses is classified there
+    instead (D6). Blocking: runs the host's CLI, so call it off the event loop."""
+    from . import pr_hosts
 
-    repo = pull_requests.github_repo(root)
-    if repo is None:
+    selected = pr_hosts.select(root, setting)
+    if isinstance(selected, pr_hosts.Problem):
         return None
-    quoted = quote(branch, safe="/")
-    rules = _gh_json(root, f"repos/{repo}/rules/branches/{quoted}")
-    for rule in rules if isinstance(rules, list) else []:
-        if isinstance(rule, dict) and rule.get("type") == "pull_request":
-            source = rule.get("ruleset_source") or repo
-            return (
-                f"a ruleset of {source} requires a pull request for every change to {branch}, "
-                "so the Hub cannot push a direct landing there; land this build as a pull "
-                "request, or change the ruleset on GitHub"
-            )
-    protection = _gh_json(root, f"repos/{repo}/branches/{quoted}/protection")
-    if isinstance(protection, dict) and isinstance(
-        protection.get("required_pull_request_reviews"), dict
-    ):
-        return (
-            f"branch protection on {repo} requires a pull request for every change to {branch}, "
-            "so the Hub cannot push a direct landing there; land this build as a pull request, "
-            "or change the branch protection on GitHub"
-        )
-    return None
-
-
-def _gh_json(root: Path, path: str) -> Any:
-    """One `gh api` GET of *path*, parsed; None where it failed or did not answer JSON."""
-    from . import pull_requests
-
-    read = pull_requests.gh(root, "api", path)
-    if read.returncode != 0:
-        return None
-    try:
-        return json.loads(read.stdout or "null")
-    except ValueError:
-        return None
+    return selected.host.main_protection(root, selected.remote, branch)
 
 
 def new_build(project_id: str, document_id: str, settings: Settings) -> Build:

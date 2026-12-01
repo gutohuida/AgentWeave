@@ -110,11 +110,11 @@ export function BuildView(props: BuildViewProps) {
  *  GitHub in the background, as the spec page's build strip does (`a-build-lands-as-one-pull-request`,
  *  FR-9). Without it a PR merged after its CI concluded read as open until the spec page was opened. */
 function BuildPullRequestLine({ build }: { build: BuildRead['build'] }) {
-  const askGitHub = useCheckBuildPullRequest().mutate
+  const askHost = useCheckBuildPullRequest().mutate
   const pullRequestBuild = build.landing === 'pull_request' && build.state !== 'finished'
   React.useEffect(() => {
-    if (pullRequestBuild) askGitHub({ buildId: build.id, wait: false })
-  }, [pullRequestBuild, build.id, askGitHub])
+    if (pullRequestBuild) askHost({ buildId: build.id, wait: false })
+  }, [pullRequestBuild, build.id, askHost])
   if (build.landing !== 'pull_request') return null
   return (
     <div className="aw-spec-message">
