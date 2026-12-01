@@ -836,12 +836,16 @@ def prepare(
     task_id: str,
     shas: Sequence[str],
     generated: Optional["generated_files.Settings"] = None,
+    *,
+    start_from: Optional[str] = None,
 ) -> Prepared:
     """Fetch GitHub's main, merge it into the build branch where it moved (FR-8), and merge the
     task's targets on with plumbing: no checkout and no branch moves. Blocking.
 
     *generated*: the project's generated-files setting, with which the task's work that conflicts
-    only in those paths is merged with them rebuilt (`landing_queue.build_chain`)."""
+    only in those paths is merged with them rebuilt (`landing_queue.build_chain`).
+    *start_from*: the commit to build on in place of the local build branch, where that branch is
+    a squashed commit made before push-time squash was removed (`restored_chain`)."""
     from .landing_queue import build_chain
 
     tracking = f"refs/remotes/{remote}/{main_branch}"
@@ -853,7 +857,7 @@ def prepare(
     remote_main = _sha(root, tracking)
     if remote_main is None:
         return Prepared(error=f"{remote} has no branch {main_branch}")
-    local = _sha(root, f"refs/heads/{branch}")
+    local = start_from or _sha(root, f"refs/heads/{branch}")
     base = start = local or remote_main
     if local is not None and not _contains(root, remote_main, local):
         tree, paths = _merge_tree(root, local, remote_main)
@@ -867,10 +871,18 @@ def prepare(
     if chain.error:
         return Prepared(remote_main=remote_main, base=base, error=chain.error)
     if chain.conflicts:
+        # Whose merge clears it (FR-3): the build branch's, unless the work merges cleanly onto
+        # the build branch as it stood and conflicts only once GitHub's main is merged in -- or
+        # there is no build branch yet, and the work conflicts with main itself.
+        with_main = local is None
+        if local is not None and start != local:
+            alone = build_chain(root, local, [(task_id, list(shas))], generated)
+            with_main = not alone.error and not alone.conflicts
         return Prepared(
             remote_main=remote_main,
             base=base,
             conflict=list(chain.conflicts[0][1]),
+            with_main=with_main,
             rebuild_failure=chain.rebuild_failures.get(task_id),
         )
     merged = chain.prefixes[-1] if chain.prefixes else start
@@ -914,23 +926,14 @@ def push(
     remote: str,
     branch: str,
     merged: str,
-    remote_main: str,
     expected: Optional[str],
-    *,
-    single_commit: bool,
-    message: str,
 ) -> Pushed:
-    """Push *merged* -- or, with the single commit (FR-7), one commit on GitHub's main holding its
-    tree -- to the build branch, replacing only *expected*, the commit the Hub last pushed (none:
-    the branch must not exist yet). The local build branch follows a push that went. Blocking."""
+    """Push *merged*, the build branch's merge chain itself, to the build branch, replacing only
+    *expected*, the commit the Hub last pushed (none: the branch must not exist yet). The local
+    build branch is set to exactly what was pushed, so every task an earlier push carried stays an
+    ancestor of it (`a-pull-request-build-lands-every-task-without-hand-repairs-and-says-
+    truthfully-what-landed`, FR-1): there is no squash at push time (FR-2, D1). Blocking."""
     commit = merged
-    if single_commit:
-        tree = (_git(root, "rev-parse", "--verify", f"{merged}^{{tree}}").stdout or "").strip()
-        made = _git(root, "commit-tree", tree, "-p", remote_main, "-m", message) if tree else None
-        if made is None or made.returncode != 0:
-            why = (made.stderr or "").strip()[:300] if made is not None else "no tree"
-            return Pushed(error=f"git commit-tree failed: {why}")
-        commit = made.stdout.strip()
     ref = f"refs/heads/{branch}"
 
     def attempt(lease: Optional[str]) -> subprocess.CompletedProcess:
@@ -1260,13 +1263,47 @@ async def _refresh_locked(project_id: str, build_id: str) -> None:
 # --- landing one approved task on the PR ---------------------------------------------------------
 
 
-def _conflict_report(display_id: str, paths: Sequence[str], with_main: bool, main: str) -> str:
-    against = f"GitHub's {main}" if with_main else "the build branch"
+def _conflict_report(
+    display_id: str, paths: Sequence[str], with_main: bool, main: str, branch: str
+) -> str:
+    """The merge-needed send-back, naming the branch whose merge into the task's branch clears
+    the conflict: GitHub's *main* only when the conflict is with it, else the build branch
+    *branch* (`a-pull-request-build-lands-every-task-without-hand-repairs-and-says-truthfully-
+    what-landed`, FR-3)."""
+    listed = ", ".join(list(paths)[:10])
+    if with_main:
+        return (
+            f"Task {display_id}'s work does not merge cleanly onto GitHub's {main} before its push "
+            f"to the build's pull request: {listed}. Merge {main} from GitHub into the task's "
+            "branch, resolve the conflict, and complete the task again. Nothing was pushed."
+        )
     return (
-        f"Task {display_id}'s work does not merge cleanly onto {against} before its push to the "
-        f"build's pull request: {', '.join(list(paths)[:10])}. Merge {main} from GitHub into the "
-        "task's branch, resolve the conflict, and complete the task again. Nothing was pushed."
+        f"Task {display_id}'s work does not merge cleanly onto the build branch {branch} before "
+        f"its push to the build's pull request: {listed}. Merge {branch} into the task's branch, "
+        "resolve the conflict, and complete the task again. Nothing was pushed."
     )
+
+
+def restored_chain(root: Path, branch: str, pushed: Optional[str], chain: Optional[str]) -> str:
+    """The merge chain to build on in place of the local build branch, or `""` to build on it.
+
+    Before push-time squash was removed (FR-2, D1) a build's push was one commit on main holding
+    the chain's tree, and the local build branch was reset to it, so a task branched from the
+    chain conflicted on every earlier task's work. Where the local branch is still that squashed
+    commit *pushed*, and *chain* -- the merge chain the push squashed, as its batch recorded it --
+    is still in the repository with the same tree, the next push builds on *chain* and replaces
+    the squashed commit, still under a lease naming it (FR-1's one exception). Blocking."""
+    if not pushed or not chain or chain == pushed:
+        return ""
+    if _sha(root, f"refs/heads/{branch}") != pushed or _sha(root, chain) is None:
+        return ""
+
+    def tree(rev: str) -> str:
+        found = _git(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{tree}}")
+        return (found.stdout or "").strip() if found.returncode == 0 else ""
+
+    ours = tree(pushed)
+    return chain if ours and tree(chain) == ours else ""
 
 
 async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
@@ -1296,10 +1333,28 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
         except Exception as exc:  # noqa: BLE001 -- recorded on the landing
             why = f"the project directory is unavailable: {exc}"
         main_branch = project.main_branch
-        single = bool(project.pr_single_commit)
         generated = generated_files.settings_of(project)
         ci_on = bool(project.pr_ci_full_check)
         expected = build.pr_pushed_sha
+        # The merge chain the last push carried, as its batch recorded it: the same commit as the
+        # push, unless that push squashed it (`restored_chain`).
+        last_chain = (
+            (
+                await session.execute(
+                    select(LandingBatch.merged_sha)
+                    .join(TaskLanding, TaskLanding.batch_id == LandingBatch.id)
+                    .where(
+                        TaskLanding.project_id == project.id,
+                        TaskLanding.landed_sha == expected,
+                        LandingBatch.merged_sha.is_not(None),
+                    )
+                    .order_by(TaskLanding.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if expected
+            else None
+        )
         display, task_id = task.display_id, task.id
         build_id, project_id = build.id, project.id
         shas = lq.target_shas(landing)
@@ -1355,8 +1410,18 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
         return True
     branch = build_branch_name(build_id)
     repo = root
+    start_from = await blocking.run(restored_chain, repo, branch, expected, last_chain)
     prepared = await blocking.run(
-        lambda: prepare(repo, remote, main_branch, branch, task_id, shas, generated)
+        lambda: prepare(
+            repo,
+            remote,
+            main_branch,
+            branch,
+            task_id,
+            shas,
+            generated,
+            start_from=start_from or None,
+        )
     )
     if prepared.error:
         await lq._requeue([landing_id])
@@ -1364,7 +1429,7 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
         await _record_error(build_id, prepared.error)
         return False
     if prepared.conflict:
-        against = f"GitHub's {main_branch}" if prepared.with_main else "the build branch"
+        against = f"GitHub's {main_branch}" if prepared.with_main else f"the build branch {branch}"
         failure = prepared.rebuild_failure
         await lq._end_batch(batch_id, "failed", error="a merge conflict before the push")
         await lq._send_back(
@@ -1375,7 +1440,9 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
                     failure, display, "before its push to the build's pull request"
                 )
                 if failure is not None
-                else _conflict_report(display, prepared.conflict, prepared.with_main, main_branch)
+                else _conflict_report(
+                    display, prepared.conflict, prepared.with_main, main_branch, branch
+                )
             ),
             SEND_BACK_MERGE_NEEDED,
             (
@@ -1446,23 +1513,7 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
     if not await lq._drop_unapproved([landing]):
         await lq._end_batch(batch_id, "failed", error="the task is no longer approved")
         return True
-    async with async_session_factory() as session:
-        build = await session.get(Build, build_id)
-        title, _ = await describe(session, build)
-        await session.commit()
-    remote_main = prepared.remote_main or ""
-    pushed = await blocking.run(
-        lambda: push(
-            repo,
-            remote,
-            branch,
-            merged,
-            remote_main,
-            expected,
-            single_commit=single,
-            message=f"{title}\n\nBuilt by AgentWeave (build {build_id}).",
-        )
-    )
+    pushed = await blocking.run(lambda: push(repo, remote, branch, merged, expected))
     if pushed.sha is None:
         await lq._end_batch(batch_id, "failed", error=pushed.error)
         await _not_pushed(landing_id, build_id, pushed.error)

@@ -362,9 +362,10 @@ class ProjectSettings(BaseModel):
     # new and existing projects (FR-1): pushing publishes the work. Turning it on is refused without
     # a GitHub remote and a logged-in GitHub CLI (FR-2).
     pr_landing: bool = False
-    # With PR landing on, whether the build branch carries one commit holding the whole build
-    # instead of one commit per task as built (FR-7).
-    pr_single_commit: bool = False
+    # 'One commit per build at push time' is gone: one commit per build comes from the host's own
+    # squash merge (`a-pull-request-build-lands-every-task-without-hand-repairs-and-says-truthfully-
+    # what-landed`, FR-2, D1). The column is left unread; the request still accepts the field and
+    # ignores it (`ProjectSettingsUpdate`).
     # Whether the Hub keeps the local main and the remote's main at one commit (`local-and-github-
     # main-stay-in-sync`, D9): on by default exactly where PR landing is on; turning PR landing on
     # turns it on too, unless the operator set it here themselves (`main_sync.apply_setting`).
@@ -484,7 +485,14 @@ ProjectSettingsUpdate = create_model(  # type: ignore[call-overload]
         name: (Optional[field.annotation], _as_optional(field))
         for name, field in ProjectSettings.model_fields.items()
     },
+    # Retired, accepted and ignored (FR-2, D1): an app window still on the old bundle sends its
+    # whole settings object, and refusing the field would fail every save there until it reloads.
+    # Dropped from the submission before the merge, so it is never stored or answered.
+    pr_single_commit=(Optional[bool], None),
 )
+
+#: Fields the settings body accepts and the handler drops unread.
+_IGNORED_FIELDS = ("pr_single_commit",)
 
 
 async def _project_summary(
@@ -999,6 +1007,8 @@ async def update_project_settings(
     # and a deliberate clear is still expressible.
     current = await _project_settings(session, project)
     submitted = body.model_dump(exclude_unset=True)
+    for ignored in _IGNORED_FIELDS:
+        submitted.pop(ignored, None)
     # Turning PR landing off turns 'the PR's CI is the full check' off with it (FR-1); naming both,
     # the CI setting on, is refused below.
     if submitted.get("pr_landing") is False and "pr_ci_full_check" not in submitted:
