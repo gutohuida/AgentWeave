@@ -116,11 +116,29 @@ def action(row: Optional[HistoryPolicy], kind: str) -> str:
     return DEFAULTS[kind][1]
 
 
+#: What a pass stores for an archiving kind once it has written the kind's rows to the archive,
+#: shown as `active` and `stopped` (`dashboards-can-include-archived-history`, FR-6): a dashboard
+#: query reports a missing archive file only for a kind its archive was written for. NULL (and
+#: plain `stopped`) is a kind whose archive was never written.
+WRITTEN = "written"
+STOPPED_WRITTEN = "stopped_written"
+
+
+def stopped(row: Optional[HistoryPolicy]) -> bool:
+    return row is not None and row.archive_state in ("stopped", STOPPED_WRITTEN)
+
+
+def archive_written(row: Optional[HistoryPolicy]) -> bool:
+    """Whether a pass has written this kind's rows to the project's current archive."""
+    return row is not None and row.archive_state in (WRITTEN, STOPPED_WRITTEN)
+
+
 def archive_state(row: Optional[HistoryPolicy], kind: str) -> Tuple[str, Optional[str]]:
     """`unused` while the kind deletes; else what the last pass recorded, `active` before one."""
     if action(row, kind) == "delete":
         return "unused", None
-    if row is not None and row.archive_state == "stopped":
+    if stopped(row):
+        assert row is not None
         return "stopped", row.archive_stopped_reason
     return "active", None
 
@@ -365,6 +383,13 @@ async def choose_archive_folder(
     warning: Optional[str] = None
     if old_path is not None and new_path != old_path:
         project.history_archive_previous = str(old_path)
+        # Nothing has been written to the new folder's archive yet (FR-6 of
+        # `dashboards-can-include-archived-history`): its absence is not a missing archive.
+        for row in (await policies(db, project.id)).values():
+            if row is not None and row.archive_state in (WRITTEN, "active"):
+                row.archive_state = None
+            elif row is not None and row.archive_state == STOPPED_WRITTEN:
+                row.archive_state = "stopped"
         warning = (
             f"The previous archive at {old_path} stays where it is and is no longer written to; "
             "new rows go to a new archive in the new folder."
@@ -912,7 +937,7 @@ class _Removal:
 def _conflict_unresolved(row: Optional[HistoryPolicy], path: Path) -> bool:
     """An archive_conflict stays until the user resolves it (D7), for example by choosing another
     archive folder: while the archive it named is the one written, the kind stays stopped."""
-    if row is None or row.archive_state != "stopped":
+    if row is None or not stopped(row):
         return False
     reason = row.archive_stopped_reason or ""
     return reason.startswith("archive_conflict") and str(path) in reason
@@ -959,6 +984,30 @@ async def _record(
         await db.commit()
 
 
+def _recorded_state(
+    state: str,
+    row: Optional[HistoryPolicy],
+    removal: Optional["_Removal"],
+    path: Optional[Path],
+) -> Optional[str]:
+    """What a pass stores as the kind's archive state (see `WRITTEN`). Written once is written
+    until the folder changes: a file that goes missing afterwards is what a dashboard query
+    reports, so a later pass never forgets it. A plain `active` or `stopped` was stored by a pass
+    from before this rule, whether or not it wrote; it is read once as written when its file is
+    there, and as never written when not."""
+    stored = row.archive_state if row is not None else None
+    written = (
+        archive_written(row)
+        or (removal is not None and removal.archive is not None)
+        or (stored in ("active", "stopped") and path is not None and path.exists())
+    )
+    if state == "active":
+        return WRITTEN if written else None
+    if state == "stopped":
+        return STOPPED_WRITTEN if written else "stopped"
+    return state
+
+
 async def sweep_kind(project: Project, kind: str, now: datetime) -> dict:
     """One pass of *kind* for *project*: remove what left its window, then record the archive
     state and the figures the settings show. An archive that cannot be written stops the kind and
@@ -974,6 +1023,7 @@ async def sweep_kind(project: Project, kind: str, now: datetime) -> dict:
     state: str = "unused" if chosen == "delete" else "active"
     reason: Optional[str] = None
     removal: Optional[_Removal] = None
+    path: Optional[Path] = None
     try:
         opener: Optional[Callable[[], history_archive.Archive]] = None
         if chosen == "archive":
@@ -992,7 +1042,7 @@ async def sweep_kind(project: Project, kind: str, now: datetime) -> dict:
             )
         removal = _Removal(project.id, kind, cut, opener)
         try:
-            if opener is not None and row is not None and row.archive_state == "stopped":
+            if opener is not None and stopped(row):
                 # A stopped kind is checked again even with nothing to remove, so its state
                 # turns active on the first pass after the cause is gone (FR-8).
                 async with engine.connect() as conn:
@@ -1021,7 +1071,14 @@ async def sweep_kind(project: Project, kind: str, now: datetime) -> dict:
             project.id,
             days,
         )
-    await _record(project.id, kind, state, reason, await _measure(project.id, kind), now)
+    await _record(
+        project.id,
+        kind,
+        _recorded_state(state, row, removal, path),
+        reason,
+        await _measure(project.id, kind),
+        now,
+    )
     report["archive_state"] = state
     return report
 

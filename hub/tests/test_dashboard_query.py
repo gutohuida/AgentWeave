@@ -448,9 +448,14 @@ async def test_the_loop_never_stalls_while_queries_run(seeded, monkeypatch):
     monkeypatch.setattr(config.settings, "aw_dashboard_query_timeout", 2)
     run_sync = dashboard_query._run_sync
 
-    def _run_sync(database_file, project_id, sql, timeout, max_rows):
+    def _run_sync(database_file, project_id, sql, timeout, max_rows, archive=None):
         return run_sync(
-            database_file, project_id, sql, timeout if sql == unbounded else 120.0, max_rows
+            database_file,
+            project_id,
+            sql,
+            timeout if sql == unbounded else 120.0,
+            max_rows,
+            archive,
         )
 
     monkeypatch.setattr(dashboard_query, "_run_sync", _run_sync)
