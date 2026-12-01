@@ -228,6 +228,43 @@ def test_every_page_of_check_runs_is_read(monkeypatch):
     ]
 
 
+MATRIX = "test (ubuntu-latest, 3.11)"
+
+
+def test_a_listed_name_no_finished_check_carries_is_named_not_left_pending(monkeypatch):
+    """F1218: `test (ubuntu-latest, 3.11)` saved split at its comma counted two names GitHub never
+    reports; with every check finished and the matrix job failed, CI read pending until the cutoff
+    and nothing was sent back. Every check on the head finished and a counted name matching none
+    is an error naming it and the checks that are there -- not pending."""
+    runs = [_run("hub-test", "success"), _run(MATRIX, "failure", run_id=2)]
+    _reading(monkeypatch, [], runs)
+
+    read = pull_requests.read_ci(
+        Path("."), "main", "abc", ["hub-test", "test (ubuntu-latest", "3.11)"]
+    )
+
+    assert read["state"] is None
+    assert "`test (ubuntu-latest`, `3.11)`" in read["error"]
+    assert f"`{MATRIX}`" in read["error"] and pull_requests.CI_CHECK_NAMES in read["error"]
+    # The name saved whole is read, and its failure seen.
+    whole = pull_requests.read_ci(Path("."), "main", "abc", ["hub-test", MATRIX])
+    assert whole["state"] == pull_requests.CHECK_FAILED and whole["error"] is None
+
+
+def test_a_listed_name_missing_while_a_check_still_runs_is_only_pending(monkeypatch):
+    """A job can start late, so a missing name is not judged while anything on the head runs."""
+    _reading(monkeypatch, [], [_run("hub-test", "success"), _run("ui-test", run_id=2)])
+    read = pull_requests.read_ci(Path("."), "main", "abc", ["hub-test", MATRIX])
+    assert read["state"] == pull_requests.CHECK_PENDING and read["error"] is None
+
+
+def test_a_required_check_no_workflow_runs_says_github_requires_it(monkeypatch):
+    _reading(monkeypatch, ["deploy-preview"], [_run("hub-test", "success")])
+    read = pull_requests.read_ci(Path("."), "main", "abc", [])
+    assert read["state"] is None
+    assert "`deploy-preview`" in read["error"] and "GitHub requires it" in read["error"]
+
+
 def test_with_neither_the_read_names_both_and_decides_nothing(monkeypatch):
     """The refusals of turning the setting on and starting a PR build are the `settings` task's
     tests (test_the_pr_s_ci_is_the_full_check_settings.py); a read with nothing counted, which a
@@ -358,6 +395,35 @@ async def test_a_check_with_no_result_on_main_sends_the_latest_task_pushed_back(
         build = await _build_row(build_id)
         assert build.pr_ci["checks"][0]["main_result"] == pull_requests.ON_MAIN_NONE
         assert github.prs[1]["isDraft"] is True
+    finally:
+        await _stop_watches()
+
+
+@pytest.mark.asyncio
+async def test_a_listed_name_never_reported_shows_on_the_build_and_sends_nothing_back(
+    app, auth_headers, author_headers, bind_project_workspace, tmp_path, monkeypatch  # noqa: F811
+):
+    """F1218 at the build: the error naming the missing check is what the build's CI reads, its
+    state is unchanged (the name decides nothing), and no task goes back for a misnamed check."""
+    monkeypatch.setattr(pull_requests, "_sleep", _never)
+    repo, github, build_id, tasks = await _ci_build(
+        app, auth_headers, author_headers, bind_project_workspace, tmp_path, monkeypatch
+    )
+    try:
+        await _push(repo, tasks["t1"], "a", 0)
+        head = await _push(repo, tasks["t2"], "b", 1)
+        github.runs[head] = [_run(MATRIX, "failure")]
+
+        await pull_requests.check_ci(build_id)
+        await _settle(watches=False)
+
+        build = await _build_row(build_id)
+        assert f"`{CHECK}`" in build.pr_ci["error"] and f"`{MATRIX}`" in build.pr_ci["error"]
+        assert build.pr_ci.get("state") not in (
+            pull_requests.CHECK_FAILED,
+            pull_requests.CHECK_PASSED,
+        )
+        assert await _status(tasks["t2"].id) == "approved"
     finally:
         await _stop_watches()
 
