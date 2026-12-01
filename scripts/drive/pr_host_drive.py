@@ -50,6 +50,7 @@ The last line is the criterion in the `drive_baseline` form:
 """
 
 import argparse
+import base64
 import datetime
 import hashlib
 import json
@@ -95,7 +96,7 @@ jobs:
   {CHECK}:
     runs-on: ubuntu-latest
     steps:
-      - run: echo the pr host drive's check passes
+      - run: echo the pr host drive check passes
 """
 GIVE_UP = 30 * 60
 SAMPLE_EVERY = 30
@@ -123,11 +124,12 @@ def check(name, ok, detail="", fatal=False):
     return bool(ok)
 
 
-def api(method, path, body=None, timeout=240):
+def api(method, path, body=None, timeout=240, key=None):
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(
         HUB + "/api/v1" + path, data,
-        {"Authorization": "Bearer " + KEY, "Content-Type": "application/json"}, method=method)
+        {"Authorization": "Bearer " + (key or KEY), "Content-Type": "application/json"},
+        method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, json.loads(response.read() or b"null")
@@ -210,6 +212,7 @@ def ensure_scratch(owner):
                            text=True, encoding="utf-8")
     if there.returncode == 0:
         print(f"scratch repository: https://github.com/{name} (exists)", flush=True)
+        ensure_workflow(name)
         return name
     seed = PROFILE / "seed"
     seed.mkdir(parents=True)
@@ -230,6 +233,26 @@ def ensure_scratch(owner):
         raise CannotRun(f"the scratch repository {name} cannot be created: {made.stderr.strip()}")
     print(f"scratch repository: https://github.com/{name} (created)", flush=True)
     return name
+
+
+def ensure_workflow(name):
+    """A kept scratch repository's workflow on main, rewritten when it is not WORKFLOW (its first
+    version quoted an apostrophe that made `drive-check` fail in bash)."""
+    path = f"repos/{name}/contents/.github/workflows/drive.yml"
+    found = subprocess.run(["gh", "api", path, "-q", ".sha + \" \" + .content"],
+                           capture_output=True, text=True, encoding="utf-8")
+    sha, _, content = found.stdout.strip().partition(" ")
+    if found.returncode == 0 and base64.b64decode(content).decode("utf-8") == WORKFLOW:
+        return
+    body = {"message": "drive: the scratch workflow", "branch": MAIN,
+            "content": base64.b64encode(WORKFLOW.encode("utf-8")).decode("ascii")}
+    if found.returncode == 0:
+        body["sha"] = sha
+    put = subprocess.run(["gh", "api", "-X", "PUT", path, "--input", "-"], input=json.dumps(body),
+                         capture_output=True, text=True, encoding="utf-8")
+    if put.returncode:
+        raise CannotRun(f"the scratch workflow on {name} cannot be updated: {put.stderr.strip()}")
+    print(f"scratch workflow on {name} updated", flush=True)
 
 
 def ensure_deploy_key(name):
@@ -383,14 +406,14 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
-def hold(pid, agent):
+def hold(pid, agent, with_token=False):
     """A running run of *agent*, so the flow hands it nothing and the operator approves."""
     run_id = "run-prhost-" + secrets.token_hex(4)
     token = "aw_run_" + secrets.token_urlsafe(24)
     rw("insert into runs (id, project_id, agent, status, started_at, initiator, turn_depth, "
        "capability_token_hash) values (?, ?, ?, 'running', ?, 'operator', 0, ?)",
        (run_id, pid, agent, _now(), hashlib.sha256(token.encode("utf-8")).hexdigest()))
-    return run_id
+    return (run_id, token) if with_token else run_id
 
 
 def release(run_id):
@@ -486,6 +509,15 @@ class Build:
         code, out = api("PUT", f"{base}/project/documents/{self.doc}/content",
                         {"document": payload(self.title)})
         check("setup: document saves", code == 200, f"{code} {str(out)[:400]}", fatal=True)
+        # Approval is refused until every criterion has a current confirmation; the Checker
+        # records it through a run of its own, released before the build starts.
+        run_id, token = hold(ctx["pid"], CHECKER, with_token=True)
+        code, out = api("POST", "/agent-actions/spec/documents/confirm-criteria",
+                        {"path": self.doc, "confirmations": [{"criterion": "has-line",
+                                                              "kind": "new"}]}, key=token)
+        release(run_id)
+        check("setup: the criterion is confirmed", code == 200, f"{code} {str(out)[:400]}",
+              fatal=True)
         _, read = api("GET", f"{base}/project/spec?path={quoted}")
         version = read.get("content_version") if isinstance(read, dict) else None
         code, out = api("POST", f"{base}/project/documents/phase?path={quoted}&to=approved",
