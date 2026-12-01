@@ -54,7 +54,7 @@ import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, TypedDict
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple, TypedDict
 from urllib.parse import quote
 
 import regex
@@ -134,11 +134,12 @@ ARCHIVE_MEANING = (
 
 @dataclass(frozen=True)
 class ArchiveSource:
-    """The project's current archive, for one query: its file, whether a pass has written to it
-    (a kind's recorded archive state is `active` or `stopped`), and each archived table's key."""
+    """The project's current archive, for one query: its file, the tables a pass has written to
+    it (their kind's stored archive state is `active` or `stopped`, which the pass stores only
+    once it has written: `history_retention._recorded_state`), and each archived table's key."""
 
     path: Optional[str]
-    written: bool
+    written: FrozenSet[str]
     keys: Dict[str, str]
 
 
@@ -457,17 +458,16 @@ def _attach_archive(
     left out because the archive could not be read (D3)."""
     if archive is None or not archive.path:
         return None, set(), []
-    named = sorted(t for t in archive.keys if t in live_tables)
+    # Only the tables a pass wrote are left out: a project that never archived a row has no note,
+    # and neither has a table whose kind deletes.
+    named = sorted(t for t in archive.keys if t in live_tables and t in archive.written)
 
     def left_out(reason: str) -> List[ArchiveNote]:
         return [{"table": table, "reason": reason} for table in named]
 
     if not os.path.isfile(archive.path):
-        # Reported only when a pass has written to it: a project that never archived has none.
         # The reason never names the file: it is this machine's path (FR-3 of the dashboards).
-        if archive.written:
-            return None, set(), left_out("the archive file is missing")
-        return None, set(), []
+        return None, set(), left_out("the archive file is missing")
     schema = _SOURCE_PREFIX + secrets.token_hex(8)
     try:
         conn.execute(f"ATTACH DATABASE ? AS {schema}", (_ro_uri(archive.path),))
@@ -703,12 +703,10 @@ async def run_query(project_id: str, sql: str) -> QueryResult:
 
 async def _archive_source(project_id: str) -> Optional[ArchiveSource]:
     """The project's current archive (FR-5: never a previous one a folder change left behind),
-    and whether a pass has written to it; None for a project the Hub does not hold."""
-    from sqlalchemy import select
-
+    and the tables a pass has written to it; None for a project the Hub does not hold."""
     from hub import history_retention
     from hub.db.engine import async_session_factory
-    from hub.db.models import HistoryPolicy, Project
+    from hub.db.models import Project
 
     async with async_session_factory() as db:
         project = await db.get(Project, project_id)
@@ -716,12 +714,12 @@ async def _archive_source(project_id: str) -> Optional[ArchiveSource]:
             return None
         folder, _default = await history_retention.archive_folder(db, project)
         path = history_retention.archive_path(folder, project_id)
-        states = (
-            await db.execute(
-                select(HistoryPolicy.archive_state).where(HistoryPolicy.project_id == project_id)
-            )
-        ).scalars()
-        written = any(state in ("active", "stopped") for state in states)
+        rows = await history_retention.policies(db, project_id)
+    written = frozenset(
+        history_retention.TABLES[kind].table
+        for kind, row in rows.items()
+        if row is not None and row.archive_state in ("active", "stopped")
+    )
     return ArchiveSource(str(path) if path is not None else None, written, _archived_tables())
 
 

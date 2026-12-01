@@ -959,6 +959,28 @@ async def _record(
         await db.commit()
 
 
+def _recorded_state(
+    state: str,
+    row: Optional[HistoryPolicy],
+    removal: Optional["_Removal"],
+    path: Optional[Path],
+) -> Optional[str]:
+    """What a pass stores as the kind's archive state: a stored `active` or `stopped` means the
+    archive was written to (`dashboards-can-include-archived-history`, FR-6), which a dashboard
+    query reads to tell a missing archive from one never written. So `active` is stored once this
+    pass opened the archive, or while a file an earlier pass wrote is still there; otherwise NULL,
+    which `archive_state` shows as `active` all the same. That also clears an `active` stored by a
+    pass that wrote nothing, before this rule."""
+    if state != "active":
+        return state
+    if removal is not None and removal.archive is not None:
+        return "active"
+    earlier = row is not None and row.archive_state in ("active", "stopped")
+    if earlier and path is not None and path.exists():
+        return "active"
+    return None
+
+
 async def sweep_kind(project: Project, kind: str, now: datetime) -> dict:
     """One pass of *kind* for *project*: remove what left its window, then record the archive
     state and the figures the settings show. An archive that cannot be written stops the kind and
@@ -974,6 +996,7 @@ async def sweep_kind(project: Project, kind: str, now: datetime) -> dict:
     state: str = "unused" if chosen == "delete" else "active"
     reason: Optional[str] = None
     removal: Optional[_Removal] = None
+    path: Optional[Path] = None
     try:
         opener: Optional[Callable[[], history_archive.Archive]] = None
         if chosen == "archive":
@@ -1021,7 +1044,14 @@ async def sweep_kind(project: Project, kind: str, now: datetime) -> dict:
             project.id,
             days,
         )
-    await _record(project.id, kind, state, reason, await _measure(project.id, kind), now)
+    await _record(
+        project.id,
+        kind,
+        _recorded_state(state, row, removal, path),
+        reason,
+        await _measure(project.id, kind),
+        now,
+    )
     report["archive_state"] = state
     return report
 
