@@ -1,0 +1,11 @@
+{
+  "kind": "base_from_remote",
+  "id": "evt-base-remote",
+  "at": "2026-11-30T21:00:00+00:00",
+  "remote": "origin",
+  "branch": "main",
+  "local": "1111111111111111111111111111111111111111",
+  "remote_tip": "2222222222222222222222222222222222222222",
+  "state": "split",
+  "reason": "the local main and origin's conflict on README.md"
+}

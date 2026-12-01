@@ -22,6 +22,16 @@ it lands past them, and its landings name the entries (`failures-already-known-a
 re-argued`, FR-7, FR-10). A check that ran out of time naming no failing test is run again once,
 then narrowed like a failure; no batch is ever held for the operator (FR-9).
 
+**Where main is kept in sync with a remote** (`local-and-github-main-stay-in-sync`, `main_sync`)
+every direct landing is batched, with no gather window where there is nothing to check. A batch is
+built on the remote's main as a sync fetched it at its start (FR-1), and its checked commit is pushed
+with a lease naming that base before the local main moves; it is recorded landed only once the push
+succeeded (FR-2, `_push_and_land`). A lease refusal builds it again on the new tip and checks it
+again, sending back only a task that no longer merges, at most `main_sync.LEASE_ATTEMPTS` times in a
+row (FR-3, D4). Any other refusal leaves it `awaiting_push` with its reason, its tasks approved:
+`unreachable`, `credentials` and `remote_keeps_moving` are tried again at every timed sync,
+`protected` and `rejected` at Sync now (FR-4, D6, `retry_awaiting_push`).
+
 **No database write transaction is open while git or a check runs.** Each state change is its own
 short transaction, committed before the git that follows it, so a restart can tell what happened
 (`reconcile_at_startup`): a batch left checking is queued again in order, and one that had moved
@@ -65,8 +75,20 @@ HELD = "held"
 LANDED = "landed"
 NOT_LANDED = "not_landed"
 SENT_BACK = "sent_back"
+#: Checked, but the remote's main has not taken it yet (`local-and-github-main-stay-in-sync`, FR-4):
+#: not landed, its task still approved, its reason one of `PUSH_REASONS` and git's own words.
+AWAITING_PUSH = "awaiting_push"
 #: Landing states that still wait for the queue.
-OPEN = (QUEUED, CHECKING, LANDING, HELD)
+OPEN = (QUEUED, CHECKING, LANDING, HELD, AWAITING_PUSH)
+
+#: Why a checked batch waits to be pushed (D6, D4). `REMOTE_KEEPS_MOVING`: its push was refused by
+#: the lease `main_sync.LEASE_ATTEMPTS` times in a row, so it is built again only at the timed sync.
+REMOTE_KEEPS_MOVING = "remote_keeps_moving"
+PUSH_REASONS = ("unreachable", "credentials", "protected", "rejected", REMOTE_KEEPS_MOVING)
+#: Tried again at every timed sync with no cap (D6): they heal. The others wait for Sync now.
+PUSH_RETRIED = ("unreachable", "credentials", REMOTE_KEEPS_MOVING)
+#: How a batch superseded by a lease refusal begins its `error`: what the bound counts (D4).
+LEASE_REFUSED = "lease refused:"
 
 #: Who overrode a batch's checks (as `task_transition_service.OVERRIDE_BY_*`).
 OVERRIDE_BY_HUB = "hub"
@@ -337,7 +359,7 @@ async def _process(project_id: str, *, ignore_window: bool = False) -> bool:
                 checks = project_checks.configured_checks(project, project_checks.PHASE_LANDING)
                 # A project that declares generated files lands in batches even with no checks:
                 # the batch is where a conflict only in them is rebuilt (`generated_files`).
-                batched = bool(checks) or generated_files.settings_of(project) is not None
+                gathered = bool(checks) or generated_files.settings_of(project) is not None
                 queued = list(
                     (
                         await session.execute(
@@ -354,6 +376,11 @@ async def _process(project_id: str, *, ignore_window: bool = False) -> bool:
                 on_a_pr = await _landing_on_a_pull_request(session, queued)
             if not queued:
                 return True
+            # So does one whose main is kept in sync with its remote: a batch is what is pushed
+            # before it lands (`local-and-github-main-stay-in-sync`, FR-2). With nothing to check
+            # or rebuild it waits for no gather window.
+            synced = await _syncs(project_id)
+            batched = gathered or synced
             pr_landing = next((landing for landing in queued if landing.id in on_a_pr), None)
             if pr_landing is not None:
                 # A pull request build's task is pushed to its PR, never merged into main
@@ -387,9 +414,12 @@ async def _process(project_id: str, *, ignore_window: bool = False) -> bool:
                 # merge already carried to main (F1126c): the merge approval always made, one
                 # landing at a time.
                 await land_by_merge(alone.id, carried_by=carried.get(alone.id))
+                if synced:
+                    # Merged onto the local main with no batch: the sync sends it out now.
+                    await _sync(project_id, "a landing merged without a batch")
                 continue
             waited = time.time() - min(landing.order_key for landing in queued)
-            if not ignore_window and waited < BATCH_GATHER_SECONDS:
+            if gathered and not ignore_window and waited < BATCH_GATHER_SECONDS:
                 _arm_timer(project_id, BATCH_GATHER_SECONDS - waited)
                 return False
             _batch_began(project_id)
@@ -674,7 +704,7 @@ async def withdraw(session: AsyncSession, task: Task) -> None:
         await session.execute(
             select(TaskLanding).where(
                 TaskLanding.task_id == task.id,
-                TaskLanding.state.in_((QUEUED, CHECKING, HELD)),
+                TaskLanding.state.in_((QUEUED, CHECKING, HELD, AWAITING_PUSH)),
             )
         )
     ).scalars()
@@ -695,7 +725,7 @@ async def _drop_unapproved(landings: List[TaskLanding]) -> List[TaskLanding]:
                 kept.append(landing)
                 continue
             row = await session.get(TaskLanding, landing.id)
-            if row is not None and row.state in (QUEUED, CHECKING, HELD):
+            if row is not None and row.state in (QUEUED, CHECKING, HELD, AWAITING_PUSH):
                 row.state, row.reason, row.ended_at = SENT_BACK, WITHDRAWN, _now()
         await session.commit()
     return kept
@@ -1173,7 +1203,9 @@ async def _run_one_batch(
         for landing in queued:
             await land_by_merge(landing.id)
         return True
-    tip = await blocking.run(project_checks.main_tip, root, main_branch)
+    # Where main is kept in sync, the batch is built on the remote's main as a sync just fetched it,
+    # never on a local main holding commits the remote lacks (FR-1).
+    tip = await _batch_base(project_id, root, main_branch)
     if tip is None:
         for landing in queued:
             await land_by_merge(landing.id)
@@ -1430,8 +1462,8 @@ async def _requeue(landing_ids: Sequence[str]) -> None:
     async with async_session_factory() as session:
         for landing_id in landing_ids:
             landing = await session.get(TaskLanding, landing_id)
-            if landing is not None and landing.state in (CHECKING, LANDING, HELD):
-                landing.state, landing.batch_id = QUEUED, None
+            if landing is not None and landing.state in (CHECKING, LANDING, HELD, AWAITING_PUSH):
+                landing.state, landing.batch_id, landing.reason = QUEUED, None, ""
         await session.commit()
         await _announce(session, list(landing_ids))
 
@@ -2036,8 +2068,12 @@ async def _land_batch(
             project_checks.main_tip(root, main_branch),
         )
 
+    # Where main is kept in sync, *base* is the remote's main the batch was built on, and the lease
+    # of the push below is what refuses it if that moved (FR-2, FR-3); the local main may be
+    # anywhere meanwhile.
+    remote = await _sync_remote(project_id, root)
     obstacle, tip = await blocking.run(_obstacle_or_tip)
-    if tip != base:
+    if remote is None and tip != base:
         await _requeue([landing.id for landing in landings])
         await _end_batch(
             batch_id,
@@ -2082,6 +2118,10 @@ async def _land_batch(
         # The surfaces show Landing from here until the merge ends; without this they keep
         # showing Landing checks for the whole fast-forward.
         await _announce(session, [landing.id for landing in landing_set])
+    if remote is not None:
+        return await _push_and_land(
+            root, main_branch, remote, project_id, batch_id, base, landing_set, prefixes[:upto]
+        )
 
     def _fast_forward():
         moved = project_checks._git(root, "merge", "--ff-only", "-q", target)
@@ -2106,6 +2146,325 @@ async def _land_batch(
         return False
     await _record_landed(root, main_branch, batch_id, base, list(prefixes)[:upto], landing_set)
     return True
+
+
+# --- pushing before landing (`local-and-github-main-stay-in-sync`) -------------------------------
+
+
+async def _syncs(project_id: str) -> bool:
+    """Whether *project_id*'s main is kept in sync with a remote (`main_sync.enabled`): the setting
+    on, a main branch and a remote. Never raises; reads git's remote list only."""
+    from . import main_sync
+
+    try:
+        return await main_sync.enabled(project_id)
+    except Exception:  # noqa: BLE001 -- unknown: landed as before
+        logger.warning("could not tell whether %s syncs its main", project_id, exc_info=True)
+        return False
+
+
+async def _sync_remote(project_id: str, root: Path) -> Optional[str]:
+    """The remote a landing of *project_id* pushes to before it lands, or None where it does not."""
+    from . import main_sync
+
+    if not await _syncs(project_id):
+        return None
+    return await blocking.run(main_sync.project_remote, root)
+
+
+async def _sync(project_id: str, why: str) -> None:
+    from . import main_sync
+
+    await main_sync.sync(project_id, why)
+
+
+async def _batch_base(project_id: str, root: Path, main_branch: str) -> Optional[str]:
+    """What a batch is built on: the local main's tip, or, where main is kept in sync, the remote's
+    main as a sync run now fetched it (FR-1). The sync brings the remote's moves in and sends the
+    operator's commits out first, so the two are usually one commit; where they could not be made
+    equal the remote's wins. The local tip where the remote has no main yet."""
+    from . import main_sync
+
+    remote = await _sync_remote(project_id, root)
+    if remote is not None:
+        await main_sync.sync(project_id, "a landing batch is starting")
+        tip = await blocking.run(main_sync._sha, root, f"refs/remotes/{remote}/{main_branch}")
+        if tip is not None:
+            return tip
+    return await blocking.run(project_checks.main_tip, root, main_branch)
+
+
+#: The push step's answer where the remote took the commit; otherwise `main_sync.classify`'s kind.
+PUSHED = "pushed"
+
+
+@dataclass
+class _Pushed:
+    kind: str
+    said: str = ""
+    #: The local main was set to the pushed commit.
+    local_moved: bool = False
+
+
+def _push_checked(root: Path, remote: str, branch: str, base: str, target: str) -> _Pushed:
+    """The one step of a synced landing inside the serialized git lane (D2): fetch the remote's
+    main, compare it with *base*, push *target* with a lease naming *base*, and only then set the
+    local main to *target* (D4). Never forces past the lease; a remote whose main moved is a
+    `LEASE` refusal without a push. The local main is left alone where it holds commits *target*
+    does not (the operator's, committed while the batch was checked): the sync merges those."""
+    from . import main_sync as ms
+    from . import main_watch
+
+    tracking = f"refs/remotes/{remote}/{branch}"
+    fetched = ms._net(root, "fetch", "-q", remote, f"+refs/heads/{branch}:{tracking}")
+    if fetched.returncode != 0:
+        said = ms._said(fetched, "git fetch failed")
+        if "couldn't find remote ref" not in said.lower():
+            kind = ms.classify(said)
+            return _Pushed(kind if kind == ms.CREDENTIALS else ms.UNREACHABLE, said)
+        ms._git(root, "update-ref", "-d", tracking)
+    remote_tip = ms._sha(root, tracking)
+    if remote_tip is not None and remote_tip != base:
+        return _Pushed(
+            ms.LEASE,
+            f"{remote}'s {branch} moved from {base[:12]} to {remote_tip[:12]} after the batch was "
+            "built on it",
+        )
+    pushed = ms._push(root, remote, branch, target, remote_tip)
+    if pushed.returncode != 0:
+        said = ms._said(pushed, "git push failed")
+        return _Pushed(ms.classify(said), said)
+    ms._git(root, "update-ref", tracking, target)
+    local = ms._sha(root, f"refs/heads/{branch}")
+    if local == target:
+        return _Pushed(PUSHED, local_moved=True)
+    if local is not None and not ms._contains(root, local, target):
+        return _Pushed(PUSHED, f"the local {branch} holds commits the landed one does not")
+    for sha in _first_parent_commits(root, local or base, target):
+        main_watch.note_own_merge(sha)
+    failed = ms._move_local(root, branch, local, target)
+    if failed is not None:
+        return _Pushed(PUSHED, ms._said(failed, "git could not move the local main"))
+    return _Pushed(PUSHED, local_moved=True)
+
+
+async def _push_and_land(
+    root: Path,
+    main_branch: str,
+    remote: str,
+    project_id: str,
+    batch_id: str,
+    base: str,
+    landing_set: Sequence[TaskLanding],
+    prefixes: Sequence[str],
+) -> bool:
+    """Push a checked batch (its landings already `landing`) and record it landed only once the
+    remote holds it (FR-2). A lease refusal builds it again on the new tip, to be checked again
+    (FR-3), at most `main_sync.LEASE_ATTEMPTS` times in a row; any other refusal leaves it waiting
+    as `awaiting_push`, its tasks approved and sent back to nobody (FR-4, D6)."""
+    from . import main_sync
+
+    pushed = await blocking.run_serialized(
+        _push_checked, root, remote, main_branch, base, prefixes[-1]
+    )
+    if pushed.kind == PUSHED:
+        await _record_landed(root, main_branch, batch_id, base, list(prefixes), landing_set)
+        if pushed.local_moved:
+            with contextlib.suppress(Exception):
+                await main_sync.current(project_id)  # the project's sync state reads the new tips
+        else:
+            logger.info("batch %s pushed; %s, so the sync merges them", batch_id, pushed.said)
+            await _sync(project_id, "a landing was pushed past the local main")
+        return True
+    kind, said = pushed.kind, pushed.said
+    ids = [landing.id for landing in landing_set]
+    if kind == main_sync.LEASE:
+        refusals = 1 + await _lease_refusals(project_id, batch_id, [r.task_id for r in landing_set])
+        if refusals < main_sync.LEASE_ATTEMPTS:
+            await _requeue(ids)
+            await _end_batch(batch_id, "superseded", error=f"{LEASE_REFUSED} {said}: built again")
+            return False
+        kind = REMOTE_KEEPS_MOVING
+        said = f"its push was refused by the lease {refusals} times in a row; last: {said}"
+    await _await_push(project_id, batch_id, ids, kind, said)
+    return False
+
+
+async def _lease_refusals(project_id: str, batch_id: str, task_ids: Sequence[str]) -> int:
+    """How many of the project's latest batches before *batch_id*, in a row, sharing a task with
+    it, were superseded by a lease refusal (D4's bound)."""
+    async with async_session_factory() as session:
+        rows = (
+            await session.execute(
+                select(LandingBatch)
+                .where(LandingBatch.project_id == project_id, LandingBatch.id != batch_id)
+                .order_by(LandingBatch.created_at.desc(), LandingBatch.id.desc())
+                .limit(20)
+            )
+        ).scalars()
+        count = 0
+        for row in rows:
+            if (
+                row.state != "superseded"
+                or not (row.error or "").startswith(LEASE_REFUSED)
+                or not set(row.task_ids or []) & set(task_ids)
+            ):
+                break
+            count += 1
+    return count
+
+
+_PUSH_WORDS = {
+    "unreachable": "the remote cannot be reached; tried again at every timed sync",
+    "credentials": "the remote refused the credentials; tried again at every timed sync",
+    "protected": "the remote's main does not accept direct pushes (it is protected); it waits "
+    "for Sync now or the main sync setting",
+    "rejected": "the remote rejected the push; it waits for Sync now or the main sync setting",
+    REMOTE_KEEPS_MOVING: "the remote's main kept moving while it was built and checked; built "
+    "again at the next timed sync",
+}
+
+
+async def _await_push(
+    project_id: str, batch_id: str, landing_ids: Sequence[str], kind: str, said: str
+) -> None:
+    """The batch and its landings wait as `awaiting_push`, with *kind* and git's words *said* as
+    their reason, on the build (its landings) and on the project (its main sync state)."""
+    from . import main_sync
+
+    kind = kind if kind in PUSH_REASONS else "rejected"
+    reason = f"{kind}: not landed: {_PUSH_WORDS[kind]}. git said: {said}"
+    async with async_session_factory() as session:
+        for landing_id in landing_ids:
+            row = await session.get(TaskLanding, landing_id)
+            if row is not None and row.state in (CHECKING, LANDING, AWAITING_PUSH):
+                row.state, row.reason = AWAITING_PUSH, reason
+        batch = await session.get(LandingBatch, batch_id)
+        if batch is not None:
+            batch.state, batch.error = AWAITING_PUSH, reason
+            await _close_batch_run(session, batch)
+        await session.commit()
+        await _announce(session, list(landing_ids))
+    logger.info("batch %s of %s waits to be pushed: %s", batch_id, project_id, reason)
+    if kind in main_sync.STATES:
+        try:
+            state = await main_sync.current(project_id)
+            if state is not None and state.state not in (kind, main_sync.SPLIT):
+                state.state, state.reason = kind, f"landing batch {batch_id}: {reason}"
+                await main_sync._record(project_id, state, synced=False)
+        except Exception:  # noqa: BLE001 -- the landings say it already
+            logger.warning("could not show the waiting push of %s", batch_id, exc_info=True)
+
+
+def _push_kind(batch: LandingBatch) -> str:
+    return (batch.error or "").split(":", 1)[0]
+
+
+async def retry_awaiting_push(
+    project_ids: Optional[Iterable[str]] = None, *, every_reason: bool = False
+) -> int:
+    """Try again the batches waiting to be pushed: those whose reason heals (`PUSH_RETRIED`) at the
+    timed sync, and with *every_reason* (Sync now) every one (D6). A project no longer syncing
+    builds them again, to land on its local main as before. Never waits for a batch being checked:
+    its project is tried at the next sync. How many were tried."""
+    only = set(project_ids) if project_ids is not None else None
+    async with async_session_factory() as session:
+        waiting = [
+            (row.id, row.project_id, _push_kind(row))
+            for row in (
+                await session.execute(
+                    select(LandingBatch)
+                    .where(LandingBatch.state == AWAITING_PUSH)
+                    .order_by(LandingBatch.created_at, LandingBatch.id)
+                )
+            ).scalars()
+            if only is None or row.project_id in only
+        ]
+    tried = 0
+    for batch_id, project_id, kind in waiting:
+        lock = _lock(project_id)
+        if lock.locked():
+            continue
+        synced = await _syncs(project_id)
+        if synced and not every_reason and kind not in PUSH_RETRIED:
+            continue
+        try:
+            async with lock:
+                await _retry_push(batch_id, project_id, kind, synced)
+            tried += 1
+        except Exception:  # noqa: BLE001 -- still waiting; the next sync tries again
+            logger.warning("could not retry the push of batch %s", batch_id, exc_info=True)
+        kick(project_id)
+    return tried
+
+
+async def _retry_push(batch_id: str, project_id: str, kind: str, synced: bool) -> None:
+    from . import project_workspace
+
+    async with async_session_factory() as session:
+        batch = await session.get(LandingBatch, batch_id)
+        if batch is None or batch.state != AWAITING_PUSH:
+            return
+        base, prefixes = batch.base_sha, list(batch.prefixes or [])
+        order = list(batch.task_ids or [])
+        rank = {task_id: n for n, task_id in enumerate(order)}
+        landings = sorted(
+            (
+                await session.execute(
+                    select(TaskLanding).where(
+                        TaskLanding.batch_id == batch_id, TaskLanding.state == AWAITING_PUSH
+                    )
+                )
+            ).scalars(),
+            key=lambda landing: rank.get(landing.task_id, 0),
+        )
+        project = await session.get(Project, project_id)
+        main_branch = project.main_branch if project is not None else None
+        try:
+            root: Optional[Path] = (
+                await project_workspace.resolve_project_workspace(session, project_id)
+            ).root
+        except Exception:  # noqa: BLE001
+            root = None
+        await session.commit()
+    # Every landing the prefixes cover still waits, in the batch's order: what was checked.
+    whole = (
+        len(landings) == len(prefixes) and [r.task_id for r in landings] == order[: len(landings)]
+    )
+    approved = await _drop_unapproved(list(landings)) if landings else []
+    remote = await _sync_remote(project_id, root) if synced and root is not None else None
+    if (
+        remote is None
+        or kind == REMOTE_KEEPS_MOVING
+        or not main_branch
+        or not whole
+        or len(approved) != len(landings)
+    ):
+        # Built again on the main as it is now, and checked again: a remote that kept moving (once
+        # per timed sync, so the lease's bound holds), a project that stopped syncing, or a batch
+        # one of whose tasks left it.
+        await _requeue([landing.id for landing in approved])
+        error = (
+            f"{LEASE_REFUSED} built again at the timed sync"
+            if remote is not None and kind == REMOTE_KEEPS_MOVING
+            else "built again: it waited to be pushed, and what it would push has changed"
+        )
+        await _end_batch(batch_id, "superseded", error=error)
+        return
+    if root is None:
+        return
+    ids = [landing.id for landing in landings]
+    async with async_session_factory() as session:
+        for landing_id in ids:
+            row = await session.get(TaskLanding, landing_id)
+            if row is not None:
+                row.state = LANDING
+        batch = await session.get(LandingBatch, batch_id)
+        if batch is not None:
+            batch.state = "landing"
+        await session.commit()
+        await _announce(session, ids)
+    await _push_and_land(root, main_branch, remote, project_id, batch_id, base, landings, prefixes)
 
 
 def _first_parent_commits(root: Path, old: str, new: str) -> List[str]:

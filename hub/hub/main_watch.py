@@ -32,7 +32,7 @@ import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Collection, Dict, List, Optional, Set
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -59,7 +59,31 @@ def note_own_merge(sha: str) -> None:
 
 def forget() -> None:
     """Drop the in-memory state, as a restart does (tests)."""
+    global _looks
     _own_merges.clear()
+    _looks = 0
+
+
+#: Looks since the Hub started: every `main_sync.TIMED_EVERY`th one is a timed sync (D3).
+_looks = 0
+
+
+async def after_look(raised: Collection[str] = ()) -> int:
+    """After each look of the watch: the timed sync (`local-and-github-main-stay-in-sync`, D3), of
+    every project whose sync is on on every `main_sync.TIMED_EVERY`th look, and right away of each
+    project in *raised*, whose main moved in a way the Hub did not make. Returns how many synced."""
+    global _looks
+    from . import landing_queue, main_sync
+
+    _looks += 1
+    if _looks % main_sync.TIMED_EVERY == 0:
+        synced = await main_sync.timed_sync()
+        # A checked landing waiting to be pushed is tried again here (D6, FR-4).
+        await landing_queue.retry_awaiting_push()
+        return synced
+    if raised:
+        return await main_sync.timed_sync(only=raised)
+    return 0
 
 
 @dataclass

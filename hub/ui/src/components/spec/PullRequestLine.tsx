@@ -2,11 +2,10 @@ import { Button } from '@/components/ui/button'
 import { readableApiError } from '@/api/client'
 import {
   useCheckBuildPullRequest,
-  useMainAgainstGitHub,
-  useUpdateMainFromGitHub,
   type BuildPullRequest,
   type CiRead,
 } from '@/api/pullRequests'
+import { useMainSync, useSyncMainNow } from '@/api/mainSync'
 import { formatDateTime } from '@/lib/format'
 
 const CI_STATE_WORDS: Record<string, string> = {
@@ -132,40 +131,83 @@ export function PullRequestLine({
   )
 }
 
+const SYNC_WORDS: Record<string, string> = {
+  syncing: 'is syncing with',
+  behind: 'is behind',
+  ahead: 'is ahead of',
+  split: 'is split from',
+  unreachable: 'cannot reach',
+  credentials: 'cannot sign in to',
+  protected: 'is protected on',
+  rejected: 'was refused by',
+  dirty: 'has uncommitted changes against',
+}
+
+const plural = (n: number) => `${n} commit${n === 1 ? '' : 's'}`
+
 /**
- * 'main is behind GitHub' with Update (FR-11): shown where the project's local main trails
- * GitHub's after a merge. Update fast-forwards once that is safe, and says why when it is not.
+ * Where the local main stands against the remote's (`local-and-github-main-stay-in-sync`, FR-11, D8):
+ * silent while the two are equal or the project does not sync, else the state in words, for a split
+ * the commits each side lacks, the reason and the conflicting files, and Sync now. Shown on the
+ * Overview and on every running build's page; the `main_sync` event replaces the one copy they read.
  */
-export function MainBehindNotice() {
-  const { data: main, isError: mainError } = useMainAgainstGitHub()
-  const update = useUpdateMainFromGitHub()
-  const answer = update.data
-  const shown = answer ?? main
-  if (mainError && !answer) {
+export function MainSyncNotice() {
+  const { data: sync, isError } = useMainSync()
+  const syncNow = useSyncMainNow()
+  if (isError && !sync) {
     return (
-      <div className="aw-spec-message" role="status" data-testid="main-behind-github-unknown">
-        Could not compare main with GitHub.
+      <div className="aw-spec-message" role="status" data-testid="main-sync-unknown">
+        Could not read how main stands against the remote.
       </div>
     )
   }
-  if (!shown || !shown.behind) return null
-  const reason = answer?.reason ?? (shown.can_update ? null : shown.reason)
+  if (!sync || sync.state === 'equal') return null
+  const remote = sync.remote ?? 'the remote'
+  const reason = sync.reason ?? ''
+  // The Hub's reason for a split already counts both sides and names the files: say each once.
+  const counted =
+    (sync.state === 'split' || sync.state === 'ahead' || sync.state === 'behind') &&
+    !(reason.includes(`${sync.local_only} commit`) && reason.includes(`${sync.remote_only} `))
+  const files = sync.conflicting_files.filter((f) => !reason.includes(f))
   return (
-    <div className="aw-spec-message" role="status" data-testid="main-behind-github">
+    <div className="aw-spec-message" role="status" data-testid="main-sync" data-state={sync.state}>
       <span className="aw-spec-message-text">
-        {shown.branch} is behind GitHub
-        {reason ? ` · ${reason}` : ''}
+        <span data-testid="main-sync-state">
+          {sync.branch} {SYNC_WORDS[sync.state] ?? sync.state} {remote}
+        </span>
+        {counted ? (
+          <span data-testid="main-sync-counts">
+            {' · '}
+            {sync.state !== 'behind' ? `${plural(sync.local_only)} here that ${remote} lacks` : ''}
+            {sync.state === 'split' ? ', ' : ''}
+            {sync.state !== 'ahead' ? `${plural(sync.remote_only)} on ${remote} that this main lacks` : ''}
+          </span>
+        ) : null}
+        {sync.reason ? (
+          <span data-testid="main-sync-reason">
+            {' · '}
+            {sync.reason}
+          </span>
+        ) : null}
+        {files.length ? (
+          <span data-testid="main-sync-files">
+            {' · conflicts in '}
+            {files.join(', ')}
+          </span>
+        ) : null}
       </span>
       <Button
         size="xs"
         variant="ghost"
-        disabled={update.isPending}
-        onClick={() => update.mutate()}
-        data-testid="main-behind-github-update"
+        disabled={syncNow.isPending || sync.state === 'syncing'}
+        onClick={() => syncNow.mutate()}
+        data-testid="main-sync-now"
       >
-        {update.isPending ? 'Updating…' : 'Update'}
+        {syncNow.isPending ? 'Syncing…' : 'Sync now'}
       </Button>
-      {update.isError ? <span role="alert">{readableApiError(update.error, 'The Hub refused to update.')}</span> : null}
+      {syncNow.isError ? (
+        <span role="alert">{readableApiError(syncNow.error, 'The Hub could not sync.')}</span>
+      ) : null}
     </div>
   )
 }

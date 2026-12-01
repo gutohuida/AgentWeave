@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { useConfigStore } from '@/store/configStore'
 import { BuildSummary } from '@/components/builds/BuildSummary'
 import { BuildView } from '@/components/builds/BuildView'
 import {
@@ -232,5 +233,35 @@ describe('build view', () => {
     expect(needsLine(stopped)).toBe('Stopped with 1 task not done')
     // The same read with no build need says nothing waits.
     expect(needsLine({ ...stopped, build: { ...stopped.build, needs_operator: null } })).toBeNull()
+  })
+})
+
+describe('main sync on the build page', () => {
+  it('says main is split, with the commits each side lacks and the reason', async () => {
+    useConfigStore.setState({ apiKey: 'aw_live_TESTKEY', hubUrl: 'http://hub.test', selectedProjectId: 'proj-test', isConfigured: true, bootstrapState: 'ready' })
+    const client = new QueryClient()
+    client.setQueryData(['project', 'proj-test', 'mainSync'], {
+      branch: 'master',
+      remote: 'origin',
+      local: 'a1',
+      remote_tip: 'b2',
+      local_only: 1,
+      remote_only: 2,
+      state: 'split',
+      reason: 'merging them conflicts in f.txt',
+      conflicting_files: ['f.txt'],
+      last_synced_at: null,
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <BuildView read={READ} status="ready" now={NOW} address={NO_ADDRESS} onAddressChange={vi.fn()} onRetry={vi.fn()} onOpenDocument={vi.fn()} onOpenConversation={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    const notice = await screen.findByTestId('main-sync')
+    expect(notice.textContent).toContain('master is split from origin')
+    expect(notice.textContent).toContain('1 commit here that origin lacks')
+    expect(notice.textContent).toContain('2 commits on origin that this main lacks')
+    expect(notice.textContent).toContain('merging them conflicts in f.txt')
+    expect(notice.textContent?.match(/f\.txt/g)).toHaveLength(1)
   })
 })

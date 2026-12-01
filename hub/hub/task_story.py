@@ -36,6 +36,7 @@ from .db.models import (
     TaskTransition,
     TurnUsage,
 )
+from .task_workspace import TASK_BASE_FROM_REMOTE
 
 #: Tie-break for events stamped in the same instant: what caused a thing reads before the thing.
 KIND_ORDER = {
@@ -51,6 +52,7 @@ KIND_ORDER = {
     "workspace": 9,
     "review_unstaffed": 10,
     "review_staffed": 11,
+    "base_from_remote": 12,
 }
 
 #: Event-log entries about a task's checkout that the story tells (F711). Only the failure: a
@@ -64,6 +66,11 @@ _REVIEW_UNSTAFFED = "review_unstaffed"
 #: Who the Hub put on a review it staffed outside a build, and whether anybody named them
 #: (`a-hand-started-task-reaches-review-and-merge`, FR-3): a picked reviewer says nobody was declared.
 _REVIEW_STAFFED = "review_staffed"
+
+#: The task's checkout started from the remote's main, because the sync that ran for it could not
+#: make the local main and the remote's one commit (`local-and-github-main-stay-in-sync`, FR-10).
+#: Written by `agent_trigger._note_base_from_remote`.
+_BASE_FROM_REMOTE = TASK_BASE_FROM_REMOTE
 
 
 def _iso(value: Optional[datetime]) -> Optional[str]:
@@ -146,7 +153,9 @@ async def story_for(session: AsyncSession, task: Task) -> Dict[str, Any]:
         session,
         select(EventLog).where(
             EventLog.project_id == task.project_id,
-            EventLog.event_type.in_([*_WORKSPACE_EVENTS, _REVIEW_UNSTAFFED, _REVIEW_STAFFED]),
+            EventLog.event_type.in_(
+                [*_WORKSPACE_EVENTS, _REVIEW_UNSTAFFED, _REVIEW_STAFFED, _BASE_FROM_REMOTE]
+            ),
             EventLog.data["task_id"].as_string() == task.id,
         ),
     )
@@ -361,6 +370,21 @@ async def story_for(session: AsyncSession, task: Task) -> Dict[str, Any]:
                     "at": _iso(row.timestamp),
                     "reviewer": data.get("reviewer"),
                     "declared": bool(data.get("declared")),
+                    "reason": data.get("reason"),
+                }
+            )
+            continue
+        if row.event_type == _BASE_FROM_REMOTE:
+            events.append(
+                {
+                    "kind": "base_from_remote",
+                    "id": row.id,
+                    "at": _iso(row.timestamp),
+                    "remote": data.get("remote"),
+                    "branch": data.get("branch"),
+                    "local": data.get("local"),
+                    "remote_tip": data.get("remote_tip"),
+                    "state": data.get("state"),
                     "reason": data.get("reason"),
                 }
             )

@@ -38,6 +38,7 @@ from ... import (
     corpus_start,
     deletion,
     loop_history,
+    main_sync,
     project_workspace,
     pull_requests,
     readable_ids,
@@ -4301,6 +4302,8 @@ async def _build_settings(
         )
     if landing == builds.LANDING_PULL_REQUEST:
         await _refuse_pull_request_landing(session, project_id)
+    elif landing == builds.LANDING_MAIN:
+        await _refuse_direct_landing_on_protected_main(session, project_id)
     builder = (
         body.builder.strip() or None
         if body.builder is not None
@@ -4430,6 +4433,32 @@ async def _chosen_entries(
     return out["builder"], out["checker"]
 
 
+async def _refuse_direct_landing_on_protected_main(session: AsyncSession, project_id: str) -> None:
+    """A build landing directly is refused (409 `main_protected`) where the remote's main does not
+    accept direct pushes (`local-and-github-main-stay-in-sync`, FR-5): finding it at the start
+    costs nothing, finding it at the push costs the whole build. Asked only where the project syncs
+    its main -- elsewhere a direct landing pushes nothing, so no host is asked (FR-12) -- and once
+    per build start (D6). A project directory that cannot be resolved is left to the build."""
+    if not await main_sync.enabled(project_id):
+        return
+    project = await session.get(Project, project_id)
+    if project is None or not project.main_branch:
+        return
+    try:
+        root = (await project_workspace.resolve_project_workspace(session, project_id)).root
+    except project_workspace.ProjectWorkspaceError:
+        return
+    reason = await blocking.run(builds.main_protection, root, project.main_branch)
+    if reason is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": builds.MAIN_PROTECTED,
+                "message": f"a build cannot land directly on {project.main_branch}: {reason}",
+            },
+        )
+
+
 async def _refuse_pull_request_landing(session: AsyncSession, project_id: str) -> None:
     """A build landing as a pull request is refused (422) in a project whose PR landing setting is
     off (`a-build-lands-as-one-pull-request`, FR-1), and where the project directory has no GitHub
@@ -4535,6 +4564,10 @@ async def _build(
         settings = await _build_settings(
             session, project_id, document, payload, _BuildChoices(delivery_agent=delivery_agent)
         )
+    # A build starts from the shared main: one sync first, so the operator's commits are on the
+    # remote and the remote's on the local main before any of its work is cut (FR-6, FR-8, D7). A
+    # no-op, with no network call, where the project does not sync (FR-12).
+    await main_sync.before_start(project_id)
     started = _Started()
     build = builds.new_build(project_id, document.id, settings)
     try:

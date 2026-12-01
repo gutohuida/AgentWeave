@@ -46,6 +46,7 @@ from hub.db.models import (
     Loop,
     MainCheckRun,
     MainNotice,
+    MainSyncState,
     ManagerJob,
     Message,
     NeverQuarantineMark,
@@ -161,6 +162,8 @@ PROJECT_SCOPED_TABLE_NAMES = [
     "agent_job_deletions",
     "builds",
     "main_notices",
+    # The main sync's one row per project (`local-and-github-main-stay-in-sync`, D8).
+    "main_sync_state",
     # The known-failing list (`failures-already-known-are-on-a-list-not-re-argued`).
     "known_failing_tests",
     "unlisted_test_failures",
@@ -564,6 +567,7 @@ async def _seed_full_project(session, project_id: str, tag: str) -> None:
             commits=[],
         )
     )
+    session.add(MainSyncState(project_id=project_id, branch="main", remote="origin", state="equal"))
     session.add(
         TaskCheckRun(
             id=f"checkrun-{tag}",

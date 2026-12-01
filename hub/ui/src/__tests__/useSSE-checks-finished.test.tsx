@@ -12,7 +12,7 @@ function frame(type: string, data: object): string {
   return `event: ${type}\ndata: ${JSON.stringify({ project_id: 'p', ...data })}\n\n`
 }
 
-describe('task_checks_finished and main_behind_github refresh what they should', () => {
+describe('task_checks_finished and main_sync refresh what they should', () => {
   beforeEach(() => {
     __resetSSEStateForTest()
     useConfigStore.setState({
@@ -37,17 +37,18 @@ describe('task_checks_finished and main_behind_github refresh what they should',
     __resetSSEStateForTest()
   })
 
-  it('checks finishing refetches that task\'s checks, and main_behind_github refetches the notice', async () => {
+  it('checks finishing refetches that task\'s checks, and main_sync refetches the notice', async () => {
     let checks = 0
     let notice = 0
     function Probe() {
       useSSE()
       useQuery({ queryKey: ['project', 'p', 'task', 't1', 'checks'], queryFn: async () => ++checks, staleTime: Infinity })
-      useQuery({ queryKey: ['project', 'p', 'mainAgainstGitHub'], queryFn: async () => ++notice, staleTime: Infinity })
+      useQuery({ queryKey: ['project', 'p', 'mainSync'], queryFn: async () => ++notice, staleTime: Infinity })
       return null
     }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider client={client}>
         <Probe />
       </QueryClientProvider>,
     )
@@ -60,10 +61,12 @@ describe('task_checks_finished and main_behind_github refresh what they should',
     expect(checks).toBe(2)
     expect(notice).toBe(1)
     await act(async () => {
-      push(frame('main_behind_github', {}))
+      push(frame('main_sync', { state: 'split' }))
       await new Promise((r) => setTimeout(r, GATHER_SPACING_MS + 100))
     })
-    expect(notice).toBe(2)
+    // The event replaces the copy in place; it does not refetch it.
+    expect(notice).toBe(1)
+    expect(client.getQueryData(['project', 'p', 'mainSync'])).toMatchObject({ state: 'split' })
     expect(checks).toBe(2)
   })
 })

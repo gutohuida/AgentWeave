@@ -52,6 +52,7 @@ import {
   type OverviewScreenProps,
 } from "./overviewLiveModel";
 import { OverviewTabs } from "./OverviewTabs";
+import { MainSyncNotice } from "@/components/spec/PullRequestLine";
 import { ProjectSetupList } from "./ProjectSetupList";
 import { QuarantineList } from "./QuarantineList";
 import { useNeedRows } from "./useNeedRows";
@@ -124,6 +125,7 @@ function LiveOverview({
     <div className="aw-ov-live" data-slot="overview-live">
       <div className="aw-ov-live-head">
         <ProjectSetupList place="overview" />
+        <MainSyncNotice />
         <OverviewTabs projectId={projectId} active={active} onOpen={choose} />
       </div>
       <div

@@ -59,7 +59,7 @@ from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from . import traces
+from . import main_sync, traces
 
 if TYPE_CHECKING:
     from . import generated_files
@@ -179,9 +179,15 @@ def readiness_problem(root: Path) -> Optional[Problem]:
 GH_ALLOWED = frozenset({("pr", "create"), ("pr", "edit"), ("pr", "ready"), ("pr", "view")})
 
 #: The only `gh api` calls the Hub makes: a GET, with no other argument, of a branch or of the rules
-#: that apply to it, to learn its required status checks (`required_checks`). Anything naming
-#: branch protection itself is refused, even as a read.
+#: that apply to it, to learn its required status checks (`required_checks`). Anything else naming
+#: branch protection is refused, even as a read.
 _API_READ = re.compile(r"^repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:rules/)?branches/[^\s?#]+$")
+#: ... and a GET of one branch's classic protection, nothing below it, to learn whether it requires
+#: pull requests (`builds.main_protection`, `local-and-github-main-stay-in-sync` FR-5): a read,
+#: which the Hub's promise never to change protection (FR-12) leaves open.
+_PROTECTION_READ = re.compile(
+    r"^repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/branches/(?P<branch>[^\s?#]+)/protection$"
+)
 #: ... and a GET of the check runs or the combined status of one commit (a SHA, or a branch for its
 #: latest commit), to read CI's result there (`commit_checks`), one page of 100 at a time (F1146).
 _COMMIT_READ = re.compile(
@@ -216,6 +222,9 @@ def check_gh_call(args: Sequence[str]) -> None:
         path = str(args[1])
         readable = _API_READ.match(path) or _COMMIT_READ.match(path)
         if readable and "protection" not in path.lower().split("/"):
+            return
+        guarded = _PROTECTION_READ.match(path)
+        if guarded and "protection" not in guarded.group("branch").lower().split("/"):
             return
         raise RefusedGitHubCallError(f"the Hub never runs `gh api {path}`")
     if words not in GH_ALLOWED:
@@ -1738,45 +1747,10 @@ async def notice_at_startup() -> int:
     return len(projects)
 
 
-# --- the local main after a merge (FR-11) --------------------------------------------------------
+# --- the local main after a merge (FR-11): the main sync's (`main_sync`) --------------------------
 
-
-@dataclass
-class MainState:
-    """The project's local main against GitHub's, as last fetched."""
-
-    branch: str = ""
-    local: Optional[str] = None
-    github: Optional[str] = None
-    #: GitHub's main holds commits the local main does not.
-    behind: bool = False
-    #: Moved forward by this call.
-    updated: bool = False
-    #: Why it cannot be brought forward now, where it is behind; empty where it can.
-    reason: str = ""
-
-    def view(self) -> Dict[str, Any]:
-        return {
-            "branch": self.branch,
-            "local": self.local,
-            "github": self.github,
-            "behind": self.behind,
-            "updated": self.updated,
-            "can_update": self.behind and not self.reason,
-            "reason": self.reason or None,
-        }
-
-
-def _checked_out_at(root: Path, branch: str) -> Optional[Path]:
-    """The worktree that has *branch* checked out, or None."""
-    listed = _git(root, "worktree", "list", "--porcelain")
-    path: Optional[str] = None
-    for line in (listed.stdout or "").splitlines():
-        if line.startswith("worktree "):
-            path = line[len("worktree ") :].strip()
-        elif line.strip() == f"branch refs/heads/{branch}" and path:
-            return Path(path)
-    return None
+#: The old name of what `main_state` answers.
+MainState = main_sync.SyncState
 
 
 def main_state(
@@ -1787,123 +1761,22 @@ def main_state(
     *,
     fetch: bool = False,
     move: bool = False,
-) -> MainState:
-    """Where the local main stands against GitHub's: fetched first where *fetch*, and moved to it
-    where *move* and that is safe -- a fast-forward, onto a main that is not checked out with
-    uncommitted changes. Never touches a checkout holding changes. Blocking."""
-    from .task_integration import has_uncommitted_changes
-
-    out = MainState(branch=main_branch)
-    local_ref, tracking = f"refs/heads/{main_branch}", f"refs/remotes/{remote}/{main_branch}"
-    if fetch:
-        fetched = _net(root, "fetch", "-q", remote, f"+{local_ref}:{tracking}")
-        if fetched.returncode != 0:
-            said = (fetched.stderr or fetched.stdout or "").strip()[:1500] or "git fetch failed"
-            out.reason = f"could not fetch {main_branch} from {remote}: {said}"
-    out.local, out.github = _sha(root, local_ref), _sha(root, tracking)
-    if out.github is None or out.local == out.github:
-        return out
-    if out.local is not None and _contains(root, out.github, out.local):
-        return out  # ahead of GitHub, not behind
-    out.behind = True
-    if out.reason:
-        return out
-    if out.local is None:
-        out.reason = f"there is no local {main_branch} to bring forward"
-        return out
-    if not _contains(root, out.local, out.github):
-        out.reason = (
-            f"the local {main_branch} has commits GitHub's {main_branch} does not, so it cannot "
-            f"be fast-forwarded: merge {remote}/{main_branch} into it yourself"
-        )
-        return out
-    checkout = _checked_out_at(root, main_branch)
-    if checkout is not None:
-        same = checkout.resolve() == root.resolve()
-        if has_uncommitted_changes(checkout, hub_written if same else ()):
-            out.reason = (
-                f"{main_branch} is checked out at {checkout} with uncommitted changes: commit or "
-                "stash them, then Update. The Hub never touches a checkout holding your changes"
-            )
-            return out
-    if not move:
-        return out
-    if checkout is None:
-        moved = _git(root, "update-ref", local_ref, out.github, out.local)
-    else:
-        moved = _git(checkout, "merge", "--ff-only", "-q", out.github)
-    if moved.returncode != 0:
-        said = ((moved.stderr or "") + (moved.stdout or "")).strip()[:1500] or "it refused"
-        out.reason = f"git could not fast-forward {main_branch}: {said}"
-        return out
-    out.local, out.behind, out.updated = out.github, False, True
-    return out
+) -> "main_sync.SyncState":
+    """Where the local main stands against the remote's (`main_sync.sync_once`): fetched first
+    where *fetch*, and brought in, sent out or merged where *move*. Blocking."""
+    return main_sync.sync_once(root, remote, main_branch, hub_written, fetch=fetch, move=move)
 
 
-async def _main_inputs(project_id: str) -> Optional[Tuple[Path, str, str, List[str]]]:
-    """`(root, GitHub remote, main branch, Hub-written files)`, or None where there is no GitHub
-    main to compare with here (PR landing off, no main branch, no directory, no GitHub remote)."""
-    from . import blocking, landing_queue, project_workspace
-    from .db.engine import async_session_factory
-    from .db.models import Project
-
-    async with async_session_factory() as session:
-        project = await session.get(Project, project_id)
-        if project is None or not project.pr_landing or not project.main_branch:
-            return None
-        main_branch = project.main_branch
-        try:
-            root = (await project_workspace.resolve_project_workspace(session, project_id)).root
-        except Exception:  # noqa: BLE001
-            return None
-        written = sorted(await landing_queue._hub_written(session, project_id))
-        await session.commit()
-    remote = await blocking.run(github_remote, root)
-    if remote is None:
-        return None
-    return root, remote, main_branch, written
+async def bring_main_forward(project_id: str) -> Optional["main_sync.SyncState"]:
+    """A sync of the project's main (`main_sync.sync`): after a PR is found merged, and Update.
+    None where the project does no sync (`main_sync` off, no main branch, or no remote)."""
+    return await main_sync.sync(project_id, "a pull request merged")
 
 
-async def bring_main_forward(project_id: str) -> Optional[MainState]:
-    """Fetch GitHub's main and fast-forward the local main to it when that is safe (FR-11): after a
-    PR is found merged, and the Update button. Where it is not safe the answer says why, and the
-    project shows that main is behind GitHub. None where PR landing does not apply."""
-    from . import blocking, landing_queue
-
-    inputs = await _main_inputs(project_id)
-    if inputs is None:
-        return None
-    root, remote, main_branch, written = inputs
-    # Serialized with worktree creation and merges, which also move branches in this repository.
-    state = await blocking.run_serialized(
-        lambda: main_state(root, remote, main_branch, written, fetch=True, move=True)
-    )
-    if state.updated:
-        await landing_queue._refresh_reachability(project_id, root)
-    if state.updated or state.behind:
-        await _broadcast_main(project_id, state)
-    return state
-
-
-async def main_behind(project_id: str) -> Optional[MainState]:
-    """Whether the local main is behind GitHub's as last fetched, and whether Update could bring it
-    forward now; neither fetches nor moves anything. None where PR landing does not apply."""
-    from . import blocking
-
-    inputs = await _main_inputs(project_id)
-    if inputs is None:
-        return None
-    root, remote, main_branch, written = inputs
-    return await blocking.run(lambda: main_state(root, remote, main_branch, written))
-
-
-async def _broadcast_main(project_id: str, state: MainState) -> None:
-    from .sse import sse_manager
-
-    try:
-        await sse_manager.broadcast(project_id, "main_behind_github", state.view())
-    except Exception:  # noqa: BLE001
-        logger.debug("main broadcast failed", exc_info=True)
+async def main_behind(project_id: str) -> Optional["main_sync.SyncState"]:
+    """Where the project's main stands as last fetched, with no fetch and no move
+    (`main_sync.current`). None where the project does no sync."""
+    return await main_sync.current(project_id)
 
 
 # --- CI on the PR's head: recorded, asked for while pending, acted on (FR-4, FR-5, FR-11) --------

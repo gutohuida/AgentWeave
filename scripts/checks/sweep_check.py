@@ -85,6 +85,7 @@ HUB_BUNDLE = "hub/hub/static/"
 #: test missing here has an unknown mapping, so any change runs the full sweep.
 SCOPES: dict[str, tuple[str, ...]] = {
     "hub/tests/test_a_refused_review_leaves_nothing_behind.py": (),
+    "hub/tests/test_a_tasks_whole_story_is_in_its_drawer.py": ("hub/ui/src/__tests__/",),
     "hub/tests/test_agent_facing_text.py": (),
     "hub/tests/test_an_event_is_announced_after_commit.py": (),
     "hub/tests/test_charters_api.py": (),

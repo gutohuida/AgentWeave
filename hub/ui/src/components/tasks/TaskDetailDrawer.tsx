@@ -33,6 +33,7 @@ import { TaskLanding } from '@/components/tasks/TaskLanding'
 import { PullRequestLine } from '@/components/spec/PullRequestLine'
 import { gateBodyOf, overrideOffered, type GateBody } from '@/components/tasks/gateRefusal'
 import { TaskIntegrationNote } from '@/components/tasks/TaskIntegrationNote'
+import { TaskBaseNote } from '@/components/tasks/TaskBaseNote'
 import { TaskStallNotice } from '@/components/stalls/TaskStallNotice'
 import { TaskStory } from '@/components/tasks/TaskStory'
 import { TaskWorkView } from '@/components/tasks/TaskViews'
@@ -663,6 +664,8 @@ export function TaskDetailDrawer({ task, onClose, onOpenRequirement, initialView
         {/* Where the failure is read is where it is acted on (F823): the card behind this panel
             carried the only Try again. Above both views, so Story and Details offer it alike. */}
         <TaskIntegrationNote taskId={task.id} status={task.status} />
+        {/* FR-10: a checkout cut from the remote's main because main is split says so, in every view. */}
+        <TaskBaseNote events={story.data?.events} />
         {/* A stall on this task is said here with its remedies, so its Needs you row lands on it. */}
         {task.status !== 'approved' && task.status !== 'rejected' ? (
           <TaskStallNotice taskId={task.id} taskRef={task.readable_id} />

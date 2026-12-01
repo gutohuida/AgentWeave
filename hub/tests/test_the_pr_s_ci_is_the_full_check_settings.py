@@ -217,6 +217,8 @@ def test_required_checks_are_read_from_the_branch_and_its_rules(tmp_path, monkey
         ["api", BRANCH_READ],
         ["api", RULES_READ],
         ["api", "repos/o/r/branches/feature/x"],
+        ["api", "repos/o/r/branches/main/protection"],
+        ["api", "repos/o/r/branches/feature/x/protection"],
     ],
 )
 def test_the_only_gh_api_calls_are_reads_of_a_branch_and_its_rules(call):
@@ -226,8 +228,11 @@ def test_the_only_gh_api_calls_are_reads_of_a_branch_and_its_rules(call):
 @pytest.mark.parametrize(
     "call",
     [
-        ["api", "repos/o/r/branches/main/protection"],
         ["api", "repos/o/r/branches/main/protection/required_status_checks"],
+        ["api", "repos/o/r/branches/main/protection/required_pull_request_reviews"],
+        ["api", "repos/o/r/branches/protection/protection"],
+        ["api", "repos/o/r/branches/main/protection", "-X", "PUT"],
+        ["api", "repos/o/r/branches/main/protection?x=1"],
         ["api", BRANCH_READ, "-X", "PATCH"],
         ["api", BRANCH_READ, "--jq", ".name"],
         ["api", "repos/o/r/pulls/1/merge"],

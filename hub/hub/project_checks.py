@@ -2718,18 +2718,25 @@ async def watch_main_once() -> None:
                 bool(configured_checks(project, PHASE_REVIEW)),
                 project.main_tip_seen,
             )
+    raised: Set[str] = set()
     for project_id, (tip, root, has_checks, seen) in looks.items():
         if tip is None or root is None:
             continue
         if seen != tip:
             try:
-                await main_watch.observe(project_id, tip, root)
+                if await main_watch.observe(project_id, tip, root) is not None:
+                    raised.add(project_id)
             except Exception:  # noqa: BLE001 -- the next look tries again
                 logger.warning("could not account for main moving in %s", project_id, exc_info=True)
             # A batch held over failures main shared may pass on the new tip (F1126b).
             landing_queue.kick(project_id)
         if has_checks and _seen_tips.get(project_id) != tip:
             await _refresh_logged(project_id)
+    # The timed sync rides the watch (`local-and-github-main-stay-in-sync`, D3).
+    try:
+        await main_watch.after_look(raised)
+    except Exception:  # noqa: BLE001 -- the next look tries again
+        logger.warning("could not run the timed main sync", exc_info=True)
 
 
 async def watch_main_forever() -> None:

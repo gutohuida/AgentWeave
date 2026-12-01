@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BuildPlanDialog } from '@/components/spec/BuildPlanDialog'
-import { MainBehindNotice, PullRequestLine } from '@/components/spec/PullRequestLine'
+import { MainSyncNotice, PullRequestLine } from '@/components/spec/PullRequestLine'
 import { useConfigStore } from '@/store/configStore'
 
 const posts: string[] = []
@@ -19,10 +19,10 @@ vi.mock('@/api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/client')>()
   return {
     ...actual,
-    getJson: vi.fn(async () => ({ main })),
+    getJson: vi.fn(async () => ({ sync: main })),
     postJson: vi.fn(async (path: string) => {
       posts.push(path)
-      if (path.endsWith('/main/update')) return { main: { ...main, behind: true, reason: 'main is checked out with uncommitted changes' } }
+      if (path.endsWith('/main/sync')) return { sync: { ...main, state: 'behind', reason: 'main is checked out with uncommitted changes' } }
       return { pull_request: null, main }
     }),
   }
@@ -158,21 +158,51 @@ describe('CI on the build card (the-pr-s-ci-is-the-full-check, FR-9)', () => {
   })
 })
 
-describe('main behind GitHub', () => {
-  it('is silent while main is not behind', async () => {
-    main = { branch: 'master', behind: false, can_update: false, reason: null }
-    wrap(<MainBehindNotice />)
+const base = {
+  branch: 'master',
+  remote: 'origin',
+  local: 'a1',
+  remote_tip: 'b2',
+  local_only: 0,
+  remote_only: 0,
+  reason: null,
+  conflicting_files: [],
+  last_synced_at: null,
+}
+
+describe('main against the remote', () => {
+  it('is silent while main is equal', async () => {
+    main = { ...base, state: 'equal' }
+    wrap(<MainSyncNotice />)
     await new Promise((r) => setTimeout(r, 20))
-    expect(screen.queryByTestId('main-behind-github')).toBeNull()
+    expect(screen.queryByTestId('main-sync')).toBeNull()
   })
 
-  it('shows the notice, and Update says why it cannot yet', async () => {
-    main = { branch: 'master', behind: true, can_update: false, reason: 'master is checked out with uncommitted changes' }
-    wrap(<MainBehindNotice />)
-    const notice = await screen.findByTestId('main-behind-github')
-    expect(notice.textContent).toContain('master is behind GitHub')
-    expect(notice.textContent).toContain('uncommitted changes')
-    await userEvent.click(screen.getByTestId('main-behind-github-update'))
-    await waitFor(() => expect(posts[0]).toContain('/main/update'))
+  it('says main is split, with the commits each side lacks and the reason', async () => {
+    main = {
+      ...base,
+      state: 'split',
+      local_only: 2,
+      remote_only: 1,
+      reason: 'the two mains conflict',
+      conflicting_files: ['a.txt'],
+    }
+    wrap(<MainSyncNotice />)
+    const notice = await screen.findByTestId('main-sync')
+    expect(notice.textContent).toContain('master is split from origin')
+    expect(notice.textContent).toContain('2 commits here that origin lacks')
+    expect(notice.textContent).toContain('1 commit on origin that this main lacks')
+    expect(notice.textContent).toContain('the two mains conflict')
+    expect(notice.textContent).toContain('a.txt')
+  })
+
+  it('shows no commit counts for a remote it cannot reach, and Sync now posts', async () => {
+    main = { ...base, state: 'unreachable', reason: 'could not resolve host' }
+    wrap(<MainSyncNotice />)
+    const notice = await screen.findByTestId('main-sync')
+    expect(notice.textContent).toContain('cannot reach origin')
+    expect(screen.queryByTestId('main-sync-counts')).toBeNull()
+    await userEvent.click(screen.getByTestId('main-sync-now'))
+    await waitFor(() => expect(posts[0]).toContain('/main/sync'))
   })
 })

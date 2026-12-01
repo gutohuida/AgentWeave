@@ -151,6 +151,9 @@ export interface ProjectSettings {
   generated_files?: GeneratedFiles | null
   /** Whether a build may land as one GitHub pull request; off until turned on. */
   pr_landing?: boolean
+  /** Keep the local main and the remote's in step (`local-and-github-main-stay-in-sync`); follows
+   *  PR landing until the operator sets it. */
+  main_sync?: boolean
   /** With PR landing on, one commit holding the whole build rather than one per task. */
   pr_single_commit?: boolean
   /** The PR's own CI is the full check: a PR build pushes without landing-phase checks locally
