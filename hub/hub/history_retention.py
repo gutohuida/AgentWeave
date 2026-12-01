@@ -845,9 +845,21 @@ class _Removal:
         """Open the archive and bring the kind's table into step with the live one (FR-7)."""
         assert self.opener is not None
         revision = await _revision(conn)
+        indexes = [
+            str(r[0])
+            for r in (
+                await conn.exec_driver_sql(
+                    "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? "
+                    "AND sql IS NOT NULL ORDER BY name",
+                    (self.spec.table,),
+                )
+            ).fetchall()
+        ]
         await conn.rollback()
         self.archive = await asyncio.to_thread(self.opener)
         await asyncio.to_thread(self.archive.bring_into_step, self.spec.table, columns, revision)
+        # The live table's indexes, built on the archive's thread with no live lock held (D4).
+        await asyncio.to_thread(self.archive.bring_indexes_into_step, indexes)
 
     async def _batch(self, conn: AsyncConnection, pager: _Pager, keys: List[Any]) -> float:
         """Archive, verify and delete one batch. Returns how long it held the write lock.
