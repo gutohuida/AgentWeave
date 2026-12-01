@@ -610,18 +610,25 @@ async def open_landing(session: AsyncSession, task_id: str) -> Optional[TaskLand
 #: Why a landing ended without moving main when there was nothing there to put: the task is done.
 #: Every other `not_landed` reason is work that did not reach main (`work-is-done-when-it-has-landed-
 #: on-master-not-when-it-is-approved`, FR-1).
-def _nothing_to_land() -> Tuple[str, ...]:
+def nothing_to_land() -> Tuple[str, ...]:
     from .builds import LANDS_NOWHERE
+    from .pull_requests import NOTHING_TO_PUSH
 
     ti = task_integration
-    return (ti.NOTHING_TO_MERGE, ti.NO_TASK_BRANCH, ti.NOT_A_REPOSITORY, LANDS_NOWHERE)
+    return (
+        ti.NOTHING_TO_MERGE,
+        ti.NO_TASK_BRANCH,
+        ti.NOT_A_REPOSITORY,
+        LANDS_NOWHERE,
+        NOTHING_TO_PUSH,
+    )
 
 
 def is_done(state: Optional[str], reason: Optional[str]) -> bool:
     """Whether an approved task whose latest landing is *state* (None: it never had one) is done."""
     if state is None or state == LANDED:
         return True
-    return state == NOT_LANDED and (reason or "") in _nothing_to_land()
+    return state == NOT_LANDED and (reason or "") in nothing_to_land()
 
 
 async def _latest_landings(session: AsyncSession, *where: Any) -> Dict[str, Tuple[str, str]]:

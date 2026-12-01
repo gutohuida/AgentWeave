@@ -162,12 +162,18 @@ async def mender_land_task(
     """
     from ... import project_checks, project_workspace, task_integration
     from ...task_transition_service import (
+        IntegrationRetryRefusedError,
         ResolutionRefusedError,
         land_resolution,
+        landed_refusal,
         retry_integration,
     )
 
     task = await _task(session, actor, task_id)
+    # Landed is final, refused before the commit is read or the checks run (FR-4, FR-5).
+    refusal = await landed_refusal(session, task)
+    if refusal is not None:
+        raise IntegrationRetryRefusedError(refusal)
     if task.status != "approved":
         raise HTTPException(
             status_code=409,
