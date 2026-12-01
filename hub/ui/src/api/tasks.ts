@@ -581,6 +581,20 @@ export type StoryEvent =
       declared: boolean
       reason: string | null
     }
+  /** The task's checkout started from the remote's main, not the local one: the sync run for it
+   *  could not make the two one commit (`local-and-github-main-stay-in-sync`, FR-10). `state` is the
+   *  sync's (`split`, `protected`, `unreachable`, ...); `reason` its sentence, when it gave one. */
+  | {
+      kind: 'base_from_remote'
+      id: string
+      at: string | null
+      remote: string | null
+      branch: string | null
+      local: string | null
+      remote_tip: string | null
+      state: string | null
+      reason: string | null
+    }
 
 export interface TaskStory {
   task: { id: string; title: string; status: string }

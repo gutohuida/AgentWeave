@@ -365,3 +365,108 @@ async def test_a_land_that_finds_main_moved_says_it_did_not_land(
     )
     assert landed is False
     assert works[0] not in git(tmp_path, "rev-list", "main").stdout.split()
+
+
+@pytest.mark.asyncio
+async def test_a_synced_land_pushes_before_main_moves(
+    app, auth_headers, tmp_path, tmp_path_factory
+):
+    """Where main is kept in sync (`local-and-github-main-stay-in-sync`, D4), `_land_batch` pushes
+    the checked commit with a lease naming its base before it moves the local main: a remote that
+    moved since refuses it, the local main stays where it was, and the batch goes back to be built
+    again; on the remote's own tip it pushes, then moves main, then records it landed."""
+    from hub.db.models import LandingBatch, Project
+
+    ids, works = await tasks_under_review(tmp_path, 1, status="approved")
+    base = git(tmp_path, "rev-parse", "main").stdout.strip()
+    bare = tmp_path_factory.mktemp("remote") / "remote.git"
+    git(bare.parent, "init", "-q", "--bare", str(bare))
+    git(tmp_path, "remote", "add", "origin", str(bare))
+    git(tmp_path, "push", "-q", "origin", "main")
+    async with async_session_factory() as session:
+        (await session.get(Project, "proj-test")).main_sync = True
+        task = await session.get(Task, ids[0])
+        targets = await landing_queue.resolve_targets(session, task)
+        row = landing_queue.stage(
+            session, task, actor_kind="operator", actor="operator", kind="approval", targets=targets
+        )
+        row.state, row.batch_id = "checking", "lbat-sync"
+        session.add(
+            LandingBatch(
+                id="lbat-sync",
+                project_id="proj-test",
+                base_sha=base,
+                state="checking",
+                task_ids=[ids[0]],
+                prefixes=[works[0]],
+                results=[],
+                narrowing=[],
+            )
+        )
+        await session.commit()
+        landing = row
+    # The checked commit, merged onto the base with plumbing as a batch makes it.
+    tree = git(tmp_path, "merge-tree", "--write-tree", base, works[0]).stdout.split()[0]
+    checked = git(
+        tmp_path, "commit-tree", tree, "-p", base, "-p", works[0], "-m", "batch"
+    ).stdout.strip()
+
+    # The remote's main moved after the batch was built on it: the lease refuses the push.
+    other = tmp_path_factory.mktemp("other") / "clone"
+    git(other.parent, "clone", "-q", "-b", "main", str(bare), str(other))
+    git(
+        other,
+        "-c",
+        "user.name=x",
+        "-c",
+        "user.email=x@x",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "pr",
+    )
+    git(other, "push", "-q", "origin", "main")
+    moved = git(other, "rev-parse", "HEAD").stdout.strip()
+    landed = await landing_queue._land_batch(
+        tmp_path, "main", "lbat-sync", base, [landing], [checked], 1, landing_queue.Chain(), None
+    )
+    assert landed is False
+    assert git(tmp_path, "rev-parse", "main").stdout.strip() == base, "main moved before a push"
+    assert git(bare, "rev-parse", "main").stdout.strip() == moved, "the push forced past the lease"
+    async with async_session_factory() as session:
+        batch = await session.get(LandingBatch, "lbat-sync")
+        assert batch.state == "superseded"
+        assert batch.error.startswith(landing_queue.LEASE_REFUSED)
+        assert (await session.get(models.TaskLanding, landing.id)).state == "queued"
+
+    # On the remote's own tip it is pushed first, and only then is main moved and the task landed.
+    git(tmp_path, "fetch", "-q", "origin")
+    tree = git(tmp_path, "merge-tree", "--write-tree", moved, works[0]).stdout.split()[0]
+    checked = git(
+        tmp_path, "commit-tree", tree, "-p", moved, "-p", works[0], "-m", "batch"
+    ).stdout.strip()
+    async with async_session_factory() as session:
+        row = await session.get(models.TaskLanding, landing.id)
+        row.state, row.batch_id = "checking", "lbat-sync2"
+        session.add(
+            LandingBatch(
+                id="lbat-sync2",
+                project_id="proj-test",
+                base_sha=moved,
+                state="checking",
+                task_ids=[ids[0]],
+                prefixes=[checked],
+                results=[],
+                narrowing=[],
+            )
+        )
+        await session.commit()
+    landed = await landing_queue._land_batch(
+        tmp_path, "main", "lbat-sync2", moved, [row], [checked], 1, landing_queue.Chain(), None
+    )
+    assert landed is True
+    assert git(bare, "rev-parse", "main").stdout.strip() == checked
+    assert git(tmp_path, "rev-parse", "main").stdout.strip() == checked
+    async with async_session_factory() as session:
+        assert (await session.get(models.TaskLanding, landing.id)).state == "landed"

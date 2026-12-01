@@ -37,7 +37,7 @@ ALEMBIC_INI = Path(__file__).parent.parent / "hub" / "alembic.ini"
 # The revision `alembic upgrade head` must land on. Named once so the assertion and its failure
 # message cannot disagree — they did, for two head bumps, telling anyone debugging a failure to go
 # read the wrong migration.
-HEAD_REVISION = "0198"
+HEAD_REVISION = "0199"
 
 
 # ---------------------------------------------------------------------------
@@ -6369,3 +6369,47 @@ def test_migration_0198_indexes_the_poll_reads_and_restores_the_replaced_ones_on
     _upgrade_to(db_url, "0198")
     assert added <= indexes()
     assert not replaced & indexes()
+
+
+def test_migration_0199_sets_main_sync_from_pr_landing(tmp_path) -> None:
+    """`local-and-github-main-stay-in-sync` D9 (LRMSS-2): after the migration the sync is on exactly
+    where PR landing was on, and nobody has set it themselves; a new project starts with it off.
+    The downgrade drops what it added."""
+    path = tmp_path / "main_sync.db"
+    db_url = f"sqlite+aiosqlite:///{path}"
+    _run(_create_all_at(db_url))
+    with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE main_sync_state")
+        conn.execute("ALTER TABLE projects DROP COLUMN main_sync")
+        conn.execute("ALTER TABLE projects DROP COLUMN main_sync_set_by_operator")
+        conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+        conn.execute("INSERT INTO alembic_version (version_num) VALUES ('0198')")
+        conn.execute("PRAGMA foreign_keys=OFF")
+        for project_id, pr_landing in (("p-pr", 1), ("p-direct", 0)):
+            conn.execute(
+                "INSERT INTO projects (id, name, created_at, pr_landing) "
+                "VALUES (?, ?, '2026-01-01T00:00:00Z', ?)",
+                (project_id, project_id, pr_landing),
+            )
+        conn.commit()
+    _upgrade_to(db_url, "0199")
+    with sqlite3.connect(path) as conn:
+        rows = {
+            row[0]: (row[1], row[2])
+            for row in conn.execute("SELECT id, main_sync, main_sync_set_by_operator FROM projects")
+        }
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        conn.execute(
+            "INSERT INTO projects (id, name, created_at) VALUES ('p-new', 'n', '2026-01-01')"
+        )
+        new = conn.execute("SELECT main_sync FROM projects WHERE id = 'p-new'").fetchone()
+        conn.commit()
+    assert rows == {"p-pr": (1, 0), "p-direct": (0, 0)}
+    assert "main_sync_state" in tables
+    assert new == (0,)
+    _downgrade_to(db_url, "0198")
+    with sqlite3.connect(path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(projects)")}
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    assert not {"main_sync", "main_sync_set_by_operator"} & columns
+    assert "main_sync_state" not in tables

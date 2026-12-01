@@ -441,6 +441,37 @@ def work_dir_in_hub_directory(root: Path, resolved: Path) -> bool:
     return target == hub_directory or target.startswith(hub_directory + os.sep)
 
 
+#: Background writes of `task_base_from_remote` events (`_note_base_from_remote`).
+_base_notes: "set[asyncio.Task[Any]]" = set()
+
+
+def _note_base_from_remote(project_id: str, note: Dict[str, Any]) -> None:
+    """Record on the task that its checkout started from the remote's main (FR-10). In the
+    background, in a session of its own: the turn holds its own open transaction, which a second
+    writer must not wait on (as `main_sync.before_start`'s row write), and a turn rolled back after
+    its checkout exists must not lose the note."""
+
+    async def write() -> None:
+        from ...db.engine import async_session_factory
+        from ...utils import persist_event
+
+        try:
+            async with async_session_factory() as own:
+                await persist_event(own, project_id, task_workspace.TASK_BASE_FROM_REMOTE, note)
+        except Exception:  # noqa: BLE001 -- the note never stops the turn
+            logger.warning("could not record %s for %s", note.get("task_id"), project_id)
+
+    job = asyncio.get_running_loop().create_task(write())
+    _base_notes.add(job)
+    job.add_done_callback(_base_notes.discard)
+
+
+async def settle_base_notes() -> None:
+    """Wait for every `task_base_from_remote` write scheduled (tests, and shutdown)."""
+    while _base_notes:
+        await asyncio.gather(*list(_base_notes), return_exceptions=True)
+
+
 def conversation_turn_running_sentence(conversation_id: str) -> str:
     """Why a start waits on its own conversation (FR-6): one turn at a time, whatever the switch."""
     return (
@@ -1952,6 +1983,20 @@ async def _trigger_agent_directly(
             agent=agent,
             task_id=turn_workspace.task_id if takes_task else None,
         )
+        base_note: Optional[Dict[str, Any]] = None
+        if creating:
+            # A task's checkout starts from the shared main: one sync runs first, so the
+            # operator's commits are on the remote and the remote's on the local main
+            # (`local-and-github-main-stay-in-sync`, FR-6, FR-8). A no-op, with no network call,
+            # where the project does not sync (FR-12). Where the sync could not make the two one
+            # commit, the checkout starts from the remote's main as fetched instead, and the
+            # task says so (FR-10).
+            from ... import main_sync
+
+            synced = await main_sync.before_start(project_id)
+            turn_workspace, base_note = task_workspace.start_from_shared_main(
+                turn_workspace, synced
+            )
         try:
             async with (
                 workspace_preparation.preparing(
@@ -2036,6 +2081,12 @@ async def _trigger_agent_directly(
             from ... import pull_requests
 
             pull_requests.notice(project_id, "a task worktree was created")
+        if base_note is not None:
+            workspace_notes = (
+                *workspace_notes,
+                task_workspace.base_from_remote_sentence(base_note),
+            )
+            _note_base_from_remote(project_id, base_note)
         effective_work_dir = str(workspace)
         isolated_workspace = workspace if workspace != repo_root else None
         # Task 6.5. Same argument as `effective_work_dir` above: computed here, from the same

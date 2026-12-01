@@ -3,8 +3,10 @@
 The Hub asks GitHub for an open PR's state on actions, in the background, never on a timer
 (FR-9 asks-on-actions, ask-ac1); a PR found merged lands its tasks naming the merge commit, and one
 closed records them not landed and keeps the branch (FR-10 merged-or-closed, mc-ac1, mc-ac2); the
-local main is fast-forwarded to GitHub's when that is safe, and otherwise the project says it is
-behind and Update says why (FR-11 local-main, lm-ac1, lm-ac2).
+local main is brought to GitHub's when that is safe, and otherwise the project says it is behind
+and Update says why (FR-11 local-main, lm-ac1, lm-ac2). Since `local-and-github-main-stay-in-sync`
+this is the main sync's (`main_sync`), gated by `Project.main_sync` instead of PR landing, and a
+local main with its own commits is merged with the remote's and pushed rather than left diverged.
 
 Real git throughout, against a local bare repository standing in for GitHub's remote; GitHub's
 merge is made in that bare repository, and the GitHub CLI is the push tests' fake.
@@ -37,6 +39,7 @@ from .test_a_build_lands_as_one_pull_request_push import (
     _latest,
     _pr_build,
     _remote,
+    _set,
     _work,
 )
 from .test_task_integration import git
@@ -60,6 +63,8 @@ async def _pushed_build(  # noqa: F811
     repo, bare, fake, build_id = await _pr_build(
         app, auth_headers, author_headers, bind, tmp_path, monkeypatch
     )
+    # D9: the sync's default follows PR landing, which `_pr_build` sets on the row directly.
+    await _set(main_sync=True)
     tasks = await _tasks_by_key()
     await _work(repo, tasks["t1"], "alpha.py", "a = 1\n")
     await _approve(tasks["t1"])
@@ -213,9 +218,12 @@ async def test_main_checked_out_with_a_change_is_left_alone_and_shown_behind(
 
 
 @pytest.mark.asyncio
-async def test_main_not_checked_out_is_moved_by_ref_and_a_diverged_main_is_not(tmp_path):
-    """`main_state` on its own: main checked out nowhere moves by ref; one with its own commits is
-    behind but not a fast-forward, and says so."""
+async def test_main_not_checked_out_is_moved_by_ref_and_a_diverged_main_is_merged_and_pushed(
+    tmp_path,
+):
+    """`main_state` on its own: main checked out nowhere moves by ref; one with its own commits,
+    where GitHub's also moved and the two merge cleanly, is merged with it and the merge pushed
+    (`local-and-github-main-stay-in-sync`, FR-7), where it used to be left behind and diverged."""
     bare = tmp_path / "remote.git"
     git(tmp_path, "init", "-q", "--bare", str(bare))
     repo = tmp_path / "repo"
@@ -236,12 +244,17 @@ async def test_main_not_checked_out_is_moved_by_ref_and_a_diverged_main_is_not(t
 
     git(repo, "checkout", "-q", "main")
     git(repo, "commit", "-q", "--allow-empty", "-m", "local only")
+    local = git(repo, "rev-parse", "main").stdout.strip()
     git(repo, "checkout", "-q", "elsewhere")
     git(repo, "commit", "-q", "--allow-empty", "-m", "GitHub again")
     git(repo, "push", "-q", "origin", "elsewhere:main")
-    diverged = pull_requests.main_state(repo, "origin", "main", fetch=True, move=True)
-    assert diverged.behind is True and diverged.updated is False
-    assert "cannot be fast-forwarded" in diverged.reason
+    again = git(repo, "rev-parse", "HEAD").stdout.strip()
+    merged = pull_requests.main_state(repo, "origin", "main", fetch=True, move=True)
+    assert (merged.state, merged.updated, merged.behind) == ("equal", True, False)
+    tip = git(repo, "rev-parse", "main").stdout.strip()
+    assert _remote(bare, "refs/heads/main") == tip
+    parents = git(repo, "rev-list", "--parents", "-n", "1", tip).stdout.split()[1:]
+    assert parents == [local, again]
 
 
 # --- ask-ac1 -------------------------------------------------------------------------------------

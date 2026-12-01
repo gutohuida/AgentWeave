@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { Icon } from '@/components/common/Icon'
 import { quietWords } from '@/lib/quiet'
+import { MainSyncNotice } from '@/components/spec/PullRequestLine'
 import { TraceDrawerPanel } from '@/components/traces/TraceDrawer'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
@@ -186,6 +187,7 @@ function BuildViewLoaded({ read, now, address, onAddressChange, refreshError, on
   return (
     <div className="aw-bv" data-testid="build-view" data-build-id={read.build.id}>
       <BuildHeader read={read} now={now} totals={totals} stalls={stalls ?? []} stallsUnread={Boolean(stallsUnread)} refreshError={refreshError ?? null} onRetry={onRetry} onOpenDocument={onOpenDocument} onShowNeeds={() => setFilter('needs-you')} />
+      <MainSyncNotice />
 
       <section className="aw-bv-tasks" aria-label="Tasks">
         <div className="aw-bv-toolbar">

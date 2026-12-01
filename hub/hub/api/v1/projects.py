@@ -365,6 +365,10 @@ class ProjectSettings(BaseModel):
     # With PR landing on, whether the build branch carries one commit holding the whole build
     # instead of one commit per task as built (FR-7).
     pr_single_commit: bool = False
+    # Whether the Hub keeps the local main and the remote's main at one commit (`local-and-github-
+    # main-stay-in-sync`, D9): on by default exactly where PR landing is on; turning PR landing on
+    # turns it on too, unless the operator set it here themselves (`main_sync.apply_setting`).
+    main_sync: bool = False
 
     # --- The PR's CI is the full check (`the-pr-s-ci-is-the-full-check`) ---
     # With PR landing on, whether a PR build's approved tasks are pushed without the local
@@ -1161,6 +1165,11 @@ async def update_project_settings(
                 },
             )
 
+    from ... import main_sync
+
+    merged.main_sync = main_sync.apply_setting(
+        project, submitted, pr_landing_now=merged.pr_landing, main_sync_now=merged.main_sync
+    )
     settings_now = merged.model_dump()
     before = current.model_dump()
     changed = {
@@ -1260,10 +1269,47 @@ async def mark_main_notice_seen(
     return main_watch.view(notice)
 
 
-_NO_GITHUB_MAIN = (
-    "this project has no GitHub main to compare with: PR landing is off, no main branch is set, "
-    "or the project directory has no GitHub remote"
+_NO_SYNC = (
+    "this project does not sync its main: the main sync setting is off, no main branch is set, or "
+    "the project directory has no remote"
 )
+
+
+async def _sync_body(project_id: str, session: AsyncSession, *, run: bool) -> Optional[dict]:
+    from ... import main_sync
+
+    await _operator_project_row(project_id, session)
+    await session.commit()
+    state = await (main_sync.sync_now(project_id) if run else main_sync.current(project_id))
+    if run and state is not None:
+        from ... import landing_queue
+
+        # Sync now also tries every landing waiting to be pushed, whatever its reason (D6).
+        if await landing_queue.retry_awaiting_push([project_id], every_reason=True):
+            state = await main_sync.current(project_id) or state
+    return state.view() if state is not None else None
+
+
+@router.get("/{project_id}/main/sync")
+async def main_sync_state(
+    project_identity: Tuple[str, str] = Depends(get_operator_project),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Where the project's local main stands against its remote's main, as the last sync left it
+    (`local-and-github-main-stay-in-sync`, D8). Fetches nothing. `{"sync": null}` where the project
+    has no remote or the main sync setting is off."""
+    return {"sync": await _sync_body(project_identity[0], session, run=False)}
+
+
+@router.post("/{project_id}/main/sync")
+async def sync_main_now(
+    project_identity: Tuple[str, str] = Depends(get_operator_project),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Sync now: one sync (fetch, bring in, send out) of the project's main, answering where it then
+    stands; `reason` says why the two could not be made equal. `{"sync": null}` where it does not
+    apply."""
+    return {"sync": await _sync_body(project_identity[0], session, run=True)}
 
 
 @router.get("/{project_id}/main/github")
@@ -1271,16 +1317,9 @@ async def main_against_github(
     project_identity: Tuple[str, str] = Depends(get_operator_project),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Whether the project's local main is behind GitHub's as last fetched, and whether Update can
-    bring it forward now or why not (`a-build-lands-as-one-pull-request`, FR-11). Fetches nothing.
-    `{"main": null}` where PR landing does not apply."""
-    from ... import pull_requests
-
-    project_id = project_identity[0]
-    await _operator_project_row(project_id, session)
-    await session.commit()
-    state = await pull_requests.main_behind(project_id)
-    return {"main": state.view() if state is not None else None}
+    """The old name of `GET /main/sync`, kept for the app's main tile: the same body under
+    `main`."""
+    return {"main": await _sync_body(project_identity[0], session, run=False)}
 
 
 @router.post("/{project_id}/main/update")
@@ -1288,21 +1327,15 @@ async def update_main_from_github(
     project_identity: Tuple[str, str] = Depends(get_operator_project),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Update: fetch GitHub's main and fast-forward the local main to it, only when that is a
-    fast-forward and main is not checked out with uncommitted changes (FR-11). Answers where main
-    now stands; `reason` says why it was not moved. 409 `no_github_main` where it does not apply."""
-    from ... import pull_requests
-
-    project_id = project_identity[0]
-    await _operator_project_row(project_id, session)
-    await session.commit()
-    state = await pull_requests.bring_main_forward(project_id)
-    if state is None:
+    """The old name of `POST /main/sync` (Update), answering under `main`. 409 `no_github_main`
+    where the project does not sync, as before."""
+    body = await _sync_body(project_identity[0], session, run=True)
+    if body is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "no_github_main", "message": _NO_GITHUB_MAIN},
+            detail={"code": "no_github_main", "message": _NO_SYNC},
         )
-    return {"main": state.view()}
+    return {"main": body}
 
 
 async def _settle_the_scheduled_work_question(session: AsyncSession, project_id: str) -> None:

@@ -39,6 +39,7 @@ export function projectChangedSections(settings: ProjectSettings | undefined, tr
       out.add('checks')
     if (
       (settings.pr_landing ?? false) !== d.pr_landing ||
+      (settings.main_sync ?? false) !== d.main_sync ||
       (settings.pr_single_commit ?? false) !== d.pr_single_commit ||
       (settings.pr_ci_full_check ?? false) !== d.pr_ci_full_check ||
       (settings.pr_ci_check_names ?? []).length > 0 ||

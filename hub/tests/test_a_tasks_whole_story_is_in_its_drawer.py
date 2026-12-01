@@ -6,7 +6,10 @@ that reversed it, or dropped a kind, fails here (CLAUDE.md: a consumer's test us
 real order).
 """
 
+import json
+import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -449,3 +452,57 @@ async def test_a_flows_move_names_its_job_kind_as_the_details_history_does(
 
 
 assert BASE
+
+
+#: `taskStory.test.tsx` renders this event, so it is held to what the route answers. To refresh it,
+#: run the test below with AW_WRITE_ROUTE_FIXTURES=1.
+BASE_FROM_REMOTE_FIXTURE = (
+    Path(__file__).parents[1] / "ui/src/__tests__/fixtures/taskStoryBaseFromRemote.json"
+)
+
+
+@pytest.mark.asyncio
+async def test_a_checkout_started_from_the_remotes_main_is_in_the_story(
+    app, auth_headers, builder, tmp_path
+):
+    """`local-and-github-main-stay-in-sync` FR-10: where the sync could not make the two mains one
+    commit, the task's checkout starts from the remote's main "and says so on the task". The note
+    is the `task_base_from_remote` event `agent_trigger` writes; the story tells it, and another
+    task's note is not this task's."""
+    from hub.utils import persist_event
+
+    make_repo(tmp_path)
+    await make_document(app, auth_headers, builder)
+    task = await linked_task(app, auth_headers)
+    note = {
+        "task_id": task,
+        "local": "1111111111111111111111111111111111111111",
+        "remote_tip": "2222222222222222222222222222222222222222",
+        "remote": "origin",
+        "branch": "main",
+        "state": "split",
+        "reason": "the local main and origin's conflict on README.md",
+    }
+    async with async_session_factory() as session:
+        await persist_event(session, "proj-test", "task_base_from_remote", note, commit=False)
+        await persist_event(
+            session,
+            "proj-test",
+            "task_base_from_remote",
+            {**note, "task_id": "task-someone-else"},
+            commit=False,
+        )
+        await session.commit()
+
+    body = await story(app, auth_headers, task)
+
+    (event,) = [e for e in body["events"] if e["kind"] == "base_from_remote"]
+    assert event["at"] and event["id"].startswith("evt-")
+    assert {
+        k: event[k] for k in ("remote", "branch", "local", "remote_tip", "state", "reason")
+    } == {k: note[k] for k in ("remote", "branch", "local", "remote_tip", "state", "reason")}
+    # The UI fixture is this event as answered, its id and time fixed so the file is stable.
+    answered = {**event, "id": "evt-base-remote", "at": "2026-11-30T21:00:00+00:00"}
+    if os.environ.get("AW_WRITE_ROUTE_FIXTURES"):
+        BASE_FROM_REMOTE_FIXTURE.write_text(json.dumps(answered, indent=2) + "\n", encoding="utf-8")
+    assert json.loads(BASE_FROM_REMOTE_FIXTURE.read_text(encoding="utf-8")) == answered

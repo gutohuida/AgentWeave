@@ -16,10 +16,13 @@ migration recorded a level for it (an open task of a `contract`/`gate` document)
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from urllib.parse import quote
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -922,6 +925,60 @@ class Settings:
     #: pool`, FR-6), each already checked against its agent's pool.
     task_builder_entries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     task_checker_entries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
+
+#: Refused (409): a build landing directly where the remote's main does not accept direct pushes
+#: (`local-and-github-main-stay-in-sync`, FR-5).
+MAIN_PROTECTED = "main_protected"
+
+
+def main_protection(root: Path, branch: str) -> Optional[str]:
+    """Why the host does not accept direct pushes to *branch*, or None where it does or cannot say
+    (FR-5): a ruleset applying to it that requires pull requests, or classic branch protection
+    that does. Two `gh api` GETs: the rules that apply to the branch (the read
+    `pull_requests.required_checks` already makes), then the branch's classic protection, the one
+    protection read `pull_requests.check_gh_call` allows. GitHub answers that second read only to
+    a repository admin; a refused or failed read is not a refusal, and a push git refuses is
+    classified there instead (D6), as it is for a project with no GitHub remote or no `gh`.
+    Blocking: runs the CLI, so call it off the event loop."""
+    from . import pull_requests
+
+    repo = pull_requests.github_repo(root)
+    if repo is None:
+        return None
+    quoted = quote(branch, safe="/")
+    rules = _gh_json(root, f"repos/{repo}/rules/branches/{quoted}")
+    for rule in rules if isinstance(rules, list) else []:
+        if isinstance(rule, dict) and rule.get("type") == "pull_request":
+            source = rule.get("ruleset_source") or repo
+            return (
+                f"a ruleset of {source} requires a pull request for every change to {branch}, "
+                "so the Hub cannot push a direct landing there; land this build as a pull "
+                "request, or change the ruleset on GitHub"
+            )
+    protection = _gh_json(root, f"repos/{repo}/branches/{quoted}/protection")
+    if isinstance(protection, dict) and isinstance(
+        protection.get("required_pull_request_reviews"), dict
+    ):
+        return (
+            f"branch protection on {repo} requires a pull request for every change to {branch}, "
+            "so the Hub cannot push a direct landing there; land this build as a pull request, "
+            "or change the branch protection on GitHub"
+        )
+    return None
+
+
+def _gh_json(root: Path, path: str) -> Any:
+    """One `gh api` GET of *path*, parsed; None where it failed or did not answer JSON."""
+    from . import pull_requests
+
+    read = pull_requests.gh(root, "api", path)
+    if read.returncode != 0:
+        return None
+    try:
+        return json.loads(read.stdout or "null")
+    except ValueError:
+        return None
 
 
 def new_build(project_id: str, document_id: str, settings: Settings) -> Build:

@@ -17,13 +17,16 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import List, Mapping, NamedTuple, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import blocking, dependency_gate, readable_ids, task_integration, worktrees
 from .db.models import Project, Task, TaskDependency
+
+if TYPE_CHECKING:
+    from .main_sync import SyncState
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +173,52 @@ async def resolve_turn_workspace_inputs(
                 select(Task.id, Task.readable_id).where(Task.id.in_(named_ids))
             )
         },
+    )
+
+
+#: The task event saying its checkout started from the remote's main, not the local one
+#: (`local-and-github-main-stay-in-sync`, FR-10): `{"task_id", "local", "remote_tip", ...}`.
+TASK_BASE_FROM_REMOTE = "task_base_from_remote"
+
+
+def start_from_shared_main(
+    inputs: TurnWorkspace, synced: Optional["SyncState"]
+) -> Tuple[TurnWorkspace, Optional[Dict[str, Any]]]:
+    """Where a new task checkout is cut, given the sync that ran for it (FR-10, D2, D7).
+
+    No sync (the project does not sync, FR-12), or one that left the two mains one commit: the base
+    stands, since it names the local main and the remote holds the same commit. A sync that could
+    not make them equal -- split, protected, unreachable, a dirty checkout -- but knows the remote's
+    main: the checkout starts from the remote's main as fetched, which is what the work will land
+    on, and the second value is the note the task carries (`TASK_BASE_FROM_REMOTE`). Pure."""
+    from . import main_sync
+
+    if synced is None or synced.state == main_sync.EQUAL:
+        return inputs, None
+    tip = synced.remote_tip
+    if not tip or tip == synced.local:
+        return inputs, None
+    note = {
+        "task_id": inputs.task_id,
+        "local": synced.local,
+        "remote_tip": tip,
+        "remote": synced.remote,
+        "branch": synced.branch,
+        "state": synced.state,
+        "reason": synced.reason or None,
+    }
+    return inputs._replace(base=tip), note
+
+
+def base_from_remote_sentence(note: Mapping[str, Any]) -> str:
+    """What the task's turn is told when its checkout started from the remote's main (FR-10)."""
+    remote, branch = note.get("remote") or "the remote", note.get("branch") or "main"
+    local = (note.get("local") or "")[:12] or "absent"
+    why = f" ({note['reason']})" if note.get("reason") else ""
+    return (
+        f"Main is split: the local {branch} ({local}) and {remote}'s "
+        f"({str(note.get('remote_tip'))[:12]}) could not be made one commit{why}, so this "
+        f"checkout started from {remote}'s {branch} as fetched, which is what this work lands on."
     )
 
 

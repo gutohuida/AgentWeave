@@ -15,6 +15,7 @@ import { openTraces } from '@/store/tracesRequestStore'
 import { evidenceTone, statusTone } from '@/lib/storyTones'
 import { formatAiCreditAmount, formatAiCredits } from '@/components/accounting/accountingDisplay'
 import { LoadingThread } from '@/components/common/LoadingThread'
+import { baseFromRemoteDetail, baseFromRemoteHead } from '@/lib/baseFromRemote'
 
 /**
  * A task's whole story (slice task-story of the visibility roadmap): a summary that answers "is
@@ -588,6 +589,19 @@ function renderEvent(event: StoryEvent, index: number, fresh: boolean, runs: Run
           meta={<Time value={event.at} />}
         >
           {event.reason ? <div>{event.reason}</div> : null}
+        </TimelineItem>
+      )
+    case 'base_from_remote':
+      return (
+        <TimelineItem
+          key={event.id}
+          {...common}
+          tone="amber"
+          icon="call_split"
+          head={<span>{baseFromRemoteHead(event)}</span>}
+          meta={<Time value={event.at} />}
+        >
+          <div>{baseFromRemoteDetail(event)}</div>
         </TimelineItem>
       )
   }

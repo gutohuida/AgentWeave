@@ -82,7 +82,7 @@ const SSE_EVENT_TYPES = [
   'task_landing_changed',
   // A task's stage, derived by the Hub once and pushed to every open page (`task_stage_push`).
   'task_stage',
-  'main_behind_github',
+  'main_sync',
   // A turn's checkout being written, and done (`workspace_preparation`): a task's stage moves
   // into and out of "Preparing checkout".
   'workspace_preparing',
@@ -712,9 +712,11 @@ function applyInvalidation(queryClient: QueryClient, event: SSEEvent): void {
           inv(agentListFilter(pid))
           inv({ queryKey: ['projects'] })
           break
-        case 'main_behind_github':
-          inv({ queryKey: ['project', pid, 'mainAgainstGitHub'] })
+        case 'main_sync': {
+          // The event carries the whole state: the one copy every surface reads is replaced.
+          queryClient.setQueryData(['project', pid, 'mainSync'], event.data)
           break
+        }
         case 'task_stage':
           // The stage itself, the same frame on every open page at once: the build view, the board
           // and the map move together instead of each when its own read answers (TSBVD-11). The

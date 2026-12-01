@@ -542,6 +542,21 @@ function PullRequestRows({ settings, onChange }: RowsProps) {
           }
         />
         <SettingsRow
+          label="Keep main in sync with the remote"
+          description="The Hub fetches the remote's main, brings its commits in, and pushes yours, so the two stay one main. When both have moved it merges them if that is clean; otherwise it changes nothing and shows the split. It never force-pushes. Follows pull request landing until you set it here."
+          changed={(settings.main_sync ?? false) !== PROJECT_DEFAULTS.main_sync}
+          origin={{ kind: 'changed', other: 'Off' }}
+          onReset={() => onChange({ main_sync: false }, 'Main is no longer synced')}
+          control={
+            <Switch
+              aria-label="Keep main in sync with the remote"
+              data-testid="project-main-sync"
+              checked={settings.main_sync ?? false}
+              onCheckedChange={(v) => onChange({ main_sync: v }, v ? 'Main is kept in sync' : 'Main is no longer synced')}
+            />
+          }
+        />
+        <SettingsRow
           label="One commit per build"
           description="With pull request landing on, the build branch carries a single commit holding the whole build instead of one commit per task. A push replaces it only if nobody else has pushed to the branch."
           changed={(settings.pr_single_commit ?? false) !== PROJECT_DEFAULTS.pr_single_commit}

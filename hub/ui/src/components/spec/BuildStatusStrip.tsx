@@ -4,7 +4,7 @@ import { readableApiError } from '@/api/client'
 import { useStopBuild, useUpdateBuild, type SpecBuild } from '@/api/spec'
 import { formatDateTime } from '@/lib/format'
 import { useCheckBuildPullRequest } from '@/api/pullRequests'
-import { MainBehindNotice, PullRequestLine } from '@/components/spec/PullRequestLine'
+import { MainSyncNotice, PullRequestLine } from '@/components/spec/PullRequestLine'
 
 const DRIVER_LABEL: Record<SpecBuild['driver'], string> = {
   flow: 'the flow',
@@ -140,7 +140,7 @@ export function BuildStatusStrip({ build }: { build: SpecBuild }) {
         <PullRequestLine pullRequest={build.pull_request} buildId={build.id} />
       </div>
     ) : null}
-    <MainBehindNotice />
+    <MainSyncNotice />
     </>
   )
 }

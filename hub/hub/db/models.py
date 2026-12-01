@@ -124,6 +124,16 @@ class Project(Base):
     pr_landing: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", nullable=False
     )
+    # Whether the Hub keeps the local main and the remote's main at one commit (`local-and-github-
+    # main-stay-in-sync`, D9, migration 0199): fetch, bring in, send out (`main_sync`). Migrated to
+    # `pr_landing`'s value; turning PR landing on later turns it on too, unless the operator set it
+    # themselves (`main_sync_set_by_operator`). Off for a new project.
+    main_sync: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
+    main_sync_set_by_operator: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
     # With PR landing on, whether the build branch on GitHub carries one commit holding the whole
     # build instead of one commit per task as built (FR-7).
     pr_single_commit: Mapped[bool] = mapped_column(
@@ -3631,6 +3641,31 @@ class TaskIntegration(Base):
         Index("ix_task_integrations_task", "task_id", "created_at"),
         Index("ix_task_integrations_project", "project_id", "created_at"),
     )
+
+
+class MainSyncState(Base):
+    """Where the project's local main stands against its remote's main, as the last sync left it
+    (`local-and-github-main-stay-in-sync`, D8, migration 0199): one row per project, written by
+    every sync (the timer, the pre-task sync, a landing, Sync now) and read by every surface.
+
+    `state` is one of `main_sync.STATES`; `local_only` and `remote_only` count the commits each side
+    holds that the other lacks; `conflicting_files` names the files a split's merge conflicts on.
+    """
+
+    __tablename__ = "main_sync_state"
+
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), primary_key=True)
+    branch: Mapped[str] = mapped_column(String(255), nullable=False)
+    remote: Mapped[str] = mapped_column(String(255), nullable=False)
+    local_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    remote_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    local_only: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    remote_only: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    conflicting_files: Mapped[Any] = mapped_column(JSON, nullable=False, default=list)
+    last_synced_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
 
 
 class MainNotice(Base):
