@@ -161,6 +161,8 @@ class CopilotAcpTransport(RpcTransport):
     instruction_channel = "session/set_config_option agent"
     # `usage_update.size` (slice 1 D13, VERIFIED-LOCAL).
     context_window_source = "reported"
+    # Its sessions are stored as `copilot`, the identity of a runner on ACP (D2).
+    session_cli = "copilot"
 
     def posture_for(self, permission_mode: Optional[str]) -> Optional[str]:
         """D8's posture table. `run_turn` applies it itself, with the run's `yolo` (an unset mode
@@ -284,7 +286,13 @@ class CopilotAdapter(RunnerAdapter):
         # above, set here only from the runner's validated `provider_config`.
         return copilot_provider_env(filtered, config.get("provider_config"), config.get("model"))
 
-    def transport(self, flags: Optional[Sequence[str]]) -> StreamTransport | RpcTransport:
+    def transport(
+        self, flags: Optional[Sequence[str]], transport: Optional[str] = None
+    ) -> StreamTransport | RpcTransport:
+        # Every value is ACP until the SDK transport exists (task `sdk-transport` registers it for
+        # `transport == "sdk"`, D5). Until then an SDK runner's turns run here and store their
+        # sessions as `copilot`, which its `copilot-sdk` identity treats as foreign (D2): each
+        # such turn starts a new session rather than handing an ACP id to the SDK later.
         return _RPC_TRANSPORT
 
     def stream_transport(self) -> Optional[StreamTransport]:

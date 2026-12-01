@@ -28,7 +28,12 @@ from ...runner_provider import (
     provider_model_problem,
     runner_probe_config,
 )
-from ...schemas.runners import RunnerCreate, RunnerResponse, RunnerUpdate
+from ...schemas.runners import (
+    TRANSPORT_NOT_COPILOT,
+    RunnerCreate,
+    RunnerResponse,
+    RunnerUpdate,
+)
 from ...utils import short_id
 
 router = APIRouter(prefix="/runners", tags=["runners"])
@@ -99,6 +104,7 @@ async def create_runner(
         model=body.model,
         flags=body.flags,
         provider_config=provider_config,
+        transport=body.transport,
     )
     session.add(runner)
     try:
@@ -223,6 +229,11 @@ async def update_runner(
         if model_sent:
             _reject_undeclared_model(runner.cli, body.model, current=runner.model)
 
+    transport_sent = "transport" in body.model_fields_set
+    if transport_sent and body.transport is not None and runner.cli != "copilot":
+        # D1: a 422, as on create, where the schema can see the CLI.
+        raise HTTPException(status_code=422, detail=TRANSPORT_NOT_COPILOT)
+
     if body.flags is not None:
         # F599. Only flags this request sends: a runner already storing one stays editable in
         # every other respect -- it is refused at launch until its flags are fixed (D2).
@@ -235,6 +246,11 @@ async def update_runner(
     if body.flags is not None:
         runner.flags = body.flags
     runner.provider_config = provider_config
+    if transport_sent:
+        # Changing it drops every conversation's session made on the other transport at that
+        # conversation's next turn (D2, `foreign_session_cli`); a turn already running finishes
+        # on the transport it started on.
+        runner.transport = body.transport
 
     await session.commit()
     await session.refresh(runner)
