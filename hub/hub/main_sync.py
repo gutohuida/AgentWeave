@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -225,6 +226,12 @@ def project_remote(root: Path) -> Optional[str]:
     return names[0] if len(names) == 1 else None
 
 
+#: An HTTP 401 or 403 as git reports it ("The requested URL returned error: 403"). Never the bare
+#: digits: a `--porcelain` refusal echoes the pushed sha and the remote's path, and either can hold
+#: them, which once read a server hook's refusal as credentials and retried it at every timed sync.
+_HTTP_DENIED = re.compile(r"(?:error|http(?:/[\d.]+)?|status)[:\s]+40[13]\b")
+
+
 def classify(said: str) -> str:
     """What a refused push (or a failed fetch) was (D6): `lease`, `protected`, `credentials`,
     `unreachable`, or `rejected` for any other refusal (a server hook), from git's own words."""
@@ -244,7 +251,7 @@ def classify(said: str) -> str:
         )
     ):
         return PROTECTED
-    if any(
+    if _HTTP_DENIED.search(text) or any(
         marker in text
         for marker in (
             "authentication failed",
@@ -254,8 +261,6 @@ def classify(said: str) -> str:
             "terminal prompts disabled",
             "invalid username or password",
             "access denied",
-            "403",
-            "401",
         )
     ):
         return CREDENTIALS
