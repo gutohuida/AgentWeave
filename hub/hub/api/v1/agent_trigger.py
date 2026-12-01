@@ -3103,6 +3103,7 @@ async def trigger_agent(
             requested,
             stored_model=stored_overrides.get("model"),
             stored_controls=stored_overrides,
+            transport=runner_row.transport,
         )
         if rejection is not None:
             raise HTTPException(status_code=400, detail=rejection.reason)
@@ -5133,6 +5134,9 @@ async def _prepare_copilot_turn(
         "copilot_github_mcp": config.get("copilot_github_mcp")
         is True
     }
+    # D3: the profile's default window, which a conversation's own `context_tier` overrides.
+    if config.get("copilot_context_window") in ("default", "long_context"):
+        agent_config["copilot_context_window"] = config["copilot_context_window"]
     # D8a: the review agents the rendered bullet named, never the stored setting (a non-review
     # turn names none). Absent when empty: the turn reads only the keys it uses (finding 14).
     review_agents = rendered_context.get("copilot_review_agents") or []

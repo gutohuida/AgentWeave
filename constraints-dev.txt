@@ -43,3 +43,8 @@ fastapi==0.141.1
 # workers. Reproduced in a two-file project, 2026-10-28. Pinned to what CI run 40586423532 (18df48c,
 # green) resolved; lift it when an xdist release supports 9.2.
 pytest==9.1.1
+#
+# microsoft-copilot-sdk: the Copilot SDK transport's tests read its permission-decision and event
+# types (hub/tests/test_copilot_sdk.py), and each 2.0.x release pins a newer Copilot CLI. Pinned to
+# the release the transport was built and measured against (2026-12-01).
+microsoft-copilot-sdk==2.0.5

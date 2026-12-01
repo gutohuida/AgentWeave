@@ -1529,6 +1529,8 @@ export function AgentOutputPanel({
           specDocuments: specDocumentList?.documents,
           specDocumentsStatus: specDocumentList ? undefined : specDocumentsFailed ? 'error' : 'loading',
           runner: targetRunnerRow?.cli ?? null,
+          runnerTransport: targetRunnerRow?.transport ?? null,
+          profileContextWindow: targetAgentRow?.config?.copilot_context_window ?? 'long_context',
           effectiveModel: targetRunnerRow?.model ?? null,
           modelIsRunners: runnerSetsModel(targetRunnerRow),
           // At rest the Permissions pill has to show what the run will actually do. The Hub

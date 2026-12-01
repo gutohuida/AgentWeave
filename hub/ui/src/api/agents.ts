@@ -102,6 +102,9 @@ export interface AgentSummary {
     copilot_review_agents?: string[]
     /** Whether this agent's Copilot spawn loads the built-in GitHub MCP server (design D9). */
     copilot_github_mcp?: boolean
+    /** A Copilot SDK profile's default context window: the model's standard window (`default`) or
+     *  its long one. Absent reads as `long_context`. */
+    copilot_context_window?: 'default' | 'long_context'
   }
 }
 
@@ -549,6 +552,27 @@ export function useUpdateAgentReviewAgents() {
     mutationFn: ({ agent, agents }: { agent: string; agents: string[] }) =>
       patchJson(`/api/v1/projects/${projectId}/agents/${agent}`, {
         config: { copilot_review_agents: agents },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        predicate: (query) =>
+          query.queryKey[0] === 'project' &&
+          query.queryKey[1] === projectId &&
+          query.queryKey[2] === 'agents',
+      })
+    },
+  })
+}
+
+/** A Copilot SDK profile's default context window, used by every flow and task run of it and by a
+ *  conversation that does not choose its own (D3). */
+export function useUpdateAgentContextWindow() {
+  const queryClient = useQueryClient()
+  const { selectedProjectId: projectId } = useConfigStore()
+  return useMutation({
+    mutationFn: ({ agent, window }: { agent: string; window: 'default' | 'long_context' }) =>
+      patchJson(`/api/v1/projects/${projectId}/agents/${agent}`, {
+        config: { copilot_context_window: window },
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({

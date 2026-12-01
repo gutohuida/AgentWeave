@@ -1,4 +1,5 @@
-"""The Copilot adapter: one RPC transport, ACP (`copilot --acp`).
+"""The Copilot adapter: two RPC transports, ACP (`copilot --acp`) and the Copilot SDK, chosen by the
+runner's `transport` column (`copilot-runs-through-its-sdk-with-a-context-window-you-choose` D5).
 
 `a-copilot-agent-runs-over-acp` ("slice 2") shipped before this package existed, so it built
 Copilot's behaviour as free functions (`copilot_acp`, `copilot_probe`, `copilot_env`) and left the
@@ -8,8 +9,8 @@ Copilot behaviour. That is what lets `ADAPTERS`, `RUNNER_CLIS` and `CATALOG` nam
 runners (design D2, F471), and lets every call site ask `get_adapter` instead of carrying a
 `runner == "copilot"` branch (F473).
 
-Copilot has no stream transport (`stream_transport()` is `None`): ACP is the only way the Hub runs
-a Copilot turn, and its argv is built inside `run_turn` (slice 2 D1/D3).
+Copilot has no stream transport (`stream_transport()` is `None`): ACP, or the SDK on a runner set
+to it, is how the Hub runs a Copilot turn, and each builds its own spawn inside `run_turn`.
 
 The one-shot builder, its environment and its envelope parser moved here from `worker.py`, which
 re-exports them; `copilot_acp`/`copilot_probe` are imported inside the members that call them, so
@@ -227,7 +228,47 @@ class CopilotAcpTransport(RpcTransport):
         )
 
 
+class CopilotSdkTransport(RpcTransport):
+    """Copilot's SDK transport (`copilot-runs-through-its-sdk-with-a-context-window-you-choose`
+    D5): GitHub's Copilot SDK on the installed CLI (`copilot_sdk.run_turn`). The permission judge,
+    card labels and workspace verdict are ACP's own, unchanged."""
+
+    # The SDK starts MCP servers with the first prompt, not at `create_session` (measured
+    # 2026-12-01), so there is no announce to wait for before it: the run is told the surface the
+    # trigger described before spawn.
+    tests_mcp_before_first_prompt = False
+    # The stable context is appended to Copilot's system prompt; no agent file is selected.
+    instruction_channel = "system_message append"
+    # `session.usage_info.tokenLimit`, the window the session runs with (FR-6).
+    context_window_source = "reported"
+    # D2: an SDK session is never handed to ACP, nor ACP's to the SDK.
+    session_cli = "copilot-sdk"
+
+    def posture_for(self, permission_mode: Optional[str]) -> Optional[str]:
+        from .. import copilot_acp
+
+        return copilot_acp.posture_for(permission_mode)
+
+    def permission_card_label(self, method: str, subject: Mapping[str, Any]) -> str:
+        return _request_label(subject)
+
+    def refusal_label(self, method: str, subject: Mapping[str, Any]) -> str:
+        return _request_label(subject)
+
+    def workspace_verdict(
+        self, method: str, subject: Mapping[str, Any], workspace: Optional[str]
+    ) -> Optional[Dict[str, Any]]:
+        verdict = subject.get("workspace_verdict")
+        return verdict if isinstance(verdict, dict) else None
+
+    async def run_turn(self, req: RpcTurnRequest, cb: RpcCallbacks) -> TurnOutcome:
+        from .. import copilot_sdk
+
+        return await copilot_sdk.run_turn(req, cb)
+
+
 _RPC_TRANSPORT = CopilotAcpTransport()
+_SDK_TRANSPORT = CopilotSdkTransport()
 
 
 class CopilotAdapter(RunnerAdapter):
@@ -289,10 +330,10 @@ class CopilotAdapter(RunnerAdapter):
     def transport(
         self, flags: Optional[Sequence[str]], transport: Optional[str] = None
     ) -> StreamTransport | RpcTransport:
-        # Every value is ACP until the SDK transport exists (task `sdk-transport` registers it for
-        # `transport == "sdk"`, D5). Until then an SDK runner's turns run here and store their
-        # sessions as `copilot`, which its `copilot-sdk` identity treats as foreign (D2): each
-        # such turn starts a new session rather than handing an ACP id to the SDK later.
+        # The runner's own column (D1, D5): `sdk` runs through the SDK; NULL and `acp` over ACP,
+        # exactly as before.
+        if transport == "sdk":
+            return _SDK_TRANSPORT
         return _RPC_TRANSPORT
 
     def stream_transport(self) -> Optional[StreamTransport]:
