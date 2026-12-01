@@ -42233,3 +42233,13 @@ Two defects show. (1) The message is wrong for this case. A 30 s busy timeout ca
 **Tier:** 0
 
 Two defects. (1) `GeneralSettings.tsx:589-592` shows the list joined with `", "` and splits what is typed on `,`. GitHub matrix job names contain a comma (`test (ubuntu-latest, 3.11)`), so such a name cannot be entered from the app at all. (2) The silent one: `judge` (`pull_requests.py:395`) and `read_ci` read a counted name that no check run or status on the head carries as `pending`. Every run on the head can have completed and the build still reads pending. At the cutoff it becomes `not_finished`, never `failed`, so `_apply_ci` sends nothing back. The fix's seam: a counted name that is absent from a head whose check runs have all completed is an error that names it ("`3.11)` is not a check on this commit; the checks here are …"), not pending. Also, the input should take one name per line, or a JSON list, rather than splitting on commas. Test: a `read_ci` with every run completed and a listed name matching none of them answers an error naming the name, not `pending`. A settings round trip of `test (ubuntu-latest, 3.11)` keeps it as one name.
+
+## F1219 — `test_an_ending_watcher_gives_up_the_port_before_it_finishes_showing` failed once on Windows CI: the watcher had already finished
+
+**Status:** open
+**Source:** found by CI: build-c18178f20471's PR #26 at 7fac9ef, run 46729265104, `test (windows-latest, 3.11)` (job 142935809444). `tests/test_notification_watcher.py:394` failed: `assert thread.is_alive(), "the watcher is still finishing what it is showing"` found the watcher thread already stopped. The same test passed on `windows-latest, 3.12` in the same run and on master's latest commit. Locally on Windows the file passed 27/27 five times in a row. The branch (task PURHO-1) touches nothing under `src/` or `tests/`: it adds a Hub test, a fixture and a drive script.
+**Theme:** Tests (flaky)
+**Ready:** no (needs a repro)
+**Tier:** 0
+
+The test assumes the held notice's `aw-notice` thread outlives two `_eventually` waits: the watcher giving up its claim and ready files (up to 1.5 s). Only after both does it check that the watcher is still draining. Nothing holds that delivery open for a fixed span. Suspect: on a slow runner, once the app-window marker reads listening, the held delivery finishes (it is handed to the window, or `_drain_notice_deliveries` returns) before the `is_alive` check, so the watcher has already ended. To confirm: run the file in a loop under CPU load and log when the `aw-notice` thread ends relative to the release of the ready file. The fix is probably for the test to hold the delivery itself, for example with an event the fake `deliver` waits on, rather than racing its natural end.
