@@ -58,6 +58,21 @@ describe('DashboardsView', () => {
     expect(screen.getByTestId('dashboard-number').textContent).toBe('7')
   })
 
+  it('names the tables whose archive was left out and still draws the rows; says nothing when null', () => {
+    open([
+      panel({
+        id: 'a', title: 'noted', kind: 'table', columns: ['out'], rows: [['live-row']],
+        archive_note: [{ table: 'trace_spans', reason: 'archive file is missing' }],
+      }),
+      panel({ id: 'b', title: 'plain', kind: 'number', columns: ['c'], rows: [[7]], archive_note: null }),
+    ])
+    const notes = screen.getAllByTestId('dashboard-archive-note')
+    expect(notes).toHaveLength(1)
+    expect(notes[0].textContent).toContain('trace_spans')
+    expect(notes[0].textContent).toContain('archive file is missing')
+    expect(screen.getByTestId('chart-table').textContent).toContain('live-row')
+  })
+
   it('refreshes, and deletes only after confirming', () => {
     const onRefresh = vi.fn()
     const onDelete = vi.fn()
