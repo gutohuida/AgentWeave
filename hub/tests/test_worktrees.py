@@ -699,8 +699,12 @@ def test_a_missing_tracked_file_counts_as_differing(repo, monkeypatch):
 
 def test_line_endings_a_checkout_would_not_write_count_as_differing(repo, monkeypatch):
     """D2: "the content a checkout of that tip would write on this machine (line endings
-    included)" -- a file git's clean filter would call equal still differs on disk."""
-    (repo / ".gitattributes").write_text("*.txt eol=crlf\n")
+    included)" -- a file git's clean filter would call equal still differs on disk.
+
+    The attribute names `f.txt` alone: `*.txt` would also cover `_half_removed`'s `own.txt`,
+    which `write_text` leaves LF on Linux where a checkout writes CRLF -- a second, real
+    difference (PRBLE-8)."""
+    (repo / ".gitattributes").write_text("f.txt eol=crlf\n")
     _git(repo, "add", ".gitattributes")
     _git(repo, "commit", "-q", "-m", "crlf")
     checkout = _half_removed(repo, monkeypatch)
