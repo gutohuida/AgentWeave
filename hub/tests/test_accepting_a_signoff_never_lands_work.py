@@ -180,11 +180,12 @@ async def test_task_bound_evidence_cannot_merge_a_foreign_branch(
         json={"identifier": "FR-1", "summary": "wrong checkout", "task_id": task},
         headers=builder,
     )
-    assert response.status_code == 201, response.text
+    # FR-8 (spec a-pull-request-build-lands-every-task-...): the foreign commit is now refused when
+    # it is recorded, so it never becomes a row approval could merge.
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "evidence_off_task_branch"
     async with async_session_factory() as session:
-        evidence = await session.get(RequirementEvidence, response.json()["id"])
-        evidence.review_state = "accepted"
-        await session.flush()
+        assert not (await session.execute(select(RequirementEvidence))).scalars().all()
         assert (
             await task_integration.merge_targets(session, await session.get(Task, task), tmp_path)
             == []
