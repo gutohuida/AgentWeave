@@ -268,6 +268,14 @@ def literal_panels(projects: Sequence[str]) -> List[Dict[str, Any]]:
     range between live and archive, and A holds both halves live (or in its own archive)."""
     today = datetime.now(timezone.utc).date()
     start, end = str(today - timedelta(days=30)), str(today - timedelta(days=1))
+    # Each query's table and date column, so the drive can tell whether a project's archive holds
+    # rows in the range (one that holds none cannot answer differently with the archive hidden).
+    tables = {
+        "spans per day": ("trace_spans", "start_time"),
+        "shell spans before the end": ("trace_spans", "start_time"),
+        "test results per day and outcome": ("test_history", "recorded_at"),
+        "agent output per day and kind": ("agent_outputs", "timestamp"),
+    }
     queries = {
         "spans per day": (
             "select date(start_time) as day, count(*) as spans, "
@@ -296,10 +304,35 @@ def literal_panels(projects: Sequence[str]) -> List[Dict[str, Any]]:
             "title": f"literal {start}..{end} / {key}",
             "sql": sql,
             "literal": True,
+            "table": tables[key][0],
+            "column": tables[key][1],
+            "start": None if key == "shell spans before the end" else start,
+            "end": end,
         }
         for project in projects
         for key, sql in queries.items()
     ]
+
+
+def archived_in_range(folder: Path, panel: Dict[str, Any]) -> int:
+    """Rows of a literal panel's table and range held in its project's archive, read-only."""
+    path = folder / f"{panel['project']}.history.db"
+    if not path.exists():
+        return 0
+    connection = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    try:
+        if not connection.execute(
+            "select 1 from sqlite_master where type = 'table' and name = ?", (panel["table"],)
+        ).fetchone():
+            return 0
+        sql = f"select count(*) from {panel['table']} where {panel['column']} < ?"
+        params: List[Any] = [panel["end"]]
+        if panel["start"]:
+            sql += f" and {panel['column']} >= ?"
+            params.append(panel["start"])
+        return int(connection.execute(sql, params).fetchone()[0])
+    finally:
+        connection.close()
 
 
 def reads_archived(sql: str) -> bool:
@@ -631,6 +664,7 @@ async def panels_across_split(hub: Hub, a_db: Path, b_db: Path, scratch: Path) -
     )
 
     archives = archive_files(b_db.parent / "archives")
+    in_range = {p["id"]: archived_in_range(b_db.parent / "archives", p) for p in literal}
     hashes_before = {p.name: sha256_of(p) for p in archives}
     live_before = await asyncio.to_thread(live_tables_hash, b_db)
 
@@ -729,9 +763,17 @@ async def panels_across_split(hub: Hub, a_db: Path, b_db: Path, scratch: Path) -
             )
     without_note = [p["title"] for p in answered if not b_hidden[p["id"]].get("archive_note")]
     unchanged = [p for p in answered if same(b_hidden[p["id"]], b1[p["id"]])[0]]
-    literal_answered = [p for p in answered if p["literal"]]
-    unchanged_literal = [p for p in unchanged if p["literal"]]
+    # A literal panel whose project's archive holds no rows in its range answers the same with
+    # the archive hidden by construction, so it is named rather than judged.
+    for p in answered:
+        if p["literal"] and not in_range[p["id"]]:
+            info(
+                f"archive hidden, not judged (its archive holds no rows in range): {p['title'][:80]}"
+            )
+    literal_answered = [p for p in answered if p["literal"] and in_range[p["id"]]]
+    unchanged_literal = [p for p in unchanged if p in literal_answered]
     unchanged_saved = [p for p in unchanged if not p["literal"]]
+    saved_answered = [p for p in answered if not p["literal"]]
     for p in unchanged_saved:
         info(f"archive hidden, rows unchanged (all its rows may be live): {p['title'][:90]}")
     check(
@@ -747,8 +789,8 @@ async def panels_across_split(hub: Hub, a_db: Path, b_db: Path, scratch: Path) -
         "archive hidden: rows differ from B's",
         bool(literal_answered) and not unchanged_literal,
         f"{len(literal_answered) - len(unchanged_literal)} of {len(literal_answered)} "
-        f"literal-date panel(s) differ; {len(answered) - len(literal_answered) - len(unchanged_saved)}"
-        f" of {len(answered) - len(literal_answered)} saved panel(s) differ",
+        f"literal-date panel(s) differ; {len(saved_answered) - len(unchanged_saved)}"
+        f" of {len(saved_answered)} saved panel(s) differ",
     )
 
     hashes_after = {p.name: sha256_of(p) for p in archives}
