@@ -5,10 +5,18 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from ..db.models import RUNNER_CLIS
+from ..db.models import RUNNER_CLIS, RUNNER_TRANSPORTS
 from ..model_catalog import get_provider
 from ..runner_provider import is_provider_model
 from .common import RequestModel, VisibleName
+
+TRANSPORT_NOT_COPILOT = "Only a Copilot runner has a transport to choose."
+
+
+def _valid_transport(value: Optional[str]) -> Optional[str]:
+    if value is not None and value not in RUNNER_TRANSPORTS:
+        raise ValueError(f"transport must be one of {RUNNER_TRANSPORTS}")
+    return value
 
 
 class RunnerCreate(RequestModel):
@@ -20,6 +28,9 @@ class RunnerCreate(RequestModel):
     # `Any` on purpose: the route checks it and answers 400 with a sentence that never repeats a
     # value, where a schema check would answer 422 with a pasted key in `detail[].input`.
     provider_config: Optional[Any] = None
+    # A Copilot runner's transport, `acp` or `sdk` (D1). Absent or null is `acp`; any other CLI
+    # with a value is refused with 422.
+    transport: Optional[str] = Field(default=None, max_length=8)
 
     @field_validator("cli")
     @classmethod
@@ -28,6 +39,17 @@ class RunnerCreate(RequestModel):
             raise ValueError(f"cli must be one of {RUNNER_CLIS}")
         return v
 
+    @field_validator("transport")
+    @classmethod
+    def validate_transport(cls, v: Optional[str]) -> Optional[str]:
+        return _valid_transport(v)
+
+    @model_validator(mode="after")
+    def _transport_is_copilots(self) -> "RunnerCreate":
+        if self.transport is not None and self.cli != "copilot":
+            raise ValueError(TRANSPORT_NOT_COPILOT)
+        return self
+
 
 class RunnerUpdate(RequestModel):
     name: Optional[VisibleName] = None
@@ -35,6 +57,14 @@ class RunnerUpdate(RequestModel):
     flags: Optional[List[str]] = None
     # As on create. Absent and explicit `null` differ, as for `model`: `null` removes the provider.
     provider_config: Optional[Any] = None
+    # As on create. Absent leaves it; `null` is `acp`. The route refuses a value on a runner that
+    # is not Copilot's, since the CLI is not in this body to judge it here.
+    transport: Optional[str] = Field(default=None, max_length=8)
+
+    @field_validator("transport")
+    @classmethod
+    def validate_transport(cls, v: Optional[str]) -> Optional[str]:
+        return _valid_transport(v)
 
 
 class ProviderConfig(BaseModel):
@@ -53,6 +83,8 @@ class RunnerResponse(BaseModel):
     model: Optional[str] = None
     flags: Optional[List[str]] = None
     provider_config: Optional[ProviderConfig] = None
+    # `acp` or `sdk` for a Copilot runner (a stored NULL reads as `acp`); null for every other CLI.
+    transport: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     # True when `model` is set but the catalog does not declare it for `cli` — a runner
@@ -73,6 +105,14 @@ class RunnerResponse(BaseModel):
         if not all(isinstance(value.get(k), str) for k in ProviderConfig.model_fields):
             return None
         return {k: value[k] for k in ProviderConfig.model_fields}
+
+    @model_validator(mode="after")
+    def _read_transport(self) -> "RunnerResponse":
+        if self.cli == "copilot":
+            self.transport = self.transport if self.transport in RUNNER_TRANSPORTS else "acp"
+        else:
+            self.transport = None
+        return self
 
     @model_validator(mode="after")
     def _flag_unrecognised_model(self) -> "RunnerResponse":
