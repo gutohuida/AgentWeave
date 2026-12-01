@@ -48,6 +48,13 @@ NETWORK_TIMEOUT_SECONDS = 180
 _GITHUB_URL = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@)github\.com[:/]")
 
 _REPO_IN_URL = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+# The `owner/repo` at the end of any remote URL, for a remote the setting `github` names whatever
+# its host (`the-pull-request-host-is-one-interface`, FR-7).
+_REPO_AT_END = re.compile(r"[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+
+#: The hostname every `gh` call is addressed to by default, so a github.com remote's calls carry no
+#: `--hostname` or `--repo` (FR-2: argument-identical to the calls before hosts existed).
+GITHUB_COM = "github.com"
 
 
 def is_github_url(url: str) -> bool:
@@ -55,10 +62,42 @@ def is_github_url(url: str) -> bool:
 
 
 def github_repo(root: Path, remote: str) -> Optional[str]:
-    """`owner/repo` of the GitHub remote *remote* of *root*, or None."""
-    url = base.remote_url(root, remote)
-    found = _REPO_IN_URL.search(url or "")
+    """`owner/repo` of the GitHub remote *remote* of *root*, or None: on github.com, or on the
+    host a remote the setting `github` names really reaches (FR-7)."""
+    url = base.remote_url(root, remote) or ""
+    found = _REPO_IN_URL.search(url) or (
+        _REPO_AT_END.search(url) if base.resolve_hostname(url) else None
+    )
     return f"{found.group(1)}/{found.group(2)}" if found else None
+
+
+def hostname(root: Path, remote: str) -> str:
+    """The GitHub hostname *remote* of *root* really reaches (FR-7): github.com for a github.com
+    URL, else the URL's own host, or for an SSH alias the `HostName` ssh resolves it to
+    (`base.resolve_hostname`). github.com where the remote cannot be read. Recomputed on every
+    call."""
+    url = base.remote_url(root, remote)
+    if not url or is_github_url(url):
+        return GITHUB_COM
+    return base.resolve_hostname(url) or GITHUB_COM
+
+
+class _Caller:
+    """The `gh` calls of one host member, addressed to the hostname *remote* reaches (D3), which is
+    resolved once per member call: unchanged on github.com; elsewhere `gh api` gets `--hostname
+    <h>` and a `pr` subcommand `--repo <h>/<owner>/<repo>`."""
+
+    def __init__(self, root: Path, remote: str) -> None:
+        self.root = root
+        self.host = hostname(root, remote)
+        self.repo = github_repo(root, remote) if self.host != GITHUB_COM else None
+
+    def __call__(self, *args: str) -> subprocess.CompletedProcess:
+        if self.host != GITHUB_COM and args[:1] == ("api",):
+            args = (*args, "--hostname", self.host)
+        elif self.host != GITHUB_COM and self.repo:
+            args = (*args, "--repo", f"{self.host}/{self.repo}")
+        return gh(self.root, *args)
 
 
 def gh_executable() -> Optional[str]:
@@ -66,11 +105,11 @@ def gh_executable() -> Optional[str]:
     return shutil.which("gh")
 
 
-def gh_logged_in(gh: str) -> bool:
-    """Whether the GitHub CLI holds a login for github.com (`gh auth status` exits 0)."""
+def gh_logged_in(gh: str, host: str = GITHUB_COM) -> bool:
+    """Whether the GitHub CLI holds a login for *host* (`gh auth status` exits 0)."""
     try:
         answered = traces.run(
-            [gh, "auth", "status", "--hostname", "github.com"],
+            [gh, "auth", "status", "--hostname", host],
             ok_codes=(0, 1),
             capture_output=True,
             text=True,
@@ -82,7 +121,8 @@ def gh_logged_in(gh: str) -> bool:
 
 
 def readiness(root: Path, remote: str) -> Optional[Problem]:
-    """The GitHub CLI installed, and logged in, checked in that order (FR-8)."""
+    """The GitHub CLI installed, and logged in to the hostname *remote* reaches, checked in that
+    order (FR-8, FR-7)."""
     gh = gh_executable()
     if gh is None:
         return Problem(
@@ -92,10 +132,13 @@ def readiness(root: Path, remote: str) -> Optional[Problem]:
             KEY,
             CLI,
         )
-    if not gh_logged_in(gh):
+    host = hostname(root, remote)
+    logged_in = gh_logged_in(gh) if host == GITHUB_COM else gh_logged_in(gh, host)
+    if not logged_in:
+        login = "gh auth login" if host == GITHUB_COM else f"gh auth login --hostname {host}"
         return Problem(
             HOST_CLI_NOT_SIGNED_IN,
-            "the GitHub CLI (gh) is not logged in to github.com: run `gh auth login`, since PR "
+            f"the GitHub CLI (gh) is not logged in to {host}: run `{login}`, since PR "
             "landing on GitHub uses your own login",
             KEY,
             CLI,
@@ -130,12 +173,35 @@ _COMMIT_READ = re.compile(
 COMMIT_READ_MAX_PAGES = 20
 
 
+#: A hostname `--hostname` and `--repo` may name (FR-7, D5): never github.com, whose calls carry
+#: neither, and never anything an option or a path could hide in.
+_HOSTNAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?$")
+_REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def _another_host(host: str) -> bool:
+    return bool(_HOSTNAME.match(host)) and host.lower() != GITHUB_COM
+
+
 class RefusedGitHubCallError(ValueError):
     """A `gh` call outside `GH_ALLOWED`, or one that would change the PR's base (FR-9)."""
 
 
 def check_gh_call(args: Sequence[str]) -> None:
-    """Refuse any `gh` call the Hub must never make (FR-9). Raises `RefusedGitHubCallError`."""
+    """Refuse any `gh` call the Hub must never make (FR-9). Raises `RefusedGitHubCallError`. The
+    only arguments beyond what github.com's calls carry are a trailing `--hostname <h>` on `gh api`
+    and a trailing `--repo <h>/<owner>/<repo>` on a `pr` subcommand, for a hostname other than
+    github.com (FR-7, D5)."""
+    args = list(args)
+    if len(args) >= 4 and args[0] == "api" and args[-2] == "--hostname":
+        if not _another_host(str(args[-1])):
+            raise RefusedGitHubCallError(f"the Hub never runs `gh api --hostname {args[-1]}`")
+        args = args[:-2]
+    elif len(args) >= 4 and args[0] == "pr" and args[-2] == "--repo":
+        host, _, repo = str(args[-1]).partition("/")
+        if not (_another_host(host) and _REPO_NAME.match(repo)):
+            raise RefusedGitHubCallError(f"the Hub never runs `gh pr --repo {args[-1]}`")
+        args = args[:-2]
     words = tuple(args[:2])
     if words[:1] == ("api",) and len(args) == 2:
         path = str(args[1])
@@ -193,9 +259,9 @@ def _json_of(result: subprocess.CompletedProcess) -> Any:
     return json.loads(result.stdout or "null")
 
 
-def _gh_json(root: Path, path: str) -> Any:
+def _gh_json(call: _Caller, path: str) -> Any:
     """One `gh api` GET of *path*, parsed; None where it failed or did not answer JSON."""
-    read = gh(root, "api", path)
+    read = call("api", path)
     if read.returncode != 0:
         return None
     try:
@@ -227,13 +293,13 @@ def sync_pr(
     ready it or return it to draft as *ready* says. Blocking. Answers `{number, url, state,
     error}`, `error` GitHub's own words where a call failed."""
     out: Dict[str, Any] = {"number": number, "url": None, "state": state, "error": None}
+    call = _Caller(root, remote)
     handle, body_file = tempfile.mkstemp(prefix="aw-pr-", suffix=".md")
     with os.fdopen(handle, "w", encoding="utf-8") as written:
         written.write(body)
     try:
         if number is None:
-            made = gh(
-                root,
+            made = call(
                 "pr",
                 "create",
                 "--draft",
@@ -252,17 +318,17 @@ def sync_pr(
                 return out
             out.update(number=_number_of(url), url=url, state=DRAFT)
         else:
-            edited = gh(root, "pr", "edit", str(number), "--title", title, "--body-file", body_file)
+            edited = call("pr", "edit", str(number), "--title", title, "--body-file", body_file)
             if edited.returncode != 0:
                 out["error"] = f"could not update the pull request: {_gh_error(edited)}"
         if ready and out["state"] != READY:
-            done = gh(root, "pr", "ready", str(out["number"]))
+            done = call("pr", "ready", str(out["number"]))
             if done.returncode == 0:
                 out["state"] = READY
             else:
                 out["error"] = f"could not mark the pull request ready: {_gh_error(done)}"
         elif not ready and out["state"] == READY:
-            done = gh(root, "pr", "ready", str(out["number"]), "--undo")
+            done = call("pr", "ready", str(out["number"]), "--undo")
             if done.returncode == 0:
                 out["state"] = DRAFT
             else:
@@ -280,7 +346,9 @@ def read_pr(root: Path, remote: str, number: int) -> Dict[str, Any]:
     def failed(error: str) -> Dict[str, Any]:
         return {"state": None, "merge_commit": None, "error": error}
 
-    answered = gh(root, "pr", "view", str(number), "--json", "state,isDraft,mergeCommit")
+    answered = _Caller(root, remote)(
+        "pr", "view", str(number), "--json", "state,isDraft,mergeCommit"
+    )
     if answered.returncode != 0:
         return failed(f"could not read the pull request: {_gh_error(answered)}")
     try:
@@ -310,10 +378,11 @@ def required_checks(root: Path, remote: str, branch: str) -> RequiredChecks:
     if repo is None:
         return RequiredChecks([], "the project directory has no GitHub remote")
     quoted = quote(branch, safe="/")
+    call = _Caller(root, remote)
     names: List[str] = []
     errors: List[str] = []
 
-    branch_read = gh(root, "api", f"repos/{repo}/branches/{quoted}")
+    branch_read = call("api", f"repos/{repo}/branches/{quoted}")
     if branch_read.returncode == 0:
         try:
             guarded = (_json_of(branch_read) or {}).get("protection") or {}
@@ -327,7 +396,7 @@ def required_checks(root: Path, remote: str, branch: str) -> RequiredChecks:
     else:
         errors.append(f"the branch {branch} could not be read: {_gh_error(branch_read)}")
 
-    rules_read = gh(root, "api", f"repos/{repo}/rules/branches/{quoted}")
+    rules_read = call("api", f"repos/{repo}/rules/branches/{quoted}")
     if rules_read.returncode == 0:
         try:
             for rule in _json_of(rules_read) or []:
@@ -367,9 +436,10 @@ def commit_checks(root: Path, remote: str, ref: str) -> CommitChecks:
     if repo is None:
         return CommitChecks(error="the project directory has no GitHub remote")
     quoted = quote(ref, safe="")
+    call = _Caller(root, remote)
     out = CommitChecks()
     latest: Dict[str, Dict[str, Any]] = {}
-    runs, error = _every_page(root, f"repos/{repo}/commits/{quoted}/check-runs", "check_runs")
+    runs, error = _every_page(call, f"repos/{repo}/commits/{quoted}/check-runs", "check_runs")
     if error is None:
         try:
             for run in runs:
@@ -389,7 +459,7 @@ def commit_checks(root: Path, remote: str, ref: str) -> CommitChecks:
         out.results.append(
             {"name": name, "bucket": bucket if done else "pending", "url": run.get("html_url")}
         )
-    statuses, error = _every_page(root, f"repos/{repo}/commits/{quoted}/status", "statuses")
+    statuses, error = _every_page(call, f"repos/{repo}/commits/{quoted}/status", "statuses")
     if error is None:
         try:
             for each in statuses:
@@ -406,14 +476,14 @@ def commit_checks(root: Path, remote: str, ref: str) -> CommitChecks:
     return out
 
 
-def _every_page(root: Path, path: str, key: str) -> Tuple[List[Any], Optional[str]]:
+def _every_page(call: _Caller, path: str, key: str) -> Tuple[List[Any], Optional[str]]:
     """Every entry of *key* in the paged GET of *path*, 100 a page (F1146: one page read alone
     left a counted check past the first 100 pending until the cutoff), or the error that stopped
     it. A page short of 100, or the `total_count` reached, is the last."""
     entries: List[Any] = []
     for page in range(1, COMMIT_READ_MAX_PAGES + 1):
         suffix = "?per_page=100" if page == 1 else f"?per_page=100&page={page}"
-        answer = gh(root, "api", path + suffix)
+        answer = call("api", path + suffix)
         if answer.returncode != 0:
             return entries, _gh_error(answer)
         try:
@@ -442,7 +512,8 @@ def main_protection(root: Path, remote: str, branch: str) -> Optional[str]:
     if repo is None:
         return None
     quoted = quote(branch, safe="/")
-    rules = _gh_json(root, f"repos/{repo}/rules/branches/{quoted}")
+    call = _Caller(root, remote)
+    rules = _gh_json(call, f"repos/{repo}/rules/branches/{quoted}")
     for rule in rules if isinstance(rules, list) else []:
         if isinstance(rule, dict) and rule.get("type") == "pull_request":
             source = rule.get("ruleset_source") or repo
@@ -451,7 +522,7 @@ def main_protection(root: Path, remote: str, branch: str) -> Optional[str]:
                 "so the Hub cannot push a direct landing there; land this build as a pull "
                 "request, or change the ruleset on GitHub"
             )
-    protection = _gh_json(root, f"repos/{repo}/branches/{quoted}/protection")
+    protection = _gh_json(call, f"repos/{repo}/branches/{quoted}/protection")
     if isinstance(protection, dict) and isinstance(
         protection.get("required_pull_request_reviews"), dict
     ):

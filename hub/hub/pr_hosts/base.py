@@ -206,6 +206,49 @@ def hostname_of(url: str) -> str:
     return found.group("host") if found else ""
 
 
+_SCP_ALIAS = re.compile(r"^(?:[^@/]+@)?(?P<host>[^:/]+):(?!//)")
+_DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
+_SSH_HOSTNAME = re.compile(r"^hostname\s+(?P<host>\S+)\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _ssh_g(alias: str) -> Optional[subprocess.CompletedProcess]:
+    """`ssh -G alias`: the configuration ssh would use for *alias*, read without connecting (a
+    seam: tests answer for ssh here). None where ssh cannot be run."""
+    try:
+        return traces.run(
+            ["ssh", "-G", alias],
+            ok_codes=(0, 255),
+            capture_output=True,
+            text=True,
+            timeout=CHECK_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def resolve_hostname(url: str) -> str:
+    """The host a remote URL really reaches (FR-7): an HTTPS or `ssh://` URL's own host; for a
+    scp-style `git@alias:o/r`, the `HostName` ssh resolves *alias* to (`ssh -G`, which only reads
+    configuration), or *alias* itself where ssh says nothing. `""` for a local path. Recomputed on
+    every call, so an edited ssh config is seen at the next one."""
+    url = (url or "").strip()
+    found = _URL_HOST.match(url)
+    if found:
+        return found.group("host")
+    scp = None if _DRIVE_PATH.match(url) else _SCP_ALIAS.match(url)
+    if not scp:
+        return ""
+    alias = scp.group("host")
+    if alias.startswith("-"):
+        return alias  # never handed to ssh as an option
+    answered = _ssh_g(alias)
+    if answered is not None and answered.returncode == 0:
+        named = _SSH_HOSTNAME.search(answered.stdout or "")
+        if named:
+            return named.group("host")
+    return alias
+
+
 def _no_remote(root: Path, candidates: Sequence[PullRequestHost]) -> Problem:
     names = " or ".join(host.name for host in candidates)
     clis = " or ".join(f"`{host.cli}`" for host in candidates)
@@ -219,12 +262,27 @@ def _no_remote(root: Path, candidates: Sequence[PullRequestHost]) -> Problem:
     )
 
 
+def host_for(setting: str) -> PullRequestHost:
+    """The host an explicit setting names (`github`). Raises `ValueError` for any other value."""
+    for host in (*hosts(), *_known()):
+        if host.key == setting:
+            return host
+    raise ValueError(f"unknown pull-request host setting {setting!r}")
+
+
 def select(root: Path, setting: str = AUTO) -> Selected | Problem:
     """The host *root*'s pull requests are on (D3), or the `no_host_remote` problem. With `auto`
     each known host is asked whether it recognises a remote's URL, trying `origin` first, then the
-    others in git's order (FR-6). Recomputed on every call: nothing is cached. Blocking."""
+    others in git's order (FR-6). With an explicit host (`github`), `origin`, else the first remote
+    git lists, is that host's remote whatever its URL, at the hostname it really reaches
+    (`resolve_hostname`, FR-7). Recomputed on every call: nothing is cached. Blocking."""
     if setting != AUTO:
-        raise ValueError(f"unknown pull-request host setting {setting!r}")
+        host = host_for(setting)
+        for name, url in remotes(root)[:1]:
+            hostname = resolve_hostname(url)
+            if hostname:
+                return Selected(host, name, hostname)
+        return _no_remote(root, [host])
     candidates = list(hosts())
     for name, url in remotes(root):
         for host in candidates:

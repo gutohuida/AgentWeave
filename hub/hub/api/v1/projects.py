@@ -6,7 +6,7 @@ import contextlib
 import copy
 import logging
 from datetime import datetime
-from typing import Annotated, Dict, List, Literal, NoReturn, Optional, Tuple
+from typing import Annotated, Any, Dict, List, Literal, NoReturn, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import (
@@ -19,7 +19,7 @@ from pydantic import (
 )
 from pydantic import ValidationError as PydanticValidationError
 from pydantic.fields import FieldInfo
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ... import manager, project_checks
@@ -370,6 +370,11 @@ class ProjectSettings(BaseModel):
     # main-stay-in-sync`, D9): on by default exactly where PR landing is on; turning PR landing on
     # turns it on too, unless the operator set it here themselves (`main_sync.apply_setting`).
     main_sync: bool = False
+    # Which pull-request host the project's PRs are on (`the-pull-request-host-is-one-interface`,
+    # FR-4): `auto` (every project until the operator changes it) or `github`, the values of
+    # `pr_hosts.HOST_SETTING_VALUES`. Another value is refused 422 `unknown_pr_host` (FR-5), and a
+    # change while a pull-request build is open 409 `pr_build_open` (FR-13).
+    pr_host: str = Field(default="auto", max_length=32)
 
     # --- The PR's CI is the full check (`the-pr-s-ci-is-the-full-check`) ---
     # With PR landing on, whether a PR build's approved tasks are pushed without the local
@@ -985,6 +990,75 @@ async def _agent_budget_warnings(
     ]
 
 
+#: Refused (422): a pull-request host setting that is not one of `pr_hosts.HOST_SETTING_VALUES`
+#: (`the-pull-request-host-is-one-interface`, FR-5).
+UNKNOWN_PR_HOST = "unknown_pr_host"
+#: Refused (409): changing the host while a pull-request build is open (FR-13).
+PR_BUILD_OPEN = "pr_build_open"
+
+
+async def _refuse_pr_host_change(session: AsyncSession, project_id: str, value: Any) -> None:
+    """Refuse a change of the project's pull-request host to *value*: 422 `unknown_pr_host` naming
+    the allowed values where it is none of them (FR-5); 409 `pr_build_open` naming the open builds
+    while any of the project's pull-request builds is still running, or has a PR neither merged
+    nor closed (FR-13). Answers None where the change may be stored."""
+    from ... import pr_hosts
+    from ...builds import LANDING_PULL_REQUEST, RUNNING
+    from ...db.models import Build
+
+    allowed = list(pr_hosts.HOST_SETTING_VALUES)
+    if value not in allowed:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": UNKNOWN_PR_HOST,
+                "allowed": allowed,
+                "message": (
+                    f"{value!r} is not a pull-request host this Hub knows: the host setting is "
+                    f"one of {', '.join(allowed)}"
+                ),
+            },
+        )
+    open_builds = (
+        (
+            await session.execute(
+                select(Build.id)
+                .where(
+                    Build.project_id == project_id,
+                    Build.landing == LANDING_PULL_REQUEST,
+                    or_(
+                        Build.state == RUNNING,
+                        and_(
+                            Build.pr_number.is_not(None),
+                            or_(
+                                Build.pr_state.is_(None),
+                                Build.pr_state.not_in((pr_hosts.base.MERGED, pr_hosts.base.CLOSED)),
+                            ),
+                        ),
+                    ),
+                )
+                .order_by(Build.created_at, Build.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if open_builds:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": PR_BUILD_OPEN,
+                "builds": list(open_builds),
+                "message": (
+                    "the pull-request host cannot be changed while a pull-request build is open "
+                    f"({', '.join(open_builds)}): its pull request's number means nothing on "
+                    "another host. Change it once each of them is stopped or finished and its "
+                    "pull request merged or closed."
+                ),
+            },
+        )
+
+
 @router.put("/{project_id}/settings", response_model=ProjectSettingsSaved)
 async def update_project_settings(
     body: ProjectSettingsUpdate,  # type: ignore[valid-type]
@@ -1013,6 +1087,11 @@ async def update_project_settings(
     # the CI setting on, is refused below.
     if submitted.get("pr_landing") is False and "pr_ci_full_check" not in submitted:
         submitted["pr_ci_full_check"] = False
+    # The pull-request host (`the-pull-request-host-is-one-interface`): one of the known values
+    # (FR-5), and not changed while a pull-request build is open (FR-13), since a PR's number means
+    # nothing on another host. Both refusals leave the stored setting as it was.
+    if "pr_host" in submitted and submitted["pr_host"] != project.pr_host:
+        await _refuse_pr_host_change(session, resolved_project_id, submitted["pr_host"])
     try:
         # Validated against the *merged* state, not the fragment. Validating the fragment would
         # refuse a lone notes value for wanting a threshold the project already has.
@@ -1115,7 +1194,7 @@ async def update_project_settings(
                 status_code=409,
                 detail=f"Project workspace is unavailable, so its pull-request host remote cannot be checked: {exc}",
             ) from exc
-        problem = await blocking.run(pr_hosts.readiness, workspace.root)
+        problem = await blocking.run(pr_hosts.readiness, workspace.root, merged.pr_host)
         if problem is not None:
             raise HTTPException(
                 status_code=400,
@@ -1162,6 +1241,7 @@ async def update_project_settings(
             workspace.root,
             merged.main_branch,
             merged.pr_ci_check_names,
+            merged.pr_host,
         )
         if problem is not None:
             raise HTTPException(

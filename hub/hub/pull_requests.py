@@ -93,10 +93,16 @@ RequiredChecks = pr_hosts.RequiredChecks
 CommitChecks = pr_hosts.CommitChecks
 
 
-def _host_of(root: Path) -> pr_hosts.Selected | pr_hosts.Problem:
-    """The host the project directory's pull requests are on, recomputed on every call
-    (`pr_hosts.select`), or why there is none. Blocking."""
-    return pr_hosts.select(root)
+def _host_of(root: Path, setting: str = pr_hosts.AUTO) -> pr_hosts.Selected | pr_hosts.Problem:
+    """The host the project directory's pull requests are on under the project's host *setting*
+    (`Project.pr_host`), recomputed on every call (`pr_hosts.select`), or why there is none.
+    Blocking."""
+    return pr_hosts.select(root, setting)
+
+
+def _setting_of(project: Any) -> str:
+    """The project's pull-request host setting (`Project.pr_host`, FR-4), `auto` where unknown."""
+    return getattr(project, "pr_host", None) or pr_hosts.AUTO
 
 
 # --- the checks that count (`the-pr-s-ci-is-the-full-check`, FR-3) -------------------------------
@@ -120,10 +126,10 @@ _PASSING_BUCKETS = frozenset({"pass", "skipping"})
 _FAILING_BUCKETS = frozenset({"fail", "cancel"})
 
 
-def required_checks(root: Path, branch: str) -> RequiredChecks:
+def required_checks(root: Path, branch: str, setting: str = pr_hosts.AUTO) -> RequiredChecks:
     """The status checks the project's host marks required on *branch* (`PullRequestHost.
     required_checks`). Runs the host's CLI, so it is called off the event loop."""
-    selected = _host_of(root)
+    selected = _host_of(root, setting)
     if isinstance(selected, pr_hosts.Problem):
         return RequiredChecks([], selected.message)
     return selected.host.required_checks(root, selected.remote, branch)
@@ -156,7 +162,9 @@ def nothing_to_wait_for(
     )
 
 
-def wait_problem(root: Path, branch: Optional[str], listed: Sequence[str]) -> Optional[str]:
+def wait_problem(
+    root: Path, branch: Optional[str], listed: Sequence[str], setting: str = pr_hosts.AUTO
+) -> Optional[str]:
     """Why a project with the CI setting on would have nothing to wait for (`nothing_to_wait_for`),
     or None. A non-empty list is enough without asking GitHub; otherwise GitHub's required checks on
     *branch* are read, so this runs the CLI and is called off the event loop."""
@@ -166,7 +174,7 @@ def wait_problem(root: Path, branch: Optional[str], listed: Sequence[str]) -> Op
         return nothing_to_wait_for(
             RequiredChecks([], "the project has no main branch set"), listed, "main"
         )
-    return nothing_to_wait_for(required_checks(root, branch), listed, branch)
+    return nothing_to_wait_for(required_checks(root, branch, setting), listed, branch)
 
 
 def judge(counted: Sequence[str], results: Sequence[Dict[str, Any]]) -> str:
@@ -249,13 +257,15 @@ def never_reported_error(
     )
 
 
-def read_ci(root: Path, main_branch: str, sha: str, listed: Sequence[str]) -> Dict[str, Any]:
+def read_ci(
+    root: Path, main_branch: str, sha: str, listed: Sequence[str], setting: str = pr_hosts.AUTO
+) -> Dict[str, Any]:
     """CI's result on the PR's head *sha* from the counted checks alone (FR-3), each failing one
     compared with the same check on GitHub's latest commit of *main_branch* (FR-11). Answers
     `{state, head_sha, checks: [{name, state, url, main_result?}], main_error, error}`; `state` is None
     where GitHub could not be read, which decides nothing. Blocking."""
     out: Dict[str, Any] = {"state": None, "head_sha": sha, "checks": [], "error": None}
-    selected = _host_of(root)
+    selected = _host_of(root, setting)
     if isinstance(selected, pr_hosts.Problem):
         out["error"] = selected.message
         return out
@@ -789,12 +799,13 @@ def sync_pr(
     title: str,
     body: str,
     ready: bool,
+    setting: str = pr_hosts.AUTO,
 ) -> Dict[str, Any]:
     """Open the PR as a draft where there is none (FR-4), else rewrite its title and description
     (FR-6); then ready it or return it to draft as *ready* says (FR-5), on the project's host
     (`PullRequestHost.sync_pr`). Blocking. Answers `{number, url, state, error}`, `error` the
     host's own words where a call failed."""
-    selected = _host_of(root)
+    selected = _host_of(root, setting)
     if isinstance(selected, pr_hosts.Problem):
         return {"number": number, "url": None, "state": state, "error": selected.message}
     return selected.host.sync_pr(
@@ -852,9 +863,19 @@ async def refresh(build_id: str, *, opening: bool = False) -> None:
             ready = ready and ci.get("head_sha") == build.pr_pushed_sha
         number, state = build.pr_number, build.pr_state
         main_branch = (project.main_branch if project is not None else None) or "main"
+        setting = _setting_of(project)
         await session.commit()
     synced = await blocking.run(
-        sync_pr, root, build_branch_name(build_id), main_branch, number, state, title, body, ready
+        sync_pr,
+        root,
+        build_branch_name(build_id),
+        main_branch,
+        number,
+        state,
+        title,
+        body,
+        ready,
+        setting,
     )
     await _record_pr(build_id, synced)
 
@@ -981,6 +1002,7 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
         except Exception as exc:  # noqa: BLE001 -- recorded on the landing
             why = f"the project directory is unavailable: {exc}"
         main_branch = project.main_branch
+        setting = _setting_of(project)
         generated = generated_files.settings_of(project)
         ci_on = bool(project.pr_ci_full_check)
         expected = build.pr_pushed_sha
@@ -1020,7 +1042,7 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
     if not shas:
         await _nothing_to_push(landing_id, build_id)
         return True
-    selected = await blocking.run(_host_of, root)
+    selected = await blocking.run(_host_of, root, setting)
     if isinstance(selected, pr_hosts.Problem):
         await _not_pushed(landing_id, build_id, selected.message)
         return True
@@ -1318,11 +1340,11 @@ async def open_pr_builds(session: AsyncSession, project_id: Optional[str] = None
     return list((await session.execute(query)).scalars())
 
 
-def read_pr(root: Path, number: int) -> Dict[str, Any]:
+def read_pr(root: Path, number: int, setting: str = pr_hosts.AUTO) -> Dict[str, Any]:
     """The host's word on PR *number* (`PullRequestHost.read_pr`): `{state, merge_commit, error}`,
     *state* one of `draft`, `ready`, `merged`, `closed`, or None with *error* where it could not be
     read. Blocking."""
-    selected = _host_of(root)
+    selected = _host_of(root, setting)
     if isinstance(selected, pr_hosts.Problem):
         return {"state": None, "merge_commit": None, "error": selected.message}
     return selected.host.read_pr(root, selected.remote, number)
@@ -1334,6 +1356,7 @@ async def ask(project_id: str, build_id: Optional[str] = None) -> List[Dict[str,
     when that is safe (FR-11). Answers what each build was found to be."""
     from . import blocking, project_workspace
     from .db.engine import async_session_factory
+    from .db.models import Project
 
     async with async_session_factory() as session:
         builds = [
@@ -1351,10 +1374,11 @@ async def ask(project_id: str, build_id: Optional[str] = None) -> List[Dict[str,
             await session.commit()
             return []
         asked = [(build.id, int(build.pr_number)) for build in builds]
+        setting = _setting_of(await session.get(Project, project_id))
         await session.commit()
     found: List[Dict[str, Any]] = []
     for each, number in asked:
-        answer = await blocking.run(read_pr, root, number)
+        answer = await blocking.run(read_pr, root, number, setting)
         await _apply(each, answer)
         found.append({"build_id": each, **answer})
         if answer["state"] in (DRAFT, READY):
@@ -1657,8 +1681,9 @@ async def check_ci(build_id: str) -> Optional[str]:
         sha = build.pr_pushed_sha
         main_branch = project.main_branch or "main"
         listed = list(project.pr_ci_check_names or [])
+        setting = _setting_of(project)
         await session.commit()
-    read = await blocking.run(read_ci, root, main_branch, sha, listed)
+    read = await blocking.run(read_ci, root, main_branch, sha, listed, setting)
     return await _apply_ci(build_id, read)
 
 

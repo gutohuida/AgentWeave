@@ -385,3 +385,171 @@ def test_no_token_anywhere_in_settings_or_host_calls(tmp_path, monkeypatch):
     added = {k: v for k, v in seen["env"].items() if os.environ.get(k) != v}
     assert added == {"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
     assert not any(_TOKENISH.search(str(arg)) for arg in seen["argv"])
+
+
+# --- FR-7 explicit-host --------------------------------------------------------------------------
+
+
+def _ssh_resolving(monkeypatch, answers):
+    """`ssh -G <alias>` answering `hostname <answers[alias]>`; records each alias asked."""
+    import subprocess
+
+    from hub.pr_hosts import base
+
+    asked: list = []
+
+    def ssh_g(alias):
+        asked.append(alias)
+        out = f"user git\nhostname {answers.get(alias, alias)}\nport 22\n"
+        return subprocess.CompletedProcess(["ssh", "-G", alias], 0, out, "")
+
+    monkeypatch.setattr(base, "_ssh_g", ssh_g)
+    return asked
+
+
+def _recording_gh(monkeypatch, answers=None):
+    """`gh` on PATH and signed in; every `auth status` argv and every allowed call recorded, each
+    call answered by the first *answers* prefix its words start with."""
+    import subprocess
+
+    from hub import traces
+
+    auth: list = []
+    calls: list = []
+    real_run = traces.run
+
+    def run(argv, **kwargs):
+        if argv[:1] == ["gh"]:
+            auth.append(list(argv[1:]))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return real_run(argv, **kwargs)
+
+    def run_gh(root, args):
+        calls.append(list(args))
+        for prefix, out in (answers or {}).items():
+            if " ".join(args).startswith(prefix):
+                return subprocess.CompletedProcess(args, 0, out, "")
+        return subprocess.CompletedProcess(args, 0, "{}", "")
+
+    monkeypatch.setattr(github_host, "gh_executable", lambda: "gh")
+    monkeypatch.setattr(github_host.traces, "run", run)
+    monkeypatch.setattr(github_host, "_run_gh", run_gh)
+    return auth, calls
+
+
+def _repo_with_origin(tmp_path, url):
+    from .test_task_integration import git, make_repo
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    make_repo(repo)
+    git(repo, "remote", "add", "origin", url)
+    return repo
+
+
+def test_enterprise_hostname_addresses_readiness_and_every_gh_call(tmp_path, monkeypatch):
+    from hub import pr_hosts
+
+    repo = _repo_with_origin(tmp_path, "git@ghe.example.com:o/r.git")
+    _ssh_resolving(monkeypatch, {})
+    view = json.dumps({"state": "OPEN", "isDraft": True, "mergeCommit": None})
+    auth, calls = _recording_gh(monkeypatch, {"pr view": view, "api": "[]"})
+
+    # On `auto` the remote is no GitHub remote.
+    refused = pr_hosts.readiness(repo, "auto")
+    assert refused is not None and refused.code == pr_hosts.NO_HOST_REMOTE
+    assert auth == [] and calls == []
+
+    selected = pr_hosts.select(repo, "github")
+    assert isinstance(selected, pr_hosts.Selected)
+    found = (selected.host.key, selected.remote, selected.hostname)
+    assert found == ("github", "origin", "ghe.example.com")
+    assert pr_hosts.readiness(repo, "github") is None
+    assert auth == [["auth", "status", "--hostname", "ghe.example.com"]]
+
+    # The build reads its PR, and CI's checks on main and on its head.
+    assert pull_requests.read_pr(repo, 7, "github")["state"] == pull_requests.DRAFT
+    pull_requests.read_ci(repo, "main", "a" * 40, ["ci"], "github")
+    assert calls[0] == [
+        "pr",
+        "view",
+        "7",
+        "--json",
+        "state,isDraft,mergeCommit",
+        "--repo",
+        "ghe.example.com/o/r",
+    ]
+    api = [call for call in calls if call[0] == "api"]
+    assert api and all(call[-2:] == ["--hostname", "ghe.example.com"] for call in api), api
+    assert all(call[1].startswith("repos/o/r/") for call in api), api
+
+    # And a PR updated there names the enterprise repository.
+    calls.clear()
+    github_host.sync_pr(repo, "origin", "aw/b", "main", 7, "draft", "t", "b", True)
+    assert [call[:2] for call in calls] == [["pr", "edit"], ["pr", "ready"]]
+    assert all(call[-2:] == ["--repo", "ghe.example.com/o/r"] for call in calls), calls
+
+
+def test_ssh_alias_resolved_to_its_hostname(tmp_path, monkeypatch):
+    from hub import pr_hosts
+
+    repo = _repo_with_origin(tmp_path, "git@gh-alias:o/r.git")
+    asked = _ssh_resolving(monkeypatch, {"gh-alias": "github.com"})
+    view = json.dumps({"state": "OPEN", "isDraft": False, "mergeCommit": None})
+    auth, calls = _recording_gh(monkeypatch, {"pr view": view})
+
+    selected = pr_hosts.select(repo, "github")
+    assert isinstance(selected, pr_hosts.Selected)
+    assert selected.hostname == "github.com"
+    assert pr_hosts.readiness(repo, "github") is None
+    assert auth == [["auth", "status", "--hostname", "github.com"]]
+    assert "gh-alias" in asked
+    # On github.com the call is argument-identical to an `auto` project's (FR-2).
+    assert pull_requests.read_pr(repo, 3, "github")["state"] == pull_requests.READY
+    assert calls == [["pr", "view", "3", "--json", "state,isDraft,mergeCommit"]]
+
+    # Recomputed on every use (D3): an edited ssh config is seen at the next call.
+    _ssh_resolving(monkeypatch, {"gh-alias": "ghe.example.com"})
+    auth.clear()
+    assert pr_hosts.readiness(repo, "github") is None
+    assert auth == [["auth", "status", "--hostname", "ghe.example.com"]]
+
+
+def test_explicit_github_takes_origin_else_the_first_remote(tmp_path):
+    from hub import pr_hosts
+
+    from .test_task_integration import git, make_repo
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    make_repo(repo)
+    assert pr_hosts.select(repo, "github").code == pr_hosts.NO_HOST_REMOTE
+    git(repo, "remote", "add", "zzz", "https://ghe.example.com/z/z.git")
+    assert pr_hosts.select(repo, "github").remote == "zzz"
+    git(repo, "remote", "add", "origin", "https://ghe.example.com/o/r.git")
+    selected = pr_hosts.select(repo, "github")
+    assert (selected.remote, selected.hostname) == ("origin", "ghe.example.com")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        ["api", "repos/o/r/branches/main", "--hostname", "github.com"],
+        ["api", "repos/o/r/branches/main", "--hostname", "-x"],
+        ["api", "-X", "POST", "repos/o/r/pulls", "--hostname", "ghe.example.com"],
+        ["pr", "view", "1", "--repo", "github.com/o/r"],
+        ["pr", "view", "1", "--repo", "ghe.example.com/o"],
+        ["pr", "merge", "1", "--repo", "ghe.example.com/o/r"],
+        ["pr", "ready", "1", "--draft", "--repo", "ghe.example.com/o/r"],
+        ["pr", "edit", "1", "--base", "x", "--repo", "ghe.example.com/o/r"],
+    ],
+)
+def test_allowlist_widened_only_by_hostname_and_repo_elsewhere(call):
+    with pytest.raises(github_host.RefusedGitHubCallError):
+        github_host.check_gh_call(call)
+
+
+def test_allowlist_accepts_hostname_and_repo_for_another_host():
+    github_host.check_gh_call(["api", "repos/o/r/rules/branches/main", "--hostname", "ghe.io"])
+    github_host.check_gh_call(["pr", "ready", "4", "--undo", "--repo", "ghe.io/o/r"])
+    github_host.check_gh_call(["pr", "view", "4", "--json", "state", "--repo", "ghe.io/o/r"])
