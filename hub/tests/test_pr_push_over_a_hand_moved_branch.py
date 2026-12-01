@@ -1,8 +1,8 @@
 """A build branch moved by hand to the content the Hub pushes is not a foreign push (LOCDN-10).
 
 LOCDN-7's landing stuck at did_not_land: the build branch on GitHub was fast-forwarded by hand to
-the task's head, the Hub's single commit held that same tree, and the lease on the commit the Hub
-last pushed refused it as "somebody else pushed". Real git against a local bare repository.
+the task's head, the Hub's push held that same tree, and the lease on the commit the Hub last
+pushed refused it as "somebody else pushed". Real git against a local bare repository.
 """
 
 from __future__ import annotations
@@ -24,10 +24,8 @@ def _setup(tmp_path):
     git(repo, "remote", "add", "origin", str(bare))
     git(repo, "push", "-q", "origin", "main")
     first = commit_on_branch(repo, "work", "alpha.py", "a = 1\n")
-    pushed = pull_requests.push(
-        repo, "origin", BRANCH, first, main, None, single_commit=True, message="build"
-    )
-    assert pushed.sha, pushed.error
+    pushed = pull_requests.push(repo, "origin", BRANCH, first, None)
+    assert pushed.sha == first, pushed.error
     task_head = commit_on_branch(repo, "work", "beta.py", "b = 2\n", create=False)
     return bare, repo, main, pushed.sha, task_head
 
@@ -43,19 +41,18 @@ def _move_by_hand(tmp_path, bare, sha_source_repo, sha):
 
 def test_a_branch_moved_by_hand_to_the_same_tree_is_replaced(tmp_path):
     bare, repo, main, last_pushed, task_head = _setup(tmp_path)
-    _move_by_hand(tmp_path, bare, repo, task_head)
-    assert _remote(bare) == task_head
-
-    pushed = pull_requests.push(
-        repo, "origin", BRANCH, task_head, main, last_pushed, single_commit=True, message="build"
-    )
-
-    assert pushed.sha, pushed.error
-    assert not pushed.refused
-    assert _remote(bare) == pushed.sha
-    assert git(repo, "rev-parse", f"{pushed.sha}^").stdout.strip() == main
+    # A commit holding the task head's tree, not the task head itself.
     tree = git(repo, "rev-parse", f"{task_head}^{{tree}}").stdout.strip()
-    assert git(bare, "rev-parse", f"{pushed.sha}^{{tree}}").stdout.strip() == tree
+    by_hand = git(repo, "commit-tree", tree, "-p", main, "-m", "by hand").stdout.strip()
+    _move_by_hand(tmp_path, bare, repo, by_hand)
+    assert _remote(bare) == by_hand
+
+    pushed = pull_requests.push(repo, "origin", BRANCH, task_head, last_pushed)
+
+    assert pushed.sha == task_head, pushed.error
+    assert not pushed.refused
+    assert _remote(bare) == task_head
+    assert git(repo, "rev-parse", REF).stdout.strip() == task_head
 
 
 def test_a_branch_moved_by_hand_to_other_content_is_still_refused(tmp_path):
@@ -63,9 +60,7 @@ def test_a_branch_moved_by_hand_to_other_content_is_still_refused(tmp_path):
     theirs = commit_on_branch(repo, "theirs", "theirs.py", "t = 1\n")
     _move_by_hand(tmp_path, bare, repo, theirs)
 
-    pushed = pull_requests.push(
-        repo, "origin", BRANCH, task_head, main, last_pushed, single_commit=True, message="build"
-    )
+    pushed = pull_requests.push(repo, "origin", BRANCH, task_head, last_pushed)
 
     assert pushed.sha is None
     assert pushed.refused
