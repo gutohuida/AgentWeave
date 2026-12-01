@@ -81,6 +81,8 @@ PUSH_WAIT = 600
 NOTICE_WAIT = int(os.environ.get("AW_DRIVE_NOTICE_WAIT") or 90)
 DID_NOT_LAND = "was approved but did not land"
 NOTHING_TO_LAND = "nothing to land"
+#: hub/hub/scheduler.py `_abandoned_work_reason`: a turn the stub `claude` could not run
+STUB_STALL = "could not start:"
 
 
 def payload(title):
@@ -523,10 +525,20 @@ def drive(state):
     _, overview = api("GET", f"{base}/overview")
     needs = (overview or {}).get("needs") or [] if isinstance(overview, dict) else []
     ours = {t["id"] for t in build.tasks.values()}
+    # The stub `claude` fails every turn on purpose, so a stall saying a profile could not start
+    # (delivery refused, the Hub stopped retrying) is the drive's own doing, not a landing: it is
+    # printed and left out. Any other stall on the build's tasks -- a landing or mender one -- fails.
+    stub = [n.get("title") for n in needs if n.get("kind") == "stall"
+            and (n.get("target") or {}).get("id") in ours and STUB_STALL in (n.get("title") or "")]
+    for title in stub:
+        print(f"  left out, the stub's own delivery stall: {title}", flush=True)
     bad = [n.get("title") for n in needs
-           if DID_NOT_LAND in (n.get("title") or "")
-           or ((n.get("target") or {}).get("id") in ours and n.get("kind") in ("merge", "stall"))]
-    check("the Overview lists no approved task that did not land, and no stall on the build's tasks",
+           if n.get("title") not in stub
+           and (DID_NOT_LAND in (n.get("title") or "")
+                or ((n.get("target") or {}).get("id") in ours
+                    and n.get("kind") in ("merge", "stall")))]
+    check("the Overview lists no approved task that did not land, and no landing stall on the "
+          "build's tasks",
           isinstance(overview, dict) and not bad, f"{bad}" if bad else f"{len(needs)} needs")
     t1 = build.tasks["t1"]["id"]
     before = landing_rows(t1)
