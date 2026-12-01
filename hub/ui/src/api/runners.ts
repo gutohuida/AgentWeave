@@ -4,6 +4,10 @@ import { useConfigStore } from '@/store/configStore'
 
 export type RunnerCli = 'claude' | 'codex' | 'copilot'
 
+/** How a Copilot runner reaches Copilot (`copilot-runs-through-its-sdk-with-a-context-window-you-choose`
+ * D1): over ACP, or through GitHub's Copilot SDK. */
+export type RunnerTransport = 'acp' | 'sdk'
+
 /** A Copilot runner's model provider (BYOK, `a-copilot-agent-uses-hooks-and-its-own-agents` D7):
  * the provider's address and the *name* of a variable in the Hub's environment that holds its key.
  * The key itself is never sent, stored or returned. */
@@ -30,6 +34,8 @@ export interface Runner {
   /** Set on a Copilot runner whose runs go to a model provider; its model is then a Claude API id
    * and every run uses it (design D7). A damaged stored value reads as null here. */
   provider_config?: ProviderConfig | null
+  /** A Copilot runner's transport, `acp` for one never set to the SDK; null for every other CLI. */
+  transport?: RunnerTransport | null
   created_at: string
   updated_at: string
   /** True when `model` is set but the catalog does not declare it for `cli` — a runner created
@@ -44,6 +50,8 @@ export interface RunnerCreate {
   cli: RunnerCli
   model?: string | null
   provider_config?: ProviderConfigInput
+  /** A Copilot runner's only; the Hub refuses it on any other CLI (422). */
+  transport?: RunnerTransport
 }
 
 /** `model` is omitted to leave it alone and sent as `null` to clear it back to the provider's
@@ -53,6 +61,9 @@ export interface RunnerUpdate {
   model?: string | null
   /** As `model`: omitted leaves it alone, `null` removes the provider. */
   provider_config?: ProviderConfigInput | null
+  /** A Copilot runner's only. Changing it starts a new Copilot session in each of its
+   * conversations at their next turn (D2). */
+  transport?: RunnerTransport
 }
 
 export interface RunnerLaunchability {

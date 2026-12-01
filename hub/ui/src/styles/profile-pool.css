@@ -4,7 +4,10 @@
 
 .aw-pool-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .aw-pool-entry {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px;
+  /* Mark and text, then each control in its own auto column: a Copilot entry has one more, its
+     transport (copilot-runs-through-its-sdk-with-a-context-window-you-choose D10). */
+  display: grid; grid-template-columns: auto minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto;
+  align-items: center; gap: 10px;
   padding: 8px 10px 8px 12px; border-top: 1px solid var(--border);
 }
 .aw-pool-entry:first-child { border-top: 0; }
@@ -16,6 +19,8 @@
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
   font-size: 11.5px; font-weight: 500; color: var(--text); border: 1px solid var(--border-hi);
 }
+.aw-pool-transport { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 520px) { .aw-pool-transport > .aw-pool-entry-detail { display: none; } }
 .aw-pool-entry .aw-icon-button[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }
 
 .aw-pool-empty { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--amber); padding: 4px 0; }

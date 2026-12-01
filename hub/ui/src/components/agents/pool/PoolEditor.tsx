@@ -2,15 +2,21 @@ import * as React from 'react'
 import { Icon, ProviderMark } from '@/components/common/Icon'
 import { Button } from '@/components/ui/button'
 import { MenuSelect, type SelectOption } from '@/components/ui/menu'
+import { Segmented } from '@/components/ui/segmented'
 import { SettingsGroup, SettingsRow } from '@/components/ui/settings'
 import type { AgentPoolEntry, PoolModelChoice } from '@/api/agentPool'
 import type { ModelCatalogResponse } from '@/api/modelCatalog'
-import type { RunnerCli } from '@/api/runners'
+import type { RunnerCli, RunnerTransport } from '@/api/runners'
 import { defaultModel, modelOptions, providerOptions } from './catalogOptions'
 import { addRefusal, cliLabel, effortsFor, entryLabel, removeRefusal } from './poolModel'
 import '@/styles/profile-pool.css'
 
 const NO_EFFORT = '__cli__'
+
+const TRANSPORT_OPTIONS = [
+  { value: 'acp', label: 'ACP' },
+  { value: 'sdk', label: 'SDK' },
+] as const
 
 /**
  * The models a profile may run on, on its Running page (FR-1, FR-3): its pool, one entry the
@@ -29,6 +35,8 @@ export function PoolEditor({
   onAdd,
   onRemove,
   onMakeDefault,
+  transports,
+  onSetTransport,
 }: {
   agentName: string
   pool: AgentPoolEntry[]
@@ -39,6 +47,10 @@ export function PoolEditor({
   onAdd: (choice: PoolModelChoice) => void
   onRemove: (entry: AgentPoolEntry) => void
   onMakeDefault: (entry: AgentPoolEntry) => void
+  /** Each Copilot runner's saved transport, by runner id; a runner missing here reads as ACP. */
+  transports?: Readonly<Record<string, RunnerTransport>>
+  /** Saves a Copilot entry's runner transport. Without it no transport choice is shown. */
+  onSetTransport?: (entry: AgentPoolEntry, transport: RunnerTransport) => void
 }) {
   const providers = catalog?.providers ?? []
   const [providerId, setProviderId] = React.useState('')
@@ -84,10 +96,27 @@ export function PoolEditor({
             ) : (
               <ul className="aw-pool-list" aria-label={`Models ${agentName} may run on`}>
                 {pool.map((entry) => (
-                  <PoolRow key={entry.id} entry={entry} label={entryLabel(catalog, entry)} blocked={removeRefusal(pool, entry)} pending={pending} onRemove={onRemove} onMakeDefault={onMakeDefault} />
+                  <PoolRow
+                    key={entry.id}
+                    entry={entry}
+                    label={entryLabel(catalog, entry)}
+                    blocked={removeRefusal(pool, entry)}
+                    pending={pending}
+                    onRemove={onRemove}
+                    onMakeDefault={onMakeDefault}
+                    transport={transports?.[entry.runner_id] ?? 'acp'}
+                    onSetTransport={onSetTransport}
+                  />
                 ))}
               </ul>
             )}
+            {onSetTransport && pool.some((entry) => entry.cli === 'copilot') ? (
+              <p className="aw-pool-note" data-testid="pool-transport-note">
+                A Copilot model's transport belongs to its runner, so changing it applies to every profile on that
+                runner. Each of their conversations starts a new Copilot session at its next turn; the conversation
+                and its history stay.
+              </p>
+            ) : null}
             {error ? (
               <p className="aw-pool-refusal" role="alert">
                 <Icon name="warning" size={13} /> {error}
@@ -129,6 +158,8 @@ function PoolRow({
   pending,
   onRemove,
   onMakeDefault,
+  transport,
+  onSetTransport,
 }: {
   entry: AgentPoolEntry
   label: string
@@ -136,6 +167,8 @@ function PoolRow({
   pending: boolean
   onRemove: (entry: AgentPoolEntry) => void
   onMakeDefault: (entry: AgentPoolEntry) => void
+  transport: RunnerTransport
+  onSetTransport?: (entry: AgentPoolEntry, transport: RunnerTransport) => void
 }) {
   return (
     <li className="aw-pool-entry" data-default={entry.default ? 'true' : undefined}>
@@ -145,6 +178,22 @@ function PoolRow({
         {/* The CLI once: the label names the model and effort, and a runner's name only repeats them. */}
         <span className="aw-pool-entry-detail">{cliLabel(entry.cli)}</span>
       </span>
+      {entry.cli === 'copilot' && onSetTransport ? (
+        <span className="aw-pool-transport">
+          <span className="aw-pool-entry-detail" aria-hidden="true">
+            Transport
+          </span>
+          <Segmented<RunnerTransport>
+            label={`Transport for ${label}`}
+            size="xs"
+            value={transport}
+            options={TRANSPORT_OPTIONS}
+            onChange={(next) => {
+              if (next !== transport && !pending) onSetTransport(entry, next)
+            }}
+          />
+        </span>
+      ) : null}
       {entry.default ? (
         <span className="aw-pool-default">
           <Icon name="check" size={12} /> Default
