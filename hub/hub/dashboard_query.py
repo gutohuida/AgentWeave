@@ -135,8 +135,8 @@ ARCHIVE_MEANING = (
 @dataclass(frozen=True)
 class ArchiveSource:
     """The project's current archive, for one query: its file, the tables a pass has written to
-    it (their kind's stored archive state is `active` or `stopped`, which the pass stores only
-    once it has written: `history_retention._recorded_state`), and each archived table's key."""
+    it (`history_retention.archive_written`: the pass stores that only once it has written, and
+    keeps it while the file is missing), and each archived table's key."""
 
     path: Optional[str]
     written: FrozenSet[str]
@@ -715,10 +715,14 @@ async def _archive_source(project_id: str) -> Optional[ArchiveSource]:
         folder, _default = await history_retention.archive_folder(db, project)
         path = history_retention.archive_path(folder, project_id)
         rows = await history_retention.policies(db, project_id)
+    # A plain `active` or `stopped` was stored before passes recorded writes: read as written only
+    # while its file is there, as the next pass reads it (`history_retention._recorded_state`).
+    present = path is not None and os.path.isfile(path)
     written = frozenset(
         history_retention.TABLES[kind].table
         for kind, row in rows.items()
-        if row is not None and row.archive_state in ("active", "stopped")
+        if history_retention.archive_written(row)
+        or (present and row is not None and row.archive_state in ("active", "stopped"))
     )
     return ArchiveSource(str(path) if path is not None else None, written, _archived_tables())
 

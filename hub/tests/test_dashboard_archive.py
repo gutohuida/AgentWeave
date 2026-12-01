@@ -135,7 +135,10 @@ async def _mark_written(pid: str) -> None:
             if row is None:
                 db.add(
                     HistoryPolicy(
-                        project_id=pid, kind=kind, action="archive", archive_state="active"
+                        project_id=pid,
+                        kind=kind,
+                        action="archive",
+                        archive_state=history_retention.WRITTEN,
                     )
                 )
         await db.commit()
@@ -480,9 +483,10 @@ async def test_note_is_null_for_a_project_that_never_archived(app, tmp_path):
     }
 
 
-async def test_note_is_null_after_a_pass_that_wrote_nothing_before_this_rule(app, tmp_path):
-    """An `active` a pass stored before it recorded only writes (no archive file behind it) is
-    cleared by the next pass, so the project's panels stop reporting a missing archive."""
+async def test_note_reads_states_stored_before_writes_were_recorded(app, tmp_path):
+    """A plain `active` a pass stored before this rule, whether or not it wrote: with no archive
+    file behind it, it is never-written (no note, before or after the next pass, which clears
+    it); with its file there, the next pass keeps it as written."""
     folder = tmp_path / "stale"
     await _project(Q, folder)
     await _seed_live(Q, LIVE_ONLY)
@@ -490,19 +494,48 @@ async def test_note_is_null_after_a_pass_that_wrote_nothing_before_this_rule(app
         for kind in ("traces", "test_results", "agent_output"):
             db.add(HistoryPolicy(project_id=Q, kind=kind, archive_state="active"))
         await db.commit()
-    assert (await run_query(Q, "select count(*) from trace_spans"))["archive_note"]
+    assert (await run_query(Q, "select count(*) from trace_spans"))["archive_note"] is None
     await _pass(Q, _when(0) + timedelta(days=1))
     assert (await run_query(Q, "select count(*) from trace_spans"))["archive_note"] is None
+    assert set((await _stored_states(Q)).values()) == {None, "unused"}
+
+    # With the file there (an archive written by a pass from before this rule).
+    await _archive(folder, Q, LIVE_ONLY)
+    async with async_session_factory() as db:
+        for kind in ("traces", "test_results", "agent_output"):
+            (await db.get(HistoryPolicy, (Q, kind))).archive_state = "active"
+        await db.commit()
+    await _pass(Q, _when(0) + timedelta(days=1))
+    states = await _stored_states(Q)
+    assert {states[k] for k in ("traces", "test_results", "agent_output")} == {
+        history_retention.WRITTEN
+    }
+
+
+async def test_note_is_null_when_a_first_pass_stops_before_writing(app, tmp_path):
+    """A chosen folder that does not exist stops the first pass (`folder_missing`) with nothing
+    written: the settings show it stopped, and no query says an archive is missing."""
+    folder = tmp_path / "unmounted"
+    await _project(Q, folder)
+    await _seed_live(Q, LIVE_ONLY)
+    report = await _pass(Q, datetime(2026, 12, 1, tzinfo=timezone.utc))
+    assert report["traces"]["archive_state"] == "stopped", report["traces"]
+    assert (await _stored_states(Q))["traces"] == "stopped"
+    for table in TABLES:
+        result = await run_query(Q, f'select count(*) from "{table}"')
+        assert result["archive_note"] is None, table
 
 
 async def test_note_names_only_the_tables_a_real_pass_archived(app, tmp_path):
     """Default policies (event_log deletes): a real pass archives old rows; with the file then
-    removed, the note names exactly the tables the archive held, never event_logs."""
+    removed, the note names exactly the tables the archive held, never event_logs, and it stays
+    through later passes that find nothing to archive."""
     folder = tmp_path / "real"
     folder.mkdir()
     await _project(Q, folder)
     await _seed_live(Q, LIVE_ONLY + ARCHIVE_ONLY)
-    await _pass(Q, datetime(2026, 12, 1, tzinfo=timezone.utc))
+    first = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    await _pass(Q, first)
     path = folder / f"{Q}.history.db"
     connection = sqlite3.connect(str(path))
     try:
@@ -520,6 +553,22 @@ async def test_note_names_only_the_tables_a_real_pass_archived(app, tmp_path):
     note = (await run_query(Q, "select count(*) from trace_spans"))["archive_note"]
     assert [n["table"] for n in note] == held
     assert all(n["reason"] == "the archive file is missing" for n in note)
+
+    # Later passes find nothing to archive and recreate no file: the loss is still reported.
+    for hours in (1, 2):
+        report = await _pass(Q, first + timedelta(hours=hours))
+        assert all(kind["removed"] == 0 for kind in report.values()), report
+        assert not path.exists()
+        later = (await run_query(Q, "select count(*) from trace_spans"))["archive_note"]
+        assert later == note, (hours, await _stored_states(Q))
+
+    # A chosen folder holds no archive yet: its absence is not a lost archive.
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    async with async_session_factory() as db:
+        project = await db.get(Project, Q)
+        await history_retention.choose_archive_folder(db, project, str(moved))
+    assert (await run_query(Q, "select count(*) from trace_spans"))["archive_note"] is None
 
 
 # ------------------------------------------------------------------- every entry point (FR-1, 6)
