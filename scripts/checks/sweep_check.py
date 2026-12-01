@@ -98,6 +98,7 @@ SCOPES: dict[str, tuple[str, ...]] = {
     "hub/tests/test_manager_jobs.py": ("hub/ui/src/__tests__/",),
     "hub/tests/test_no_console_flash.py": (),
     "hub/tests/test_no_runner_literals.py": (),
+    "hub/tests/test_pull_request_host.py": ("hub/tests/fixtures/gh_calls_github_com.json",),
     "hub/tests/test_rebinding_an_agents_runner_starts_clean.py": (),
     "hub/tests/test_spec_journey_words.py": (),
     "hub/tests/test_spec_storage_seam.py": (),
