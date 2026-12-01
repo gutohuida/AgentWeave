@@ -41,6 +41,12 @@ dependencies = [
     # per-match timeout and releases the GIL while it matches, so a backtracking pattern stops
     # at the query's time limit instead of holding every thread, the event loop included.
     "regex>=2022.1",
+    # GitHub's Copilot SDK (imported as `copilot`), for a Copilot runner set to the SDK transport
+    # (hub/hub/copilot_sdk.py, `copilot-runs-through-its-sdk-with-a-context-window-you-choose`
+    # D8). Imported only inside an SDK turn, so an ACP runner never loads it. Its own floor is
+    # pydantic>=2.11 and httpx>=0.24, inside what the Hub already resolves; the ceiling buys a
+    # conscious port at its next major, whose protocol may move again (2.x speaks protocol 4).
+    "microsoft-copilot-sdk>=2.0.3,<3",
     "pywinpty>=2.0; sys_platform == 'win32'",
     "ptyprocess>=0.7; sys_platform != 'win32'",
 ]

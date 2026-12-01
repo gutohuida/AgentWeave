@@ -117,13 +117,20 @@ async def test_an_unknown_transport_is_refused_422(app, auth_headers):
     assert patched.status_code == 422, patched.text
 
 
-@pytest.mark.parametrize("value", [None, "acp", "sdk"])
-def test_the_adapter_returns_acp_for_every_value_until_the_sdk_exists(value):
-    # acp-runner-unchanged: the trigger passes `runner.transport`, and the transport it gets back
-    # is today's ACP one whatever the column holds, until task `sdk-transport` registers its own.
+@pytest.mark.parametrize("value", [None, "acp"])
+def test_the_adapter_returns_acp_for_a_runner_never_set_to_sdk(value):
+    # acp-runner-unchanged: the trigger passes `runner.transport`, and a runner that was never set
+    # to the SDK gets today's ACP transport back.
     transport = get_adapter("copilot").transport(None, value)
     assert isinstance(transport, CopilotAcpTransport)
     assert transport.session_cli == "copilot"
+
+
+def test_the_adapter_returns_the_sdk_transport_for_an_sdk_runner():
+    # Task `sdk-transport` (D5): registered for `transport == "sdk"`, storing `copilot-sdk` (D2).
+    transport = get_adapter("copilot").transport(None, "sdk")
+    assert type(transport).__name__ == "CopilotSdkTransport"
+    assert transport.session_cli == "copilot-sdk"
 
 
 # ---------------------------------------------------------------------------
