@@ -6,9 +6,11 @@ remote; only the GitHub CLI is answered by a fake (`pull_requests._run_gh`), whi
 call the Hub made through `pull_requests.gh`.
 
 FR-3 checked-before-push (chk-ac1), FR-4 draft-at-first (draft-ac1), FR-5 ready-and-back
-(ready-ac1), FR-6 description (desc-ac1), FR-7 squash-setting (sq-ac1, sq-ac2), FR-8 main-moved
-(main-ac1), FR-12 never-merges (nm-ac1). Named by criterion: `-k draft`, `-k check_fails`,
-`-k single`, `-k main_moved`, `-k never`.
+(ready-ac1), FR-6 description (desc-ac1), FR-8 main-moved (main-ac1), FR-12 never-merges
+(nm-ac1), and the lease on the commit the Hub last pushed (`-k refused`). FR-7's push-time squash
+is retired (`a-pull-request-build-lands-every-task-without-hand-repairs-and-says-truthfully-what-
+landed`, FR-2); what replaced it is in `test_pull_request_landing_history.py`. Named by criterion:
+`-k draft`, `-k check_fails`, `-k refused`, `-k main_moved`, `-k never`.
 """
 
 from __future__ import annotations
@@ -382,40 +384,11 @@ async def test_a_task_whose_check_fails_is_sent_back_and_nothing_is_pushed(
     assert fake.calls == [] and fake.prs == {}
 
 
-# --- sq-ac2, sq-ac1 ------------------------------------------------------------------------------
+# --- the lease ------------------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_single_commit_mode_holds_one_commit_above_main(
-    app, auth_headers, author_headers, bind_project_workspace, tmp_path, monkeypatch  # noqa: F811
-):
-    repo, bare, fake, build_id = await _pr_build(
-        app,
-        auth_headers,
-        author_headers,
-        bind_project_workspace,
-        tmp_path,
-        monkeypatch,
-        pr_single_commit=True,
-    )
-    tasks = await _tasks_by_key()
-    branch = f"refs/heads/{pull_requests.build_branch_name(build_id)}"
-    await _work(repo, tasks["t1"], "alpha.py", "a = 1\n")
-    await _approve(tasks["t1"])
-    await _work(repo, tasks["t2"], "beta.py", "b = 2\n")
-    await _approve(tasks["t2"])
-
-    tip = _remote(bare, branch)
-    above = git(bare, "rev-list", f"refs/heads/main..{tip}").stdout.split()
-    assert above == [tip], f"{len(above)} commits above main"
-    files = git(bare, "ls-tree", "--name-only", tip).stdout.split()
-    assert {"alpha.py", "beta.py", "README.md"} <= set(files)
-    assert git(bare, "rev-parse", f"{tip}^").stdout.strip() == _remote(bare, "refs/heads/main")
-    assert fake.prs[1]["isDraft"] is False
-
-
-@pytest.mark.asyncio
-async def test_single_commit_push_is_refused_over_someone_elses_commit(
+async def test_a_push_is_refused_over_someone_elses_commit(
     app, auth_headers, author_headers, bind_project_workspace, tmp_path, monkeypatch  # noqa: F811
 ):
     repo, bare, fake, build_id = await _pr_build(

@@ -154,8 +154,6 @@ export interface ProjectSettings {
   /** Keep the local main and the remote's in step (`local-and-github-main-stay-in-sync`); follows
    *  PR landing until the operator sets it. */
   main_sync?: boolean
-  /** With PR landing on, one commit holding the whole build rather than one per task. */
-  pr_single_commit?: boolean
   /** The PR's own CI is the full check: a PR build pushes without landing-phase checks locally
    *  (`the-pr-s-ci-is-the-full-check`). Refused while PR landing is off; turned off with it. */
   pr_ci_full_check?: boolean
