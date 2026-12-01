@@ -280,7 +280,9 @@ class CodexAdapter(RunnerAdapter):
     ) -> Optional[Dict[str, str]]:
         return proc_env
 
-    def transport(self, flags: Optional[Sequence[str]]) -> StreamTransport | RpcTransport:
+    def transport(
+        self, flags: Optional[Sequence[str]], transport: Optional[str] = None
+    ) -> StreamTransport | RpcTransport:
         if codex_appserver.APP_SERVER_OPT_OUT_FLAG in (flags or []):
             return _STREAM_TRANSPORT
         return _RPC_TRANSPORT

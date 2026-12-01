@@ -15,6 +15,7 @@ const RUNNERS = [
 ]
 
 vi.mock('@/api/runners', () => ({
+  useUpdateRunner: () => ({ mutate: vi.fn(), isPending: false }),
   useRunners: () => ({ data: RUNNERS, isLoading: false }),
   useBindAgentModel: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
   useProviderLaunchability: () => ({ data: undefined }),

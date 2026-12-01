@@ -194,25 +194,64 @@ def set_provider_session(
     conversation.provider_session_cli = cli if session_id is not None else None
 
 
-def foreign_session_cli(conversation: Conversation, runner_cli: str) -> Optional[str]:
-    """The CLI whose session *conversation* holds, when it is known and is not *runner_cli*.
+#: The `provider_session_cli` of a session Copilot's SDK made. An ACP session keeps `copilot`: the
+#: same CLI, but the SDK is never handed an ACP id, nor ACP an SDK one
+#: (`copilot-runs-through-its-sdk-with-a-context-window-you-choose` D2).
+COPILOT_SDK_SESSION_CLI = "copilot-sdk"
 
-    None when the conversation holds no session, when its CLI is not known (that session is
-    resumed as it always was), or when the session is *runner_cli*'s own.
+
+def runner_session_cli(cli: str, transport: Optional[str]) -> str:
+    """The session identity of a runner of *cli* on *transport*: what `provider_session_cli`
+    holds for a session its turns make, and what `foreign_session_cli` compares with (D2).
+    `copilot-sdk` for a Copilot runner on the SDK; the bare CLI otherwise, NULL transport included.
     """
+    if cli == "copilot" and transport == "sdk":
+        return COPILOT_SDK_SESSION_CLI
+    return cli
+
+
+def foreign_session_cli(conversation: Conversation, session_cli: str) -> Optional[str]:
+    """The CLI whose session *conversation* holds, when it is not *session_cli*'s own.
+
+    *session_cli* is the bound runner's session identity (`runner_session_cli`), not its bare CLI,
+    so a Copilot runner switched between ACP and the SDK gives up the other transport's session.
+
+    None when the conversation holds no session or the session is *session_cli*'s own, and when its
+    CLI is not known: that session is resumed as it always was -- except by an SDK turn, which
+    treats it as ACP's (`copilot`), since every Copilot session stored before D2 was made over ACP
+    and the SDK must never be handed one.
+    """
+    if not conversation.provider_session_id:
+        return None
     held = conversation.provider_session_cli
-    if conversation.provider_session_id and held and held != runner_cli:
-        return held
-    return None
+    if held is None:
+        return "copilot" if session_cli == COPILOT_SDK_SESSION_CLI else None
+    return held if held != session_cli else None
+
+
+def _session_cli_label(cli: str) -> str:
+    return "Copilot over the SDK" if cli == COPILOT_SDK_SESSION_CLI else cli
 
 
 def session_not_carried_sentence(agent: str, from_cli: str, to_cli: str) -> str:
     """What the operator reads in the conversation and the agent reads at the head of its prompt
     when its runner's CLI changed under a conversation that had a session: one sentence, so the
-    two cannot disagree (`the-crossing-is-said`)."""
+    two cannot disagree (`the-crossing-is-said`). *from_cli*/*to_cli* are session identities, so
+    a Copilot runner switched between its transports is said as that (D2)."""
+    copilot_pair = {from_cli, to_cli} == {"copilot", COPILOT_SDK_SESSION_CLI}
+    if copilot_pair:
+        to_label = "the SDK" if to_cli == COPILOT_SDK_SESSION_CLI else "ACP"
+        from_label = "ACP" if to_cli == COPILOT_SDK_SESSION_CLI else "the SDK"
+        return (
+            f"{agent}'s runner now reaches Copilot over {to_label}; this conversation's earlier "
+            f"turns ran over {from_label}, and a Copilot session made over {from_label} is not "
+            f"continued over {to_label}, so they are not in this session. This turn starts a new "
+            f"one."
+        )
+    to_label, from_label = _session_cli_label(to_cli), _session_cli_label(from_cli)
     return (
-        f"{agent} now runs on {to_cli}; this conversation's earlier turns ran on {from_cli}, and "
-        f"{to_cli} cannot continue a {from_cli} session, so they are not in this session. "
+        f"{agent} now runs on {to_label}; this conversation's earlier turns ran on {from_label}, "
+        f"and {to_label} cannot continue a {from_label} session, so they are not in this session. "
         f"This turn starts a new one."
     )
 
