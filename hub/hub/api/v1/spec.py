@@ -4449,7 +4449,7 @@ async def _refuse_direct_landing_on_protected_main(session: AsyncSession, projec
         root = (await project_workspace.resolve_project_workspace(session, project_id)).root
     except project_workspace.ProjectWorkspaceError:
         return
-    reason = await blocking.run(builds.main_protection, root, project.main_branch)
+    reason = await blocking.run(builds.main_protection, root, project.main_branch, project.pr_host)
     if reason is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -4478,7 +4478,7 @@ async def _refuse_pull_request_landing(session: AsyncSession, project_id: str) -
             "workspace_unavailable",
             f"the project directory is unavailable, so its pull-request host cannot be checked: {exc}",
         ) from exc
-    problem = await blocking.run(pr_hosts.readiness, root)
+    problem = await blocking.run(pr_hosts.readiness, root, project.pr_host)
     if problem is not None:
         raise HTTPException(
             status_code=422,
@@ -4489,7 +4489,11 @@ async def _refuse_pull_request_landing(session: AsyncSession, project_id: str) -
     # FR-3): its tasks would be pushed unchecked by anything.
     if project.pr_ci_full_check:
         waiting = await blocking.run(
-            pull_requests.wait_problem, root, project.main_branch, project.pr_ci_check_names or []
+            pull_requests.wait_problem,
+            root,
+            project.main_branch,
+            project.pr_ci_check_names or [],
+            project.pr_host,
         )
         if waiting is not None:
             raise _unprocessable(

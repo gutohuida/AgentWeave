@@ -105,3 +105,117 @@ def test_readiness_codes_are_checked_in_order(tmp_path, monkeypatch):
     assert pr_hosts.readiness(repo).code == pr_hosts.HOST_CLI_NOT_SIGNED_IN
     monkeypatch.setenv("PATH", paths["signed-in"])
     assert pr_hosts.readiness(repo) is None
+
+
+# --- FR-4 host-setting ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_reads_auto_for_an_existing_and_a_new_project_and_changes_to_github(
+    app, auth_headers, bind_project_workspace, tmp_path
+):
+    """existing-project-reads-auto: the fixture's project and one created through the route both
+    read `auto`; the setting changes to `github` and reads back. (Rows from before migration 0200
+    are `test_migration_0200_adds_pr_host_reading_auto`.)"""
+    await _repo(tmp_path, bind_project_workspace)
+    read = await app.get(SETTINGS, headers=auth_headers)
+    assert read.status_code == 200, read.text
+    assert read.json()["pr_host"] == "auto"
+
+    created = await app.post(
+        "/api/v1/projects/create",
+        json={"path": str(tmp_path / "fresh"), "name": "Fresh"},
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+    fresh = await app.get(f"/api/v1/projects/{created.json()['id']}/settings", headers=auth_headers)
+    assert fresh.status_code == 200, fresh.text
+    assert fresh.json()["pr_host"] == "auto"
+
+    changed = await app.put(SETTINGS, json={"pr_host": "github"}, headers=auth_headers)
+    assert changed.status_code == 200, changed.text
+    assert (await app.get(SETTINGS, headers=auth_headers)).json()["pr_host"] == "github"
+    assert (await _project()).pr_host == "github"
+
+
+# --- FR-5 unknown-host-refused -------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_unknown_host_is_refused_422_naming_the_allowed_values(
+    app, auth_headers, bind_project_workspace, tmp_path
+):
+    await _repo(tmp_path, bind_project_workspace)
+    refused = await app.put(SETTINGS, json={"pr_host": "gitlab"}, headers=auth_headers)
+    assert refused.status_code == 422, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "unknown_pr_host"
+    assert detail["allowed"] == ["auto", "github"]
+    assert (await app.get(SETTINGS, headers=auth_headers)).json()["pr_host"] == "auto"
+    assert (await _project()).pr_host == "auto"
+
+
+# --- FR-13 host-change-refused-while-open --------------------------------------------------------
+
+
+async def _pr_build_row(build_id, **fields):
+    from hub.db.engine import async_session_factory
+
+    fields.setdefault("landing", "pull_request")
+    async with async_session_factory() as session:
+        session.add(
+            Build(
+                id=build_id,
+                project_id="proj-test",
+                document_id=f"spdoc-{build_id}",
+                driver="hand",
+                level="reviewed",
+                **fields,
+            )
+        )
+        await session.commit()
+
+
+async def _set_build(build_id, **fields):
+    from hub.db.engine import async_session_factory
+
+    async with async_session_factory() as session:
+        build = await session.get(Build, build_id)
+        for name, value in fields.items():
+            setattr(build, name, value)
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_host_change_refused_while_open_then_accepted_once_merged(
+    app, auth_headers, bind_project_workspace, tmp_path
+):
+    """change-refused-while-open: a stopped pull-request build whose PR is open blocks the change
+    (409 naming it, the setting unchanged); once its PR is merged the same change is accepted. A
+    running pull-request build with no PR yet blocks it too, and a direct build never does."""
+    await _repo(tmp_path, bind_project_workspace)
+    await _pr_build_row("build-open", state="stopped", pr_number=7, pr_state="ready")
+    await _pr_build_row("build-direct", state="running", landing="main")
+
+    refused = await app.put(SETTINGS, json={"pr_host": "github"}, headers=auth_headers)
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "pr_build_open"
+    assert detail["builds"] == ["build-open"]
+    assert "build-open" in detail["message"]
+    assert (await app.get(SETTINGS, headers=auth_headers)).json()["pr_host"] == "auto"
+
+    # Sending the value it already has is no change, and is not refused.
+    same = await app.put(SETTINGS, json={"pr_host": "auto"}, headers=auth_headers)
+    assert same.status_code == 200, same.text
+
+    await _set_build("build-open", pr_state="merged")
+    await _pr_build_row("build-running", state="running")
+    refused = await app.put(SETTINGS, json={"pr_host": "github"}, headers=auth_headers)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["builds"] == ["build-running"]
+
+    await _set_build("build-running", state="finished")
+    accepted = await app.put(SETTINGS, json={"pr_host": "github"}, headers=auth_headers)
+    assert accepted.status_code == 200, accepted.text
+    assert (await app.get(SETTINGS, headers=auth_headers)).json()["pr_host"] == "github"

@@ -64,7 +64,7 @@ async def test_protected_main_refused_at_start(
     await _project(tmp_path, bind_project_workspace)
     asked: list = []
 
-    def protected(root, branch):
+    def protected(root, branch, setting="auto"):
         asked.append(branch)
         return RULE
 
@@ -98,7 +98,7 @@ async def test_an_unprotected_main_starts_a_direct_build_after_a_sync(
     """The read answering nothing lets the build start, and the start syncs: the operator's
     commit is on the remote once the build exists (FR-6, D7)."""
     repo, bare = await _project(tmp_path, bind_project_workspace)
-    monkeypatch.setattr(builds, "main_protection", lambda root, branch: None)
+    monkeypatch.setattr(builds, "main_protection", lambda root, branch, setting="auto": None)
     mine = _commit(repo, "operator.py", "x = 1\n", "the operator's own commit")
     await _roster_rows("dev", "qa")
     await _approved(app, auth_headers, author_headers, _document())
@@ -116,7 +116,7 @@ async def test_a_project_that_does_not_sync_is_never_asked_about_protection(
     """FR-12: with the sync off a direct landing pushes nothing, so no host is asked."""
     await _project(tmp_path, bind_project_workspace, sync=False)
 
-    def never(root, branch):
+    def never(root, branch, setting="auto"):
         raise AssertionError("the protection read ran for a project that does not sync")
 
     monkeypatch.setattr(builds, "main_protection", never)

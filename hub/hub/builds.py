@@ -930,14 +930,14 @@ class Settings:
 MAIN_PROTECTED = "main_protected"
 
 
-def main_protection(root: Path, branch: str) -> Optional[str]:
+def main_protection(root: Path, branch: str, setting: str = "auto") -> Optional[str]:
     """Why the project's pull-request host does not accept direct pushes to *branch*, or None where
     it does or cannot say (FR-5), as the host answers it (`PullRequestHost.main_protection`). A
     project with no remote a host recognises answers None: a push git refuses is classified there
     instead (D6). Blocking: runs the host's CLI, so call it off the event loop."""
     from . import pr_hosts
 
-    selected = pr_hosts.select(root)
+    selected = pr_hosts.select(root, setting)
     if isinstance(selected, pr_hosts.Problem):
         return None
     return selected.host.main_protection(root, selected.remote, branch)
