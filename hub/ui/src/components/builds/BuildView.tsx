@@ -1,7 +1,8 @@
 import * as React from 'react'
 import { Icon } from '@/components/common/Icon'
 import { quietWords } from '@/lib/quiet'
-import { MainSyncNotice } from '@/components/spec/PullRequestLine'
+import { useCheckBuildPullRequest } from '@/api/pullRequests'
+import { MainSyncNotice, PullRequestLine } from '@/components/spec/PullRequestLine'
 import { TraceDrawerPanel } from '@/components/traces/TraceDrawer'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
@@ -105,6 +106,23 @@ export function BuildView(props: BuildViewProps) {
   return <BuildViewLoaded {...props} read={read} />
 }
 
+/** A build landing as a pull request: its PR line with 'check now', and opening the build asks
+ *  GitHub in the background, as the spec page's build strip does (`a-build-lands-as-one-pull-request`,
+ *  FR-9). Without it a PR merged after its CI concluded read as open until the spec page was opened. */
+function BuildPullRequestLine({ build }: { build: BuildRead['build'] }) {
+  const askGitHub = useCheckBuildPullRequest().mutate
+  const pullRequestBuild = build.landing === 'pull_request' && build.state !== 'finished'
+  React.useEffect(() => {
+    if (pullRequestBuild) askGitHub({ buildId: build.id, wait: false })
+  }, [pullRequestBuild, build.id, askGitHub])
+  if (build.landing !== 'pull_request') return null
+  return (
+    <div className="aw-spec-message">
+      <PullRequestLine pullRequest={build.pull_request} buildId={build.id} />
+    </div>
+  )
+}
+
 /** Shaped like the view, shown only after a short delay (`.aw-delayed`), announced once: the
  *  header's lines, the five figures, and task rows on the table's own grid, so nothing moves when
  *  the build arrives (P19). */
@@ -187,6 +205,7 @@ function BuildViewLoaded({ read, now, address, onAddressChange, refreshError, on
   return (
     <div className="aw-bv" data-testid="build-view" data-build-id={read.build.id}>
       <BuildHeader read={read} now={now} totals={totals} stalls={stalls ?? []} stallsUnread={Boolean(stallsUnread)} refreshError={refreshError ?? null} onRetry={onRetry} onOpenDocument={onOpenDocument} onShowNeeds={() => setFilter('needs-you')} />
+      <BuildPullRequestLine build={read.build} />
       <MainSyncNotice />
 
       <section className="aw-bv-tasks" aria-label="Tasks">

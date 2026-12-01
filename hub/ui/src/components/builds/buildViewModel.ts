@@ -3,6 +3,7 @@ import type { TaskStatus } from '@/components/spec/page/model'
 import { TASK_STATUS_LABEL } from '@/components/spec/page/model'
 import type { CostCell } from '@/lib/format'
 import { hubDate } from '@/lib/hubTime'
+import type { BuildPullRequest } from '@/api/pullRequests'
 
 /** The build view (spec `a-build-view-showing-every-task-and-run-of-a-build`): one screen per build,
  *  and the two compact summaries that open it. Everything the three surfaces count, word or order
@@ -45,6 +46,10 @@ export interface BuildHeaderRead {
   needs_operator: BuildNeedsRead | null
   /** The operator dismissed it from the sidebar and its needs are still the ones dismissed. */
   attention_dismissed: boolean
+  /** Where its approved work lands: `main`, `nowhere` or `pull_request`. */
+  landing?: string | null
+  /** Its pull request as the spec page's build strip reads it; null for a build landing elsewhere. */
+  pull_request?: BuildPullRequest | null
 }
 
 export interface BuildTaskRead {

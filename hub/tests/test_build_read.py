@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from hub.db.engine import async_session_factory
 from hub.db.models import (
+    Build,
     RequirementEvidence,
     Run,
     SpecRequirement,
@@ -203,3 +204,34 @@ async def test_a_build_reads_its_tasks_in_order_with_runs_send_backs_and_evidenc
 async def test_another_projects_build_has_no_tasks_read(app, auth_headers):
     read = await app.get(f"{BASE}/builds/build-nope/tasks", headers=auth_headers)
     assert read.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_pull_request_builds_read_carries_its_landing_and_pull_request(
+    app, auth_headers, author_headers  # noqa: F811
+):
+    # The build view shows the PR and asks GitHub on open, as the spec page's strip does (FR-9):
+    # opening a build from the side panel alone never asked, so a merged PR stayed "draft".
+    await _roster_rows("dev", "qa")
+    await _approved(app, auth_headers, author_headers, _document())
+    built = await _build(app, auth_headers, driver="hand", level="reviewed", builders=["dev"])
+    assert built.status_code == 200, built.text
+    build_id = built.json()["build_outcome"]["build"]["id"]
+
+    read = await app.get(f"{BASE}/builds/{build_id}/tasks", headers=auth_headers)
+    assert read.status_code == 200, read.text
+    assert read.json()["build"]["landing"] != "pull_request"
+    assert read.json()["build"]["pull_request"] is None
+
+    async with async_session_factory() as db:
+        build = await db.get(Build, build_id)
+        build.landing, build.pr_number, build.pr_state = "pull_request", 24, "draft"
+        build.pr_url = "https://github.com/o/r/pull/24"
+        await db.commit()
+    header = (await app.get(f"{BASE}/builds/{build_id}/tasks", headers=auth_headers)).json()[
+        "build"
+    ]
+    assert header["landing"] == "pull_request"
+    assert header["pull_request"]["number"] == 24
+    assert header["pull_request"]["state"] == "draft"
+    assert header["pull_request"]["url"] == "https://github.com/o/r/pull/24"

@@ -17,7 +17,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import build_needs, quiet_turns, work_tally
+from . import build_needs, builds, quiet_turns, work_tally
 from .db.models import (
     Build,
     RequirementEvidence,
@@ -315,6 +315,10 @@ async def build_read(
             "stop_reason": build.stop_reason,
             "needs_operator": needs.build,
             "attention_dismissed": build_needs.attention_dismissed(build, needs),
+            # How it lands, and its pull request as the spec page's build strip reads it: the view
+            # shows it and asks GitHub on open (`a-build-lands-as-one-pull-request`, FR-9, FR-13).
+            "landing": build.landing,
+            "pull_request": builds.pull_request_view(build),
         },
         "tasks": tasks_read,
         "build_runs": on_build,
