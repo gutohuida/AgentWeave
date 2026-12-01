@@ -584,6 +584,7 @@ async def _run_panel(project_id: str, panel: Dict[str, Any]) -> Dict[str, Any]:
         "row_count": 0,
         "truncated": False,
         "elapsed_ms": None,
+        "archive_note": None,
         "error": None,
         "warning": None,
     }
@@ -601,6 +602,7 @@ async def _run_panel(project_id: str, panel: Dict[str, Any]) -> Dict[str, Any]:
         row_count=result["row_count"],
         truncated=result["truncated"],
         elapsed_ms=result["elapsed_ms"],
+        archive_note=result.get("archive_note"),
     )
     out["warning"] = drawing_warning(str(panel.get("kind")), result["columns"], result["rows"])
     return out

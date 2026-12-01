@@ -30,20 +30,31 @@ given the time left before the query's deadline and releases the GIL while it ma
 
 `query_reference()` is generated from the running models (FR-7): exactly the tables and columns
 the views expose, with each column's type and a meaning taken from the model's own comments.
+
+**One history across live and archive** (`dashboards-can-include-archived-history`, D1-D3). The
+project's current archive (`history_retention.archive_folder` / `archive_path`) is attached to the
+same connection read-only, under a second random `aw_src_` schema refused by name like the first.
+`trace_spans`, `test_history`, `agent_outputs` and `event_logs` are then views of the live rows
+plus the archived rows whose key is not held live (live wins on a shared key: it is the newer
+copy), both under the same scope clause and column list. The authorizer admits the archive's
+storage only from those views. An archive that cannot be read leaves the live rows answered and
+says which tables it left out, and why, in the result's `archive_note`.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import inspect
+import os
 import re
 import secrets
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, TypedDict
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple, TypedDict
 from urllib.parse import quote
 
 import regex
@@ -98,12 +109,38 @@ _MAX_WORKERS = 4
 _executor: Optional[ThreadPoolExecutor] = None
 
 
+class ArchiveNote(TypedDict):
+    table: str
+    reason: str
+
+
 class QueryResult(TypedDict):
     columns: List[str]
     rows: List[List[Any]]
     row_count: int
     truncated: bool
     elapsed_ms: float
+    #: None, or one `{table, reason}` per archived table the query read live only (D3).
+    archive_note: Optional[List[ArchiveNote]]
+
+
+#: What each of the four archived tables includes, for the reference (FR-9).
+ARCHIVE_MEANING = (
+    "Includes the project's archived rows: rows the history settings moved out of the live "
+    "database are read from the project's archive, each row once, so this table holds the "
+    "project's whole history, not only the retention window."
+)
+
+
+@dataclass(frozen=True)
+class ArchiveSource:
+    """The project's current archive, for one query: its file, the tables a pass has written to
+    it (`history_retention.archive_written`: the pass stores that only once it has written, and
+    keeps it while the file is missing), and each archived table's key."""
+
+    path: Optional[str]
+    written: FrozenSet[str]
+    keys: Dict[str, str]
 
 
 class QueryRefused(Exception):  # noqa: N818 - "refused" is the outcome, not a fault
@@ -246,6 +283,8 @@ def _reference_tables() -> Tuple[Dict[str, Any], ...]:
         cls, comments = by_table.get(exposed.name, (None, {}))
         doc = inspect.getdoc(cls) if cls is not None else None
         meaning = _clean(doc.split("\n\n", 1)[0], 400) if doc else exposed.name.replace("_", " ")
+        if exposed.name in _archived_tables():
+            meaning = f"{meaning} {ARCHIVE_MEANING}"
         columns = []
         for name in exposed.columns:
             column = table.columns[name]
@@ -269,6 +308,11 @@ def query_reference(tables: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     return {
         "notes": [
             "Every table holds only the current project's rows; no project filter is needed.",
+            "trace_spans, test_history, agent_outputs and event_logs include the project's "
+            "archived rows: rows its history settings moved out of the live database are read "
+            "from its archive, each row once, so these tables hold the whole history, not only "
+            "the retention window. When the archive cannot be read, the result's archive_note "
+            "lists each table answered from live rows only, and why; otherwise it is null.",
             "SQLite SQL, read-only: SELECT and WITH (recursive CTEs included). Writes, schema "
             "changes, ATTACH and PRAGMA are refused.",
             "Regular expressions: `text_column REGEXP 'pattern'` (Python re syntax; a match counts as part of the query's time limit).",
@@ -395,8 +439,69 @@ def _sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def _archived_tables() -> Dict[str, str]:
+    """The tables a retention pass archives, each with its primary key (`history_retention`)."""
+    from hub.history_retention import TABLES
+
+    return {spec.table: spec.key for spec in TABLES.values()}
+
+
+def _ro_uri(path: str) -> str:
+    return "file:" + quote(path.replace("\\", "/"), safe="/:") + "?mode=ro"
+
+
+def _attach_archive(
+    conn: sqlite3.Connection, archive: Optional[ArchiveSource], live_tables: Set[str]
+) -> Tuple[Optional[str], Set[str], List[ArchiveNote]]:
+    """Attach *archive* read-only under a fresh `aw_src_` schema (D1). Returns the schema (None
+    when nothing was attached), the tables the archive holds, and a note for every archived table
+    left out because the archive could not be read (D3)."""
+    if archive is None or not archive.path:
+        return None, set(), []
+    # Only the tables a pass wrote are left out: a project that never archived a row has no note,
+    # and neither has a table whose kind deletes.
+    named = sorted(t for t in archive.keys if t in live_tables and t in archive.written)
+
+    def left_out(reason: str) -> List[ArchiveNote]:
+        return [{"table": table, "reason": reason} for table in named]
+
+    if not os.path.isfile(archive.path):
+        # The reason never names the file: it is this machine's path (FR-3 of the dashboards).
+        return None, set(), left_out("the archive file is missing")
+    schema = _SOURCE_PREFIX + secrets.token_hex(8)
+    try:
+        conn.execute(f"ATTACH DATABASE ? AS {schema}", (_ro_uri(archive.path),))
+    except sqlite3.Error as exc:
+        return None, set(), left_out(f"the archive could not be opened ({exc})")
+    try:
+        present = {
+            row[0]
+            for row in conn.execute(f"SELECT name FROM {schema}.sqlite_master WHERE type = 'table'")
+        }
+    except sqlite3.Error as exc:
+        with contextlib.suppress(sqlite3.Error):
+            conn.execute(f"DETACH DATABASE {schema}")
+        return None, set(), left_out(f"the archive could not be read ({exc})")
+    return schema, present, []
+
+
+def _union(live: str, archive: str, table: str, key: str, columns: List[str], scope: str) -> str:
+    """The archived half of *table*'s view: its rows whose key is not held live (D2: live wins,
+    being the newer copy during a pass and after a span changed)."""
+    select = ", ".join(f'a."{c}"' for c in columns)
+    return (
+        f' UNION ALL SELECT {select} FROM {archive}."{table}" AS a WHERE {scope}'
+        f' AND NOT EXISTS (SELECT 1 FROM {live}."{table}" AS l WHERE l."{key}" = a."{key}")'
+    )
+
+
 def _run_sync(
-    database_file: str, project_id: str, sql: str, timeout: float, max_rows: int
+    database_file: str,
+    project_id: str,
+    sql: str,
+    timeout: float,
+    max_rows: int,
+    archive: Optional[ArchiveSource] = None,
 ) -> QueryResult:
     started = time.monotonic()
     _check_text(sql)
@@ -408,12 +513,14 @@ def _run_sync(
     deadline = time.monotonic() + timeout
     conn = sqlite3.connect("file::memory:", uri=True, check_same_thread=False)
     try:
-        uri = "file:" + quote(database_file.replace("\\", "/"), safe="/:") + "?mode=ro"
-        conn.execute(f"ATTACH DATABASE ? AS {schema}", (uri,))
+        conn.execute(f"ATTACH DATABASE ? AS {schema}", (_ro_uri(database_file),))
         present = {
             row[0]
             for row in conn.execute(f"SELECT name FROM {schema}.sqlite_master WHERE type = 'table'")
         }
+        archive_schema, archived, notes = _attach_archive(conn, archive, present)
+        sources = {schema} if archive_schema is None else {schema, archive_schema}
+        keys = archive.keys if archive is not None else {}
         views: Dict[str, str] = {}
         pid = _sql_literal(project_id)
         for exposed in _exposed_tables():
@@ -427,11 +534,33 @@ def _run_sync(
                 continue
             scope = exposed.scope.format(src=schema, pid=pid)
             select = ", ".join(f'"{c}"' for c in columns)
-            conn.execute(
-                f'CREATE TEMP VIEW "{exposed.name}" AS SELECT {select} '
-                f'FROM {schema}."{exposed.name}" WHERE {scope}'
-            )
+            body = f'SELECT {select} FROM {schema}."{exposed.name}" WHERE {scope}'
+            key = keys.get(exposed.name)
+            if archive_schema is not None and key is not None and exposed.name in archived:
+                try:
+                    have = {
+                        row[1]
+                        for row in conn.execute(
+                            f'PRAGMA {archive_schema}.table_info("{exposed.name}")'
+                        )
+                    }
+                except sqlite3.Error as exc:
+                    reason = f"the archive could not be read ({exc})"
+                    notes.append({"table": exposed.name, "reason": reason})
+                else:
+                    lacking = [c for c in columns if c not in have]
+                    if lacking:
+                        plural = "s" if len(lacking) > 1 else ""
+                        reason = f"the archive's table lacks the live column{plural} " + ", ".join(
+                            lacking
+                        )
+                        notes.append({"table": exposed.name, "reason": reason})
+                    else:
+                        body += _union(schema, archive_schema, exposed.name, key, columns, scope)
+            conn.execute(f'CREATE TEMP VIEW "{exposed.name}" AS {body}')
             views[exposed.name] = exposed.name
+        #: Tables the attached files hold that no view covers.
+        hidden = (present | archived) - set(views)
         conn.execute("PRAGMA query_only = ON")
 
         def regexp(pattern: Any, value: Any) -> Optional[int]:
@@ -469,10 +598,15 @@ def _run_sync(
             source: Optional[str],
         ) -> int:
             if action == _SQLITE_READ:
-                # No database: a CTE's or subquery's own result (`count(*)` over one), not storage.
-                if db is None or (db == "temp" and arg1 in views):
+                # No database: a CTE's or subquery's own result (`count(*)` over one), not
+                # storage; but SQLite reports a count or existence read of a stored table the
+                # same way, so one naming a table no view covers (`archive_schema`) is refused.
+                if (db is None and arg1 not in hidden) or (db == "temp" and arg1 in views):
                     return sqlite3.SQLITE_OK
-                if db == schema and source in views:
+                # A source file is reached only through a view: the query cannot name its
+                # schema. The anti-join's rowid-only lookup (no column) carries no view as its
+                # source, so it is admitted on a table a view covers.
+                if db in sources and (source in views or (not arg2 and arg1 in views)):
                     return sqlite3.SQLITE_OK
                 table = arg1 or "?"
                 why = NOT_QUERYABLE_TABLES.get(
@@ -499,7 +633,9 @@ def _run_sync(
         except sqlite3.Error as exc:
             if refusal:
                 raise refusal[0] from None
-            text = str(exc).replace(schema + ".", "")
+            text = str(exc)
+            for name in sources:
+                text = text.replace(name + ".", "")
             if "interrupted" in text or regex_timed_out:
                 raise QueryRefused(
                     "timeout", f"The query ran longer than {timeout:g} seconds and was stopped."
@@ -520,6 +656,7 @@ def _run_sync(
             "row_count": len(rows),
             "truncated": truncated,
             "elapsed_ms": round((time.monotonic() - started) * 1000, 1),
+            "archive_note": notes or None,
         }
     finally:
         conn.close()
@@ -555,12 +692,39 @@ async def run_query(project_id: str, sql: str) -> QueryResult:
     if not isinstance(sql, str) or not sql.strip():
         raise QueryRefused("query_error", "The query is empty.")
     database_file = await _database_file()
+    archive = await _archive_source(project_id)
     timeout = float(config.settings.aw_dashboard_query_timeout)
     max_rows = int(config.settings.aw_dashboard_query_max_rows)
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
-        _pool(), _run_sync, database_file, project_id, sql, timeout, max_rows
+        _pool(), _run_sync, database_file, project_id, sql, timeout, max_rows, archive
     )
+
+
+async def _archive_source(project_id: str) -> Optional[ArchiveSource]:
+    """The project's current archive (FR-5: never a previous one a folder change left behind),
+    and the tables a pass has written to it; None for a project the Hub does not hold."""
+    from hub import history_retention
+    from hub.db.engine import async_session_factory
+    from hub.db.models import Project
+
+    async with async_session_factory() as db:
+        project = await db.get(Project, project_id)
+        if project is None:
+            return None
+        folder, _default = await history_retention.archive_folder(db, project)
+        path = history_retention.archive_path(folder, project_id)
+        rows = await history_retention.policies(db, project_id)
+    # A plain `active` or `stopped` was stored before passes recorded writes: read as written only
+    # while its file is there, as the next pass reads it (`history_retention._recorded_state`).
+    present = path is not None and os.path.isfile(path)
+    written = frozenset(
+        history_retention.TABLES[kind].table
+        for kind, row in rows.items()
+        if history_retention.archive_written(row)
+        or (present and row is not None and row.archive_state in ("active", "stopped"))
+    )
+    return ArchiveSource(str(path) if path is not None else None, written, _archived_tables())
 
 
 def exposed_table_names() -> Sequence[str]:
