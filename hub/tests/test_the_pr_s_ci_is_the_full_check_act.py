@@ -21,6 +21,7 @@ from sqlalchemy import select
 from hub import pull_requests
 from hub.db.engine import async_session_factory
 from hub.db.models import Task, TaskCheckRun
+from hub.pr_hosts import github as github_host
 
 from .test_a_build_has_a_driver_a_level_and_its_people import (
     _tasks_by_key,
@@ -67,8 +68,8 @@ async def _ci_build(app, auth_headers, run_headers, bind_project_workspace, tmp_
         **extra,
     )
     github = CIGitHub()
-    mp.setattr(pull_requests, "_run_gh", github)
-    mp.setattr(pull_requests, "github_repo", lambda root: "example/example")
+    mp.setattr(github_host, "_run_gh", github)
+    mp.setattr(github_host, "github_repo", lambda root, remote: "example/example")
     return repo, github, build_id, await _tasks_by_key(), ledger
 
 
@@ -113,8 +114,8 @@ async def test_with_the_setting_on_no_landing_check_runs_before_the_push(
         pr_ci_check_names=[CHECK] if ci_on else [],
         checks=[check],
     )
-    monkeypatch.setattr(pull_requests, "_run_gh", CIGitHub())
-    monkeypatch.setattr(pull_requests, "github_repo", lambda root: "example/example")
+    monkeypatch.setattr(github_host, "_run_gh", CIGitHub())
+    monkeypatch.setattr(github_host, "github_repo", lambda root, remote: "example/example")
     t1 = (await _tasks_by_key())["t1"]
     try:
         work = await _work(repo, t1, "alpha.py", "a = 1\n")

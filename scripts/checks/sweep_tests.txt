@@ -40,6 +40,7 @@ hub/tests/test_firing_decision_is_shared.py
 hub/tests/test_manager_jobs.py
 hub/tests/test_no_console_flash.py
 hub/tests/test_no_runner_literals.py
+hub/tests/test_pull_request_host.py
 hub/tests/test_rebinding_an_agents_runner_starts_clean.py
 hub/tests/test_spec_journey_words.py
 hub/tests/test_spec_storage_seam.py
