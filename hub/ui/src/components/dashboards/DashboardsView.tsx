@@ -242,6 +242,11 @@ export function DashboardsView({ dashboards, selectedId, run, refreshing, error,
               {panel.title}
             </h2>
             <PanelChart panel={panel} />
+            {panel.archive_note && panel.archive_note.length > 0 && (
+              <p data-testid="dashboard-archive-note" className="mt-2 text-xs" style={{ color: 'var(--text-3)' }}>
+                Archived history left out: {panel.archive_note.map((n) => `${n.table} (${n.reason})`).join('; ')}.
+              </p>
+            )}
             {panel.truncated && (
               <p className="mt-2 text-xs" style={{ color: 'var(--text-3)' }}>
                 Showing the first {panel.rows.length} of {panel.row_count} rows.
