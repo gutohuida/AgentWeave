@@ -4,7 +4,10 @@ repositories under `tmp_path` — never the real AgentWeave checkout (see `conft
 from touching real git state via this module).
 """
 
+import shutil
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -574,3 +577,178 @@ async def test_a_task_checkout_says_when_its_task_is_gone(
         if item["kind"] == "task"
     }
     assert gone == {live_id: False, gone_id: True}
+
+
+# --- a half-removed task checkout (`a-pull-request-build-lands-every-task-...`, FR-10, FR-11) ---
+
+HALF_REMOVED_TASK = "task-a1b2c3d4e5f6"
+_REAL_RESOLVE_TURN_WORKSPACE = worktrees.resolve_turn_workspace
+_HALF_REMOVED_REF = f"refs/heads/agentweave/task/{HALF_REMOVED_TASK}"
+
+
+def _task_turn(repo: Path, monkeypatch) -> worktrees.ResolvedWorkspace:
+    """A task turn's provisioning, through the real resolver and the real `ensure_task_worktree`."""
+    monkeypatch.setattr(worktrees, "ensure_task_worktree", _REAL_ENSURE_TASK_WORKTREE)
+    return _REAL_RESOLVE_TURN_WORKSPACE(repo, "builder", {}, task_id=HALF_REMOVED_TASK, base="main")
+
+
+def _half_removed(repo: Path, monkeypatch) -> Path:
+    """The task's checkout, with one commit of its own, then its `.git` link removed -- what a
+    release that deregistered it and could not delete the folder leaves (F693)."""
+    checkout = _task_turn(repo, monkeypatch).path
+    (checkout / "own.txt").write_text("the task's own work\n")
+    _git(checkout, "add", "own.txt")
+    _git(checkout, "commit", "-q", "-m", "own work")
+    (checkout / ".git").unlink()
+    return checkout
+
+
+def _registered_at(repo: Path, path: Path) -> str:
+    """The branch git lists at *path*, or '' when it lists none there."""
+    record = worktrees._registered_worktree_record(repo, path)
+    return record.get("branch", "") if record is not None else ""
+
+
+def _files(folder: Path) -> dict:
+    return {
+        p.relative_to(folder).as_posix(): p.read_bytes()
+        for p in sorted(folder.rglob("*"))
+        if p.is_file() and not p.is_symlink()
+    }
+
+
+def test_a_matching_half_removed_checkout_is_registered_again_in_place(repo, monkeypatch):
+    checkout = _half_removed(repo, monkeypatch)
+    before = _files(checkout)
+
+    resolved = _task_turn(repo, monkeypatch)
+
+    assert resolved.path == checkout
+    assert resolved.replaced_note is None and resolved.notes == ()
+    assert _registered_at(repo, checkout) == _HALF_REMOVED_REF
+    top = Path(_git(checkout, "rev-parse", "--show-toplevel").stdout.strip())
+    assert top.resolve() == checkout.resolve()
+    assert _git(checkout, "status", "--porcelain").stdout.strip() == ""
+    assert {k: v for k, v in _files(checkout).items() if k != ".git"} == before
+    assert not list(checkout.parent.glob(f"{HALF_REMOVED_TASK}*.relink-*"))
+
+
+def test_a_matching_folder_whose_registration_is_gone_is_registered_again(repo, monkeypatch):
+    """The other half of "not its registered checkout": a `.git` link left, its registration gone."""
+    checkout = _task_turn(repo, monkeypatch).path
+    admin = Path(_git(checkout, "rev-parse", "--absolute-git-dir").stdout.strip())
+    shutil.rmtree(admin)
+    assert worktrees._registered_worktree_record(repo, checkout) is None
+    assert (checkout / ".git").is_file()
+
+    resolved = _task_turn(repo, monkeypatch)
+
+    assert resolved.path == checkout and resolved.replaced_note is None
+    assert _registered_at(repo, checkout) == _HALF_REMOVED_REF
+    assert _git(checkout, "status", "--porcelain").stdout.strip() == ""
+
+
+def test_differing_checkout_replaced(repo, monkeypatch):
+    """`differing-checkout-replaced` (FR-11, D2): a fresh checkout at a new path, the old folder
+    byte-for-byte unchanged, and the note naming the old path and '1 tracked file(s) differ'."""
+    checkout = _half_removed(repo, monkeypatch)
+    (checkout / "f.txt").write_text("edited and never committed\n")
+    (checkout / "scratch.txt").write_text("untracked\n")
+    before = _files(checkout)
+
+    resolved = _task_turn(repo, monkeypatch)
+
+    fresh = checkout.with_name(f"{HALF_REMOVED_TASK}-2")
+    assert resolved.path == fresh
+    assert _registered_at(repo, fresh) == _HALF_REMOVED_REF
+    assert (fresh / "own.txt").read_text() == "the task's own work\n"
+    assert _files(checkout) == before, "the old folder was changed"
+    assert not (checkout / ".git").exists()
+    note = resolved.replaced_note
+    assert note is not None and note in resolved.notes
+    assert note == (
+        f"Checkout {checkout} was left behind: 1 tracked file(s) differ from "
+        f"agentweave/task/{HALF_REMOVED_TASK}. A fresh checkout is at {fresh}; "
+        "the old folder was not changed."
+    )
+
+    # Later turns run in the replacement, with nothing more to say.
+    again = _task_turn(repo, monkeypatch)
+    assert again.path == fresh and again.replaced_note is None and again.notes == ()
+    assert worktrees.task_checkout_path(repo, HALF_REMOVED_TASK) == fresh
+    assert [w.path for w in worktrees.list_workspace_branches(repo) if w.kind == "task"] == [
+        fresh.resolve()
+    ]
+
+    # Releasing removes the replacement and still leaves the old folder exactly as it was.
+    released = worktrees.release_task_worktree(repo, HALF_REMOVED_TASK)
+    assert released.released and not fresh.exists()
+    assert _files(checkout) == before
+
+
+def test_a_missing_tracked_file_counts_as_differing(repo, monkeypatch):
+    checkout = _half_removed(repo, monkeypatch)
+    (checkout / "README.md").unlink()
+
+    resolved = _task_turn(repo, monkeypatch)
+
+    assert resolved.path == checkout.with_name(f"{HALF_REMOVED_TASK}-2")
+    assert "1 tracked file(s) differ" in (resolved.replaced_note or "")
+    assert not (checkout / "README.md").exists()
+
+
+def test_line_endings_a_checkout_would_not_write_count_as_differing(repo, monkeypatch):
+    """D2: "the content a checkout of that tip would write on this machine (line endings
+    included)" -- a file git's clean filter would call equal still differs on disk."""
+    # f.txt only: `_half_removed` writes own.txt with the platform's line endings, so `*.txt` made
+    # it differ too on Linux, where they are LF (PR CI, 2026-12-01).
+    (repo / ".gitattributes").write_text("f.txt eol=crlf\n")
+    _git(repo, "add", ".gitattributes")
+    _git(repo, "commit", "-q", "-m", "crlf")
+    checkout = _half_removed(repo, monkeypatch)
+    assert (checkout / "f.txt").read_bytes() == b"line1\r\nline2\r\nline3\r\n"
+    (checkout / "f.txt").write_bytes(b"line1\nline2\nline3\n")
+
+    resolved = _task_turn(repo, monkeypatch)
+
+    assert resolved.path == checkout.with_name(f"{HALF_REMOVED_TASK}-2")
+    assert "1 tracked file(s) differ" in (resolved.replaced_note or "")
+
+
+def test_the_lowest_free_suffix_is_taken(repo, monkeypatch):
+    checkout = _half_removed(repo, monkeypatch)
+    (checkout / "f.txt").write_text("differs\n")
+    taken = checkout.with_name(f"{HALF_REMOVED_TASK}-2")
+    taken.mkdir()
+    (taken / "somebody-else.txt").write_text("x\n")
+
+    resolved = _task_turn(repo, monkeypatch)
+
+    assert resolved.path == checkout.with_name(f"{HALF_REMOVED_TASK}-3")
+    assert (taken / "somebody-else.txt").read_text() == "x\n"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a folder held open blocks removal on Windows")
+def test_held_open_checkout_reused(repo, monkeypatch):
+    """`held-open-checkout-reused` (FR-10, D5): on Windows, a matching half-removed checkout that
+    another process holds open -- a child whose working directory it is -- is registered again
+    at the same path and the turn runs there, where deleting or moving it is impossible."""
+    checkout = _half_removed(repo, monkeypatch)
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], cwd=checkout)
+    try:
+        time.sleep(0.5)
+        # The folder really is held: it cannot be moved aside, the remedy the old refusal asked
+        # for (and nor deleted, which is not tried: that would empty it before failing). Without
+        # this the test could pass on a plain folder.
+        with pytest.raises(OSError):
+            checkout.rename(checkout.with_name("moved-aside"))
+
+        resolved = _task_turn(repo, monkeypatch)
+
+        assert resolved.path == checkout and resolved.replaced_note is None
+        assert _registered_at(repo, checkout) == _HALF_REMOVED_REF
+        assert _git(checkout, "status", "--porcelain").stdout.strip() == ""
+        assert holder.poll() is None, "the holding process ended before provisioning"
+    finally:
+        holder.kill()
+        holder.wait(timeout=30)
