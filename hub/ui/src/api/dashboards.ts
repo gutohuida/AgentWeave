@@ -44,6 +44,8 @@ export interface PanelRun {
   elapsed_ms: number | null
   error: PanelError | null
   warning: string | null
+  /** Tables whose archived rows were left out of this result, and why (FR-6); null when none were. */
+  archive_note?: { table: string; reason: string }[] | null
 }
 
 export interface DashboardRun {

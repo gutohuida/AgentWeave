@@ -120,6 +120,17 @@ runs (`group by` the task), then average those per-task totals over the tasks of
 `(julianday(ended_at) - julianday(started_at)) * 86400`; a run with no `ended_at` has not
 finished, so leave it out.""",
     ),
+    (
+        "Spans, test results, agent output and event logs include archived rows",
+        """`trace_spans`, `test_history`, `agent_outputs` and `event_logs` include the project's archived
+rows: rows its history settings moved out of the live database after their window are read from
+the project's archive, each row once, so a query over months sees the whole history with no
+workaround. A row held both live and archived is counted once, with its live content. Only the
+archive in the project's current archive folder is read; one left behind by a folder change is
+not. When the archive cannot be read (its file is missing or damaged, or a table lacks a column
+the live one has), the query answers from live rows and its result's `archive_note` names each
+table left out and why; otherwise `archive_note` is null.""",
+    ),
 )
 
 #: The worked examples, one per chart kind, as (kind, question, query). Each reads only `tasks` and
