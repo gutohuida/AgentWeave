@@ -24,9 +24,10 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from hub import landing_queue, pull_requests, worktrees
+from hub import landing_queue, pr_hosts, pull_requests, worktrees
 from hub.db.engine import async_session_factory
 from hub.db.models import Build, TaskIntegration
+from hub.pr_hosts import github as github_host
 
 from .test_a_build_has_a_driver_a_level_and_its_people import (
     BASE,
@@ -146,7 +147,7 @@ async def test_a_merged_pr_lands_its_tasks_naming_the_merge_commit_and_moves_mai
     assert sum(call[:2] == ["pr", "view"] for call in fake.calls) == asked
     # Never a merge, an approval or a base change: only reads and the PR's own updates.
     for call in fake.calls:
-        pull_requests.check_gh_call(call)
+        github_host.check_gh_call(call)
 
 
 # --- mc-ac1 --------------------------------------------------------------------------------------
@@ -302,8 +303,13 @@ async def test_a_task_worktree_asks_once_in_the_background_and_idle_time_asks_no
         )
         await db.commit()
     slow = SlowGitHub()
-    monkeypatch.setattr(pull_requests, "_run_gh", slow)
-    monkeypatch.setattr(pull_requests, "gh_executable", lambda: "gh")
+    monkeypatch.setattr(github_host, "_run_gh", slow)
+    monkeypatch.setattr(github_host, "gh_executable", lambda: "gh")
+    monkeypatch.setattr(
+        pr_hosts,
+        "select",
+        lambda root, setting="auto": pr_hosts.Selected(github_host.HOST, "origin", "github.com"),
+    )
 
     started = time.monotonic()
     try:
@@ -391,7 +397,12 @@ async def test_the_hub_starting_and_a_failed_ask_are_recorded_on_the_build(
         calls.append(list(args))
         return subprocess.CompletedProcess(args, 1, "", "HTTP 502: GitHub is down")
 
-    monkeypatch.setattr(pull_requests, "_run_gh", refused)
+    monkeypatch.setattr(github_host, "_run_gh", refused)
+    monkeypatch.setattr(
+        pr_hosts,
+        "select",
+        lambda root, setting="auto": pr_hosts.Selected(github_host.HOST, "origin", "github.com"),
+    )
 
     assert await pull_requests.notice_at_startup() == 1
     await pull_requests.settle_asks()
