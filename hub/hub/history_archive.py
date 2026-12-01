@@ -33,6 +33,7 @@ import contextlib
 import errno
 import json
 import os
+import re
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -72,6 +73,19 @@ class ArchiveStoppedError(Exception):
 
 def _quoted(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
+
+
+_INDEX_HEAD = re.compile(
+    r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?", re.IGNORECASE
+)
+
+
+def archive_index_sql(statement: str) -> str:
+    """A live index's `CREATE INDEX` SQL as the archive runs it: IF NOT EXISTS, not UNIQUE."""
+    rewritten, count = _INDEX_HEAD.subn("CREATE INDEX IF NOT EXISTS ", statement, count=1)
+    if not count:
+        raise ValueError(f"not a CREATE INDEX statement: {statement[:80]}")
+    return rewritten
 
 
 def classify(exc: BaseException, folder: Optional[Path] = None) -> ArchiveStoppedError:
@@ -235,6 +249,18 @@ class Archive:
         except BaseException:
             connection.execute("ROLLBACK")
             raise
+
+    def bring_indexes_into_step(self, statements: Sequence[str]) -> None:
+        """Create the live table's indexes in the archive (FR-7, D4), from their `sqlite_master`
+        SQL, each with IF NOT EXISTS. Changes no archived row. An index is built on this
+        thread, outside the live write lock, and is never UNIQUE here: the archive holds rows
+        from different times, and a duplicate must not stop archiving."""
+        with self._lock:
+            try:
+                for statement in statements:
+                    self.connection.execute(archive_index_sql(statement))
+            except Exception as exc:  # noqa: BLE001
+                raise classify(exc, self.path.parent) from exc
 
     def _record(self, table: str, names: List[str], revision: Optional[str]) -> None:
         self.connection.execute(

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sqlite3
 import stat
 import time
@@ -1440,3 +1441,80 @@ async def test_a_test_that_starts_running_mid_pass_keeps_its_results(
     # t::gone's newest result is the pass's starting maximum id, which never leaves (D5).
     assert left == {"t::late": 31, "t::gone": 1}
     assert report["test_results"]["removed"] == 29
+
+
+# indexes-match-live (FR-7, D4)
+
+
+def _index_defs(connection, table: str) -> dict:
+    """Each index of *table* as (columns or expressions, WHERE clause), by index name."""
+    out = {}
+    for name, sql in connection.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? "
+        "AND sql IS NOT NULL",
+        (table,),
+    ):
+        body = re.sub(
+            r"^\s*CREATE\s+(UNIQUE\s+)?INDEX\s+(IF\s+NOT\s+EXISTS\s+)?", "", sql, flags=re.I
+        )
+        out[name] = re.sub(r"\s+", " ", body.split(" ON ", 1)[1].split(" ", 1)[1]).strip().lower()
+    return out
+
+
+async def test_the_archive_gets_the_live_tables_indexes_without_the_live_lock(
+    app, archive_folder, monkeypatch
+) -> None:
+    """indexes-match-live: an archive created with primary keys only has, after a pass, each live
+    index of the four tables (expression and partial ones included), no archived row changes, and
+    no index builds while the live write lock is held."""
+    kinds = ("traces", "test_results", "agent_output", "event_log")
+    for kind in kinds:
+        await _policy(kind, 1, "archive")
+    old = PASS_NOW - timedelta(days=3)
+    await _seed(
+        _span_row("span-ix", old),
+        _result("check", "t::ix", old, id_=7),
+        _result("check", "t::ix-new", PASS_NOW, id_=8),
+        _output("out-ix", old),
+        _event("evt-ix", old),
+    )
+    free: list = []
+    live = await _live_file()
+    build = history_archive.Archive.bring_indexes_into_step
+
+    def probing(self, statements) -> None:
+        connection = sqlite3.connect(live, timeout=0, isolation_level=None)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("ROLLBACK")
+            free.append(True)
+        except sqlite3.OperationalError:
+            free.append(False)
+        finally:
+            connection.close()
+        build(self, statements)
+
+    monkeypatch.setattr(history_archive.Archive, "bring_indexes_into_step", probing)
+    report = (await history_retention.sweep(now=PASS_NOW, kinds=kinds))[PROJECT]
+    assert all(report[k]["removed"] == 1 for k in kinds), report
+    assert free and all(free), free
+
+    tables = ("trace_spans", "test_history", "agent_outputs", "event_logs")
+    archive = sqlite3.connect(str(archive_folder / f"{PROJECT}.history.db"))
+    liveconn = sqlite3.connect(live)
+    try:
+        for table in tables:
+            wanted = _index_defs(liveconn, table)
+            assert wanted, table
+            assert set(_index_defs(archive, table).values()) >= set(wanted.values()), table
+    finally:
+        archive.close()
+        liveconn.close()
+    assert set(_archived(archive_folder, "agent_outputs", "id")) == {"out-ix"}
+
+
+def test_an_archive_index_is_if_not_exists_and_never_unique() -> None:
+    sql = history_archive.archive_index_sql(
+        "CREATE UNIQUE INDEX ix ON t (lower(a), b DESC) WHERE c IS NOT NULL"
+    )
+    assert sql == "CREATE INDEX IF NOT EXISTS ix ON t (lower(a), b DESC) WHERE c IS NOT NULL"
