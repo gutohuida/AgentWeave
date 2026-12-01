@@ -77,16 +77,47 @@ const COPILOT_REVIEW_AGENTS = ['code-review', 'security-review', 'rubber-duck'] 
  *  agent only: a setting that does nothing for another runner is not presented. */
 export function AgentCopilotGroup({
   agent,
+  transport = null,
   onReviewAgents,
   onGithubMcp,
+  onContextWindow,
 }: {
   agent: AgentSummary
+  /** The bound runner's transport. The default context window is the SDK's, so it is offered on
+   *  `sdk` only. */
+  transport?: 'acp' | 'sdk' | null
   onReviewAgents: (agents: string[], said: string) => void
   onGithubMcp: (enabled: boolean, said: string) => void
+  onContextWindow?: (window: 'default' | 'long_context', said: string) => void
 }) {
   const stored = agent.config?.copilot_review_agents ?? []
+  const window = agent.config?.copilot_context_window ?? 'long_context'
   return (
     <SettingsGroup title="Copilot" description="Settings only a profile on Copilot has.">
+      {transport === 'sdk' && onContextWindow ? (
+        <SettingsRow
+          label="Default context window"
+          description="How much of a thread the model can hold. Long is the model's longest window, so Copilot compacts less often; Standard is its shorter one. Every flow and task run of this profile uses it, and a thread starts with it and may choose its own."
+          control={
+            <Segmented<'default' | 'long_context'>
+              label={`Default context window for ${agent.name}`}
+              size="xs"
+              value={window}
+              options={[
+                { value: 'long_context', label: 'Long' },
+                { value: 'default', label: 'Standard' },
+              ]}
+              onChange={(next) => {
+                if (next !== window)
+                  onContextWindow(
+                    next,
+                    `${agent.name} defaults to the ${next === 'default' ? 'standard' : 'long'} context window`,
+                  )
+              }}
+            />
+          }
+        />
+      ) : null}
       <SettingsRow
         label="Review agents"
         description="Copilot's own built-in review agents this profile may consult before recording a review verdict. It does not see this repository's instructions, and their findings are not the verdict: the verdict is still recorded only by update_task. On a provider runner, Copilot's review agents may not run."

@@ -310,6 +310,8 @@ export function NewConversationSurface({
           specDocuments: specDocumentList?.documents,
           specDocumentsStatus: specDocumentList ? undefined : specDocumentsFailed ? 'error' : 'loading',
           runner: runnerRow?.cli ?? null,
+          runnerTransport: runnerRow?.transport ?? null,
+          profileContextWindow: agentRow?.config?.copilot_context_window ?? 'long_context',
           effectiveModel: runnerRow?.model ?? null,
           modelIsRunners: runnerSetsModel(runnerRow),
           effectiveControls: posture,

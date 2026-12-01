@@ -650,6 +650,7 @@ ROSTER_CONFIG_KEYS = (
     "hub_client",
     "copilot_review_agents",
     "copilot_github_mcp",
+    "copilot_context_window",
 )
 
 #: The closed vocabulary for `config.copilot_review_agents` (design D8): Copilot's own built-in
@@ -3655,6 +3656,23 @@ def _validated_copilot_review_agents(value: object) -> None:
         )
 
 
+#: The closed vocabulary for `config.copilot_context_window` (D3): the SDK's own tier names.
+COPILOT_CONTEXT_WINDOWS = ("default", "long_context")
+
+
+def _validated_copilot_context_window(value: object) -> None:
+    """Refuse a `config.copilot_context_window` that is not one of the two tiers (`null` clears it,
+    which reads as the long window)."""
+    if value is not None and value not in COPILOT_CONTEXT_WINDOWS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "config.copilot_context_window must be one of "
+                f"{', '.join(COPILOT_CONTEXT_WINDOWS)}"
+            ),
+        )
+
+
 # What `patch_agent` below reads from its body, and nothing else. A key added to the handler must be
 # added here too, or the route refuses it -- which is the direction this is meant to fail in.
 _PATCH_AGENT_FIELDS = frozenset(
@@ -3826,6 +3844,8 @@ async def patch_agent(
         else:
             if "copilot_review_agents" in new_config:
                 _validated_copilot_review_agents(new_config["copilot_review_agents"])
+            if "copilot_context_window" in new_config:
+                _validated_copilot_context_window(new_config["copilot_context_window"])
             merged_config = _merge_patch(agent_row.config or {}, new_config)
         # Where the agent works must not change under held work (F242). Raised before the row is
         # written; nothing commits a refused body, so no field of it is kept.

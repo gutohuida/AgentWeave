@@ -66,6 +66,11 @@ export interface ComposerProps {
    * controls the composer offers (2026-08-04-hub-model-control-and-provisioning). Omitted
    * (or one the catalog doesn't declare) renders no model/control pills. */
   runner?: string | null
+  /** The bound runner's transport: the context window is offered on `sdk` only. */
+  runnerTransport?: 'acp' | 'sdk' | null
+  /** The profile's default context window, which the picker shows until the conversation chooses
+   *  its own. */
+  profileContextWindow?: 'default' | 'long_context'
   /** The value each control will use if the operator sends without touching it — the
    * runner's own model / the catalog's declared default, resolved by the caller. */
   effectiveModel?: string | null
@@ -83,7 +88,7 @@ export interface ComposerProps {
   /** The CLI this conversation started on; null before its first turn. */
   poolStartedOn?: string | null
   /** The project's runners, naming a chat's choice outside the pool (FR-10). */
-  runners?: Array<Pick<Runner, 'id' | 'cli' | 'model'>>
+  runners?: Array<Pick<Runner, 'id' | 'cli' | 'model' | 'transport'>>
   /** Why this composer cannot send yet. Set on the new-conversation surface started from the
    *  recency view, where the message cannot go anywhere until an agent is chosen. Stated rather
    *  than left to a silently dead button. */
@@ -133,6 +138,8 @@ export function Composer({
   placeholder,
   workspacePaths = [],
   runner = null,
+  runnerTransport = null,
+  profileContextWindow = 'long_context',
   effectiveModel = null,
   modelIsRunners = false,
   effectiveControls = {},
@@ -549,6 +556,8 @@ export function Composer({
           </Button>
           <ComposerModelControls
             runner={runner}
+            runnerTransport={runnerTransport}
+            profileContextWindow={profileContextWindow}
             effectiveModel={modelIsRunners ? effectiveModel : (pendingOverrides.model ?? effectiveModel)}
             runnerModel={effectiveModel}
             modelIsRunners={modelIsRunners}

@@ -92,9 +92,9 @@ SDK_MIN_CLI_VERSION = "1.0.116"
 #: What an SDK session is stored as (D2), so ACP never resumes it and it never resumes ACP's.
 SDK_SESSION_CLI = "copilot-sdk"
 
-#: The window a turn asks for until the profile and conversation choose one (task
-#: `context-window`, D4): the long-context tier.
+#: The window a turn asks for until the profile and conversation choose one (D4): the long tier.
 DEFAULT_CONTEXT_TIER = "long_context"
+CONTEXT_TIERS = ("default", "long_context")
 
 #: How long `copilot --version` may take.
 VERSION_PROBE_TIMEOUT_SECONDS = 30.0
@@ -418,8 +418,17 @@ def permission_params(request: Mapping[str, Any], calls: Dict[str, CallFacts]) -
 
 
 def context_tier(req: "RpcTurnRequest") -> str:
-    """The window a turn's session is created or resumed with. Fixed to the long-context tier
-    until task `context-window` resolves conversation -> profile -> long_context (D4)."""
+    """The window a turn's session is created or resumed with, every turn (D4): the conversation's
+    own `context_tier`, else the profile's `copilot_context_window`, else the long-context tier.
+    Measured against SDK 2.0.5 and CLI 1.0.118: a resumed session takes the tier it is resumed
+    with (872,000 on `long_context`, 100,000 on `default`, either way round), so a change applies
+    from the next turn."""
+    for value in (
+        (req.control_overrides or {}).get("context_tier"),
+        (req.agent_config or {}).get("copilot_context_window"),
+    ):
+        if value in CONTEXT_TIERS:
+            return str(value)
     return DEFAULT_CONTEXT_TIER
 
 
