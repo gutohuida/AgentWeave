@@ -557,24 +557,6 @@ function PullRequestRows({ settings, onChange }: RowsProps) {
           }
         />
         <SettingsRow
-          label="One commit per build"
-          description="With pull request landing on, the build branch carries a single commit holding the whole build instead of one commit per task. A push replaces it only if nobody else has pushed to the branch."
-          changed={(settings.pr_single_commit ?? false) !== PROJECT_DEFAULTS.pr_single_commit}
-          origin={{ kind: 'changed', other: 'Off' }}
-          onReset={() => onChange({ pr_single_commit: false }, 'One commit per task again')}
-          control={
-            <Switch
-              aria-label="One commit per build"
-              data-testid="project-pr-single-commit"
-              checked={settings.pr_single_commit ?? false}
-              disabled={!settings.pr_landing}
-              onCheckedChange={(v) =>
-                onChange({ pr_single_commit: v }, v ? 'The build branch carries one commit' : 'One commit per task')
-              }
-            />
-          }
-        />
-        <SettingsRow
           label="The PR's CI is the full check"
           description="A pull request build pushes approved work without running the landing checks here; the checks that count on GitHub decide whether the PR is ready or the latest task goes back. It needs pull request landing on, and turns off with it. It also needs required checks on GitHub or a list of check names below."
           changed={(settings.pr_ci_full_check ?? false) !== PROJECT_DEFAULTS.pr_ci_full_check}

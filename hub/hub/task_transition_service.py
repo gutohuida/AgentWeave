@@ -21,6 +21,7 @@ import asyncio
 import logging
 import subprocess
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Dict, Iterable, Optional
 
 from sqlalchemy import event, select
@@ -1710,6 +1711,17 @@ async def apply_transition(
     # object this same call returns; nothing else looks for it, and nothing persists it.
     transition.reported_advisories = reported
     session.add(transition)
+    # A stall saying who holds the task, or that its review cannot be delivered, is stale once it
+    # moves (PRBLE-9): ended once this commits, and raised again by a firing that still finds it.
+    from . import stalls
+
+    stalls.end_held_stalls_after_commit(
+        session,
+        task.project_id,
+        task.id,
+        to_status=to_status,
+        moved_at=datetime.now(timezone.utc),
+    )
 
     # A flow's work handed on: its firing is asked for once this commits, not at its next tick
     # (`flow_advance`). Never for the job's own moves -- a firing does not re-fire itself.
@@ -2059,9 +2071,14 @@ async def retry_integration(
     anything is staged, and frozen on the landing; the caller commits, then `landing_queue.settle`
     lands it (at once without checks, in the next batch with them).
 
-    No refusal when the work is already merged: the landing asks the repository and records
+    Landed is final: a task whose latest landing is `landed`, or one of a build whose pull request
+    merged, is refused before anything is staged (`landed_refusal`). Otherwise there is no refusal
+    when the work is already merged: the landing asks the repository and records
     `ALREADY_INTEGRATED`, a fact, rather than reading the attempt log.
     """
+    refusal = await landed_refusal(session, task)
+    if refusal is not None:
+        raise IntegrationRetryRefusedError(refusal)
     if task.status != "approved":
         raise IntegrationRetryRefusedError(
             f"Cannot retry integration for a task in {task.status!r}: "
@@ -2086,6 +2103,35 @@ async def retry_integration(
         kind=kind,
         targets=targets,
     )
+
+
+async def landed_refusal(session: AsyncSession, task: Task) -> Optional[str]:
+    """Why no further landing may be recorded for *task*, or None: it has landed (merged onto main,
+    or in its build's pull request that merged), or its build's pull request merged and nothing
+    more lands in it (`a-pull-request-build-lands-every-task-without-hand-repairs-and-says-
+    truthfully-what-landed`, FR-4, FR-5). A push to a PR still open is not final (D3)."""
+    from . import landing_queue, pull_requests
+    from .builds import LANDING_PULL_REQUEST
+    from .db.models import Build, Project
+
+    build = await session.get(Build, task.build_id) if task.build_id else None
+    merged_pr = (
+        build is not None
+        and build.landing == LANDING_PULL_REQUEST
+        and build.pr_state == pull_requests.MERGED
+        and build.pr_number is not None
+    )
+    latest = await landing_queue.latest_landing(session, task.id)
+    if latest is not None and latest.state == landing_queue.LANDED:
+        sha = f" as {latest.landed_sha[:12]}" if latest.landed_sha else ""
+        if merged_pr:
+            return f"Task {task.display_id} already landed in pull request #{build.pr_number}{sha}."
+        project = await session.get(Project, task.project_id)
+        main = (project.main_branch if project is not None else None) or "the main branch"
+        return f"Task {task.display_id} already landed on {main}{sha}."
+    if merged_pr:
+        return f"The build's pull request #{build.pr_number} merged; nothing more lands in it."
+    return None
 
 
 async def hub_written_documents(session: AsyncSession, workspace, project_id: str) -> set:
@@ -2140,9 +2186,13 @@ async def land_resolution(session: AsyncSession, task: Task, actor: Actor, commi
     """Queue *commit* to land in place of the approved task's own targets: the mender's resolution
     of a conflict (`stalls.py`). *commit* must contain every commit approval would merge, so nothing
     accepted is dropped; asked of git before anything is staged. Returns the `TaskLanding`; the
-    caller commits and settles. Raises `ResolutionRefusedError`."""
+    caller commits and settles. Raises `ResolutionRefusedError`, or `IntegrationRetryRefusedError`
+    for a task that has landed (`landed_refusal`)."""
     from . import landing_queue, task_integration
 
+    refusal = await landed_refusal(session, task)
+    if refusal is not None:
+        raise IntegrationRetryRefusedError(refusal)
     open_landing = await landing_queue.open_landing(session, task.id)
     if open_landing is not None:
         raise ResolutionRefusedError(

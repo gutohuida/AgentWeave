@@ -108,32 +108,26 @@ async def test_retry_refuses_a_task_that_is_not_approved(app, auth_headers, buil
 
 
 @pytest.mark.asyncio
-async def test_retry_after_a_merge_records_already_integrated_and_merges_nothing(
+async def test_retry_after_a_merge_is_refused_and_merges_nothing(
     app, auth_headers, builder, tmp_path
 ):
-    """Asked of the repository, not of the attempt log.
-
-    `integrate` self-guards on reachability, so a second press is honest rather than refused.
-    """
+    """A task recorded landed is final (`a-pull-request-build-lands-every-task-without-hand-
+    repairs-and-says-truthfully-what-landed`, FR-4, D3): the retry is refused naming where it
+    landed, merges nothing and adds no record, however often it is pressed (F715's repeats
+    included)."""
     task, work = await approved_task_with_work(
         app, auth_headers, builder, tmp_path, main_branch="main"
     )
     assert work in commits_on(tmp_path, "main")
     before = commits_on(tmp_path, "main")
 
-    retried = await app.post(RETRY.format(task), headers=auth_headers)
-    assert retried.status_code == 200, retried.text
-
-    rows = retried.json()["integrations"]
-    assert [row["outcome"] for row in rows] == ["merged", "skipped"]
-    assert "already in" in rows[-1]["reason"]
+    for _ in range(2):
+        retried = await app.post(RETRY.format(task), headers=auth_headers)
+        assert retried.status_code == 409, retried.text
+        assert "already landed on main as" in retried.json()["detail"]
     assert commits_on(tmp_path, "main") == before, "a retry must not merge twice"
-
-    # F715: every further press appended another identical "already in" row. The record already
-    # says it; a repeat adds nothing true.
-    again = await app.post(RETRY.format(task), headers=auth_headers)
-    assert again.status_code == 200, again.text
-    assert [row["outcome"] for row in again.json()["integrations"]] == ["merged", "skipped"]
+    read = await app.get(f"{TASKS}/{task}/integrations", headers=auth_headers)
+    assert [row["outcome"] for row in read.json()["integrations"]] == ["merged"]
 
 
 @pytest.mark.asyncio
@@ -251,7 +245,6 @@ async def test_apply_transition_still_integrates_through_the_public_function(
 
     make_repo(tmp_path)
     await make_document(app, auth_headers, builder)
-    await set_main_branch("main")
     commit_on_branch(tmp_path, AGENT_BRANCH, "feature.py", "x\n")
     task = await linked_task(app, auth_headers)
     await accept_evidence(
@@ -271,6 +264,9 @@ async def test_apply_transition_still_integrates_through_the_public_function(
 
     with patch("hub.landing_queue.stage", spy):
         assert (await approve(app, auth_headers, task)).status_code == 200
+        # Skipped for want of a main branch, so there is something left to retry: a task that
+        # landed is refused (FR-4).
+        await set_main_branch("main")
         retried = await app.post(f"{TASKS}/{task}/integrations/retry", headers=auth_headers)
         assert retried.status_code == 200, retried.text
     assert kinds == ["approval", "retry"]

@@ -134,8 +134,9 @@ class Project(Base):
     main_sync_set_by_operator: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", nullable=False
     )
-    # With PR landing on, whether the build branch on GitHub carries one commit holding the whole
-    # build instead of one commit per task as built (FR-7).
+    # Retired and never read (`a-pull-request-build-lands-every-task-without-hand-repairs-and-says-
+    # truthfully-what-landed`, FR-2, D1): it squashed a build into one commit at push time. Left in
+    # place rather than dropped, so no migration touches live data.
     pr_single_commit: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", nullable=False
     )
