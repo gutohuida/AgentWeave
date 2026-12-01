@@ -189,6 +189,48 @@ def follow_up(base, message, conv):
     return code, run, run_id
 
 
+def stored_cli(conv):
+    """The `provider_session_cli` the conversation's session was stored with, or None."""
+    rows = ro("select provider_session_cli from conversations where id=?", (conv,)) if conv else []
+    return rows[0]["provider_session_cli"] if rows else None
+
+
+def over_sdk(conv):
+    """What every turn check also requires: the turn ran over the SDK (design D2), so a turn that
+    quietly ran over ACP cannot pass. Returns (ok, detail)."""
+    cli = stored_cli(conv)
+    return (SDK_RUNNER["transport"] == "sdk" and cli == "copilot-sdk",
+            f"[runner transport={SDK_RUNNER['transport']!r}, stored session cli={cli!r}; "
+            f"needs 'sdk' and 'copilot-sdk']")
+
+
+def tool_calls(run_id):
+    """The (tool, category) of every tool call on the run's timeline (`agent_outputs` tool_use)."""
+    found = []
+    for row in ro("select payload from agent_outputs where run_id=? and kind='tool_use'", (run_id,)):
+        payload = row["payload"]
+        payload = json.loads(payload) if isinstance(payload, str) else (payload or {})
+        found.append((payload.get("tool"), payload.get("category")))
+    return found
+
+
+def reported_windows(run_id):
+    """Every window figure Copilot reported on the run: `tokenLimit` (SDK usage_info) or `size`
+    (ACP usage_update) in the run's events and outputs."""
+    found = set()
+    for sql in ("select payload d from agent_outputs where run_id=?",
+                "select data d from event_logs where data like ?"):
+        arg = run_id if "outputs" in sql else f"%{run_id}%"
+        for row in ro(sql, (arg,)):
+            text = row["d"] if isinstance(row["d"], str) else json.dumps(row["d"])
+            try:
+                found.update(v for k in ("tokenLimit", "size") for v in find_key(json.loads(text), k)
+                             if isinstance(v, int) and v > 1000)
+            except ValueError:
+                pass
+    return sorted(found)
+
+
 def run_status(run_id):
     rows = ro("select * from runs where id=?", (run_id,))
     return rows[0] if rows else {}
@@ -243,6 +285,7 @@ def drive(args):
     code, runner = api("POST", f"{base}/runners", {
         "name": "Copilot SDK", "cli": "copilot", "model": args.model, "transport": "sdk"})
     transport = runner.get("transport") if isinstance(runner, dict) else None
+    SDK_RUNNER["transport"] = transport
     print(f"  runner create -> {code} transport={transport!r} {str(runner)[:200]}", flush=True)
     record("runner-accepts-sdk-transport", code in (200, 201) and transport == "sdk",
            f"POST runners transport=sdk -> {code}, read back transport={transport!r}")
@@ -250,7 +293,8 @@ def drive(args):
         code, runner = api("POST", f"{base}/runners",
                            {"name": "Copilot ACP", "cli": "copilot", "model": args.model})
         assert code in (200, 201), (code, runner)
-        print("  fell back to an ACP runner; later checks run over ACP", flush=True)
+        print("  fell back to an ACP runner; every turn check also requires the SDK, so each "
+              "fails at its own assertion until the build", flush=True)
 
     for name in (AGENT, PEER):
         code, out = api("POST", f"{base}/agents", {"name": name, "runner_id": runner["id"]})
@@ -271,8 +315,10 @@ def drive(args):
     assert code in (200, 201), (code, task)
     code, run = trigger(base, "Work the assigned task now: " + task["title"], task_id=task["id"])
     run_id = run.get("run_id") if isinstance(run, dict) else None
-    record("flow-turn-starts", code in (200, 202) and bool(run_id), f"{code} {str(run)[:200]}")
+    flow_conv = run.get("conversation_id") if isinstance(run, dict) else None
+    started = code in (200, 202) and bool(run_id)
     if not run_id:
+        record("flow-turn-starts", False, f"{code} {str(run)[:160]}")
         return
 
     seen: set[str] = set()
@@ -286,22 +332,39 @@ def drive(args):
     print(f"  flow run {run_id} status={row.get('status')} error={row.get('error')!r} "
           f"version={row.get('runner_version')!r} nano_aiu={row.get('ai_nano_aiu')}", flush=True)
 
+    # The session is stored by now, so the SDK condition can be read.
+    record("flow-turn-starts", started and over_sdk(flow_conv)[0],
+           f"{code} run={run_id} {over_sdk(flow_conv)[1]}")
     sessions = ro("select provider_session_cli, provider_session_id from conversations "
                   "where agent=? order by created_at desc limit 1", (AGENT,))
     cli = sessions[0]["provider_session_cli"] if sessions else None
     record("session-is-an-sdk-session", cli == "copilot-sdk",
            f"stored provider_session_cli={cli!r} (SDK sessions store 'copilot-sdk'; ACP stores 'copilot')")
-    record("approval-card-answered", bool(seen), f"cards answered={len(seen)}")
+    record("approval-card-answered", bool(seen) and over_sdk(flow_conv)[0],
+           f"cards answered={len(seen)} {over_sdk(flow_conv)[1]}")
+    calls = tool_calls(run_id)
+    print(f"  timeline tool calls={calls}", flush=True)
+    record("timeline-shows-the-tool-calls",
+           any(t == "shell" for t, _ in calls) and any(t and t.endswith("send_message") for t, _ in calls)
+           and over_sdk(flow_conv)[0],
+           f"tool_use rows on the run={calls} {over_sdk(flow_conv)[1]}")
     peer = ro("select count(*) n from messages where recipient=? and content like ?",
               (PEER, "%hello from the sdk drive%"))[0]["n"]
-    record("peer-got-the-message", peer >= 1, f"messages to {PEER}: {peer}")
+    record("peer-got-the-message", peer >= 1 and over_sdk(flow_conv)[0],
+           f"messages to {PEER}: {peer} {over_sdk(flow_conv)[1]}")
     record("credits-recorded", (row.get("ai_nano_aiu") or 0) > 0, f"ai_nano_aiu={row.get('ai_nano_aiu')}")
     _, agents = api("GET", f"{base}/agents")
     usage = next((u for u in find_key(agents, "context_usage") if u), None) or {}
     size = usage.get("limit_tokens") or 0  # the meter's window
     print(f"  context meter={usage}", flush=True)
-    record("context-window-above-200k-and-reported", size > 200_000,
-           f"meter window={size}, usage={usage}")
+    reported = reported_windows(run_id)
+    print(f"  windows Copilot reported on the run={reported}; meter source={usage.get('source')!r}",
+          flush=True)
+    record("context-window-above-200k", size > 200_000, f"meter window={size}")
+    record("meter-window-equals-the-window-copilot-reported",
+           bool(reported) and size == max(reported) and usage.get("source") == "copilot_sdk",
+           f"meter window={size} source={usage.get('source')!r}; Copilot reported {reported} "
+           f"(needs equal, from source 'copilot_sdk')")
     have = installed_cli_version()
     record("session-reports-installed-cli-version", bool(have) and have.split()[-1].rstrip(".")
            in str(row.get("runner_version") or ""),
@@ -317,15 +380,21 @@ def drive(args):
     cmd = f'for ($i=1; $i -le {minutes}; $i++) {{ "tick $i"; Start-Sleep -Seconds 60 }}'
     code, run, rid = follow_up(base, f"Run this PowerShell command and wait for it to finish, then "
                                      f"say done: {cmd}", conv)
-    if record("printing-turn-starts", bool(rid), f"{code} run={rid} {str(run)[:120]}"):
+    sdk, why = over_sdk(conv)
+    record("printing-turn-starts", bool(rid) and sdk, f"{code} run={rid} {why}")
+    if rid:
         quiet, final = sample_turn(base, rid, minutes)
-        record("printing-turn-no-quiet-notice", final == "completed" and not quiet,
-               f"status={final} quiet samples at minutes={quiet}")
+        record("printing-turn-no-quiet-notice", final == "completed" and not quiet and sdk,
+               f"status={final} quiet samples at minutes={quiet} {why}")
+    else:
+        record("printing-turn-no-quiet-notice", False, "the turn never started (no run)")
     # Follow-up 2: silent; a quiet notice is due after 60 min; the operator presses Stop at the
     # notice, or at the end of a shortened turn (--long-minutes below 60), where no notice can come.
     code, run, rid = follow_up(base, f"Run this PowerShell command and wait for it: "
                                      f"Start-Sleep -Seconds {minutes * 60}", conv)
-    if record("silent-turn-starts", bool(rid), f"{code} run={rid} {str(run)[:120]}"):
+    sdk, why = over_sdk(conv)
+    record("silent-turn-starts", bool(rid) and sdk, f"{code} run={rid} {why}")
+    if rid:
         quiet, final = sample_turn(base, rid, minutes, stop_after_quiet=True)
         if final == "still-running":
             api("POST", f"{base}/agent/{AGENT}/stop", {})
@@ -335,7 +404,13 @@ def drive(args):
         cleared = not [q for q in find_key(agents, "quiet") if q]
         record("silent-turn-quiet-notice-then-stop",
                bool(quiet) and quiet[0] >= 60 and final in ("stopped", "cancelled", "interrupted")
-               and cleared, f"quiet samples={quiet} final={final} cleared={cleared}")
+               and cleared and sdk,
+               f"quiet samples={quiet} final={final} cleared={cleared} {why}"
+               + ("; shortened below 60 minutes, so no notice can come either: only the "
+                  "SDK condition above is the product's reason; a full-length run removes the other" if minutes < 60 else ""))
+
+
+SDK_RUNNER = {"transport": None}
 
 
 def main():
