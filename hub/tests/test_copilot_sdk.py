@@ -60,6 +60,16 @@ class FakeSession:
         self.abort_calls = 0
         self.decisions: List[Any] = []
         self.disconnected = False
+        self.plan_reads = 0
+        self.rpc = SimpleNamespace(plan=SimpleNamespace(read_sql_todos=self._read_sql_todos))
+
+    async def _read_sql_todos(self) -> Any:
+        """`session.rpc.plan.read_sql_todos()`: the real SDK's result type over the client's
+        current todo rows, as the CLI returns them (camelCase)."""
+        from copilot.rpc import PlanReadSQLTodosResult
+
+        self.plan_reads += 1
+        return PlanReadSQLTodosResult.from_dict({"rows": [dict(r) for r in self.client.todos]})
 
     def emit(self, event_type: str, data: Optional[Dict[str, Any]] = None, agent_id=None) -> None:
         self.options["events"]["on_event"](
@@ -108,6 +118,7 @@ class FakeClient:
         self.created: List[Dict[str, Any]] = []
         self.resumed: List[tuple] = []
         self.session: Optional[FakeSession] = None
+        self.todos: List[Dict[str, Any]] = []
 
     async def start(self) -> None:
         self.started = True
@@ -541,6 +552,63 @@ async def test_credits_meter_and_compaction_come_from_the_sdks_events(sdk, tmp_p
     assert "750,000 → 90,000 tokens of 936,000" in compacted[0].payload["summary"]
     # In the order it happened: the reply before the compaction card.
     assert recorder.kinds().index("text") < recorder.events.index(compacted[0])
+
+
+async def test_the_plan_is_read_after_todos_change_and_shown_as_acp_shows_it(sdk, tmp_path):
+    """`session.todos_changed` carries no payload; the SDK's docs say to read the todos after
+    each one. Each read becomes the 'plan' status ACP's `plan` update produces, once per change."""
+
+    def set_todos(*rows):
+        async def apply(session):
+            session.client.todos = [dict(row) for row in rows]
+
+        return apply
+
+    write = {"id": "t1", "title": "Write the parser", "status": "in_progress"}
+    test = {"id": "t2", "description": "Test the parser", "status": "pending"}
+    sdk.client = FakeClient(
+        [
+            ("event", "session.todos_changed", {}),  # no rows yet: nothing to show
+            ("sleep", 0.2),
+            ("call", set_todos(write, test)),
+            ("event", "session.todos_changed", {}),
+            ("event", "session.plan_changed", {"operation": "update"}),  # same plan: no repeat
+            ("sleep", 0.2),  # the turn reads each change before the rows move on
+            ("call", set_todos({**write, "status": "done"}, test, {"title": "Ship it"})),
+            ("event", "session.todos_changed", {}),
+            ("event", "assistant.message", {"content": "Planned."}),
+        ]
+    )
+    recorder = Recorder()
+    outcome = await run(make_req(tmp_path), recorder)
+    assert outcome.status == "completed"
+    assert sdk.client.session.plan_reads == 4
+    plans = [e for e in recorder.events if e.kind == "status" and e.payload["phase"] == "plan"]
+    assert [e.payload["summary"] for e in plans] == [
+        "Write the parser; Test the parser",
+        "Write the parser; Test the parser; Ship it",
+    ]
+
+
+async def test_a_plan_that_cannot_be_read_does_not_fail_the_turn(sdk, tmp_path):
+    async def broken(session):
+        async def refuse():
+            raise RuntimeError("JSON-RPC Error -32601: Method not found")
+
+        session.rpc.plan.read_sql_todos = refuse
+
+    sdk.client = FakeClient(
+        [
+            ("call", broken),
+            ("event", "session.todos_changed", {}),
+            ("event", "assistant.message", {"content": "Done."}),
+        ]
+    )
+    recorder = Recorder()
+    outcome = await run(make_req(tmp_path), recorder)
+    assert outcome.status == "completed"
+    assert "plan" not in [e.payload.get("phase") for e in recorder.events if e.kind == "status"]
+    assert "text" in recorder.kinds()
 
 
 # --- resume-stop-tools-from-sdk (FR-10) ------------------------------------------------------------

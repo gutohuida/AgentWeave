@@ -10,7 +10,7 @@ What is reused from the ACP path, unchanged (D5): the pure permission judge (`de
 `workspace_verdict`, `permission_subject`), the call and server trackers, `CopilotEventMapper`,
 `CopilotUsageLedger`, the per-agent `COPILOT_HOME` and its MCP config, and `QuietWatch`. SDK session
 events carry the same Copilot event names ACP's raw-event subscription receives, so those reach the
-mapper and the ledger as they are; the few the SDK reports differently (assistant text, tool calls,
+mapper and the ledger as they are; the few the SDK reports differently (assistant text, tool calls, the plan,
 the context window) are turned into the ACP update the mapper already reads.
 
 One turn: resolve the installed CLI (the one ACP resolves) -> its version against
@@ -325,6 +325,42 @@ def usage_sample(data: Mapping[str, Any], *, model: Optional[str]) -> Optional[C
         limit_tokens=int(limit),
         model=model,
     )
+
+
+#: The SDK events after which the session's plan is read again (FR-10): `session.todos_changed` is
+#: signal-only, and the SDK's own docs say to read the todos after each one.
+PLAN_EVENTS: Tuple[str, ...] = ("session.todos_changed", "session.plan_changed")
+
+#: How long reading the plan may take before the turn goes on without it.
+PLAN_READ_TIMEOUT_SECONDS = 10.0
+
+
+def plan_update(rows: Any) -> Optional[Dict[str, Any]]:
+    """The session's todo rows (`session.plan.readSqlTodos`) as the ACP `plan` update the mapper
+    turns into the timeline's 'plan' status, or None when there is no step to show."""
+    entries: List[Dict[str, Any]] = []
+    for row in rows if isinstance(rows, list) else []:
+        data = row.to_dict() if hasattr(row, "to_dict") else row
+        if not isinstance(data, Mapping):
+            continue
+        text = data.get("title") or data.get("description")
+        if isinstance(text, str) and text.strip():
+            entries.append({"content": text.strip(), "status": data.get("status") or "pending"})
+    if not entries:
+        return None
+    return {"sessionUpdate": "plan", "entries": entries}
+
+
+async def read_plan_rows(session: Any) -> Any:
+    """The session's todo rows, read through the SDK's plan API; a failure reads as none."""
+    try:
+        result = await asyncio.wait_for(
+            session.rpc.plan.read_sql_todos(), PLAN_READ_TIMEOUT_SECONDS
+        )
+    except Exception:  # noqa: BLE001 - a plan that cannot be read is not a failed turn
+        logger.debug("reading a Copilot SDK session's plan failed", exc_info=True)
+        return []
+    return getattr(result, "rows", None) or []
 
 
 # --- Permissions (D7) -----------------------------------------------------------------------------
@@ -750,6 +786,10 @@ async def run_turn(req: "RpcTurnRequest", cb: "RpcCallbacks") -> TurnOutcome:
                     "content": {"type": "text", "text": content},
                 }
                 await emit(mapper.on_session_update(chunk))
+        elif event_type in PLAN_EVENTS:
+            update = plan_update(await read_plan_rows(state["session"]))
+            if update is not None:
+                await emit(mapper.on_session_update(update))
         elif event_type == "session.usage_info":
             sample = usage_sample(
                 data, model=mapper.resolved_model or mapper.substituted_model or req.model
