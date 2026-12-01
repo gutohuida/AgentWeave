@@ -21,6 +21,7 @@ import asyncio
 import logging
 import subprocess
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Dict, Iterable, Optional
 
 from sqlalchemy import event, select
@@ -1710,6 +1711,17 @@ async def apply_transition(
     # object this same call returns; nothing else looks for it, and nothing persists it.
     transition.reported_advisories = reported
     session.add(transition)
+    # A stall saying who holds the task, or that its review cannot be delivered, is stale once it
+    # moves (PRBLE-9): ended once this commits, and raised again by a firing that still finds it.
+    from . import stalls
+
+    stalls.end_held_stalls_after_commit(
+        session,
+        task.project_id,
+        task.id,
+        to_status=to_status,
+        moved_at=datetime.now(timezone.utc),
+    )
 
     # A flow's work handed on: its firing is asked for once this commits, not at its next tick
     # (`flow_advance`). Never for the job's own moves -- a firing does not re-fire itself.

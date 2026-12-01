@@ -114,6 +114,22 @@ def resolve_task_after_commit(session: AsyncSession, project_id: str, task_id: s
     )
 
 
+def end_held_stalls_after_commit(
+    session: AsyncSession, project_id: str, task_id: str, *, to_status: str, moved_at: datetime
+) -> None:
+    """`end_held_stalls`, in the background, once *session*'s root transaction commits."""
+    sync = session.sync_session
+    if not sync.in_transaction():
+        sync.begin()
+    sync.info.setdefault(_PENDING_KEY, []).append(
+        (
+            _spawn_end_held,
+            project_id,
+            {"task_id": task_id, "to_status": to_status, "moved_at": moved_at},
+        )
+    )
+
+
 def _spawn(coroutine: Any) -> None:
     try:
         loop = asyncio.get_running_loop()
@@ -136,6 +152,21 @@ def _spawn_resolve(project_id: str, *, task_id: str, by: str) -> None:
             logger.warning("could not resolve %s's stalls", task_id, exc_info=True)
 
     _spawn(_resolve())
+
+
+def _spawn_end_held(project_id: str, *, task_id: str, to_status: str, moved_at: datetime) -> None:
+    async def _end_held() -> None:
+        from .db.engine import async_session_factory
+
+        try:
+            async with async_session_factory() as db:
+                await end_held_stalls(
+                    db, project_id, task_id, f"The task moved to {to_status}.", seen_before=moved_at
+                )
+        except Exception:  # noqa: BLE001 -- a background resolution must not raise
+            logger.warning("could not end %s's held stalls", task_id, exc_info=True)
+
+    _spawn(_end_held())
 
 
 @event.listens_for(Session, "after_commit")
@@ -434,6 +465,69 @@ async def resolve_task(db: AsyncSession, project_id: str, task_id: str, *, by: s
             await end(db, stall, "fixed", "The mender landed the work.")
         else:
             await end(db, stall, "resolved", f"The work merged ({by or 'the Hub'}).")
+
+
+#: The causes a firing raises about where a task stands now: a turn or review whose delivery was
+#: refused or abandoned ("still assigned to Builder"), or a review nobody may take. Each is a claim
+#: about the task's holder and status, so it ends when the task moves (PRBLE-9): a firing that
+#: still finds the same trouble raises it again, as a new situation.
+HELD_CAUSES = ("delivery_refused", "review_unstaffed")
+#: A task in one of these is walked by no firing again, so nothing would raise its stall again.
+_FINAL_STATUSES = ("approved", "rejected")
+
+
+async def end_held_stalls(
+    db: AsyncSession,
+    project_id: str,
+    task_id: str,
+    detail: str,
+    *,
+    seen_before: Optional[datetime] = None,
+) -> int:
+    """End *task_id*'s open `HELD_CAUSES` stalls `resolved`, with *detail*. Commits each.
+
+    *seen_before* leaves a stall last seen after it open: a firing that raised it again after the
+    move found it still true.
+    """
+    query = select(Stall).where(
+        Stall.project_id == project_id,
+        Stall.task_id == task_id,
+        Stall.cause.in_(HELD_CAUSES),
+        Stall.ended_at.is_(None),
+    )
+    rows = (await db.execute(query)).scalars().all()
+    ended = 0
+    for stall in rows:
+        seen = _aware(stall.last_seen_at)
+        if seen_before is not None and seen is not None and seen > _aware(seen_before):
+            continue
+        await end(db, stall, "resolved", detail)
+        ended += 1
+    return ended
+
+
+async def _end_held_stalls_of_finished_tasks(db: AsyncSession) -> None:
+    """End each open `HELD_CAUSES` stall whose task is gone, approved or rejected: the backstop for
+    a move the transition did not end it on (a deleted task goes through none)."""
+    open_stalls = (
+        (
+            await db.execute(
+                select(Stall).where(
+                    Stall.cause.in_(HELD_CAUSES),
+                    Stall.ended_at.is_(None),
+                    Stall.task_id.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for stall in open_stalls:
+        task = await db.get(Task, stall.task_id)
+        if task is None:
+            await end(db, stall, "resolved", "The task no longer exists.")
+        elif task.status in _FINAL_STATUSES:
+            await end(db, stall, "resolved", f"The task moved to {task.status}.")
 
 
 #: The controls a stall's notice offers, by cause (`a-two-profile-build-cannot-deadlock-and-a-
@@ -1119,6 +1213,7 @@ async def _sweep(db: AsyncSession, now: datetime) -> int:
     executing_tasks = {run.task_id for run in running if run.task_id and run.id in live}
     await _end_dead_run_stalls_that_recovered(db, live)
     await _end_stuck_task_stalls_that_moved(db)
+    await _end_held_stalls_of_finished_tasks(db)
     for run in running:
         started = _aware(run.started_at)
         if run.id in live or started is None or started > now - DEAD_RUN_GRACE:
