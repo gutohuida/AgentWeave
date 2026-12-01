@@ -1087,7 +1087,7 @@ async def integrate_what_was_waiting_for_this_evidence(
     decision, and a record naming the operator for an agent's decision is a false account of who
     caused it.
     """
-    from .task_transition_service import retry_integration
+    from .task_transition_service import IntegrationRetryRefusedError, retry_integration
 
     try:
         if evidence.review_state != requirement_evidence.ACCEPTED:
@@ -1095,7 +1095,10 @@ async def integrate_what_was_waiting_for_this_evidence(
             return
         waiting = await tasks_awaiting_this_commit(session, evidence)
         for task in waiting:
-            await retry_integration(session, task, actor, kind="evidence")
+            try:
+                await retry_integration(session, task, actor, kind="evidence")
+            except IntegrationRetryRefusedError:
+                continue  # landed is final, or it already lands: the others still do
         if waiting:
             project_id = waiting[0].project_id
             await session.commit()

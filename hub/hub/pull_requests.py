@@ -49,6 +49,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -206,6 +207,12 @@ BRANCH_PREFIX = "agentweave/build/"
 #: A pull request build's landing that was pushed to the build branch: the work is on the PR, and
 #: lands on main only when the PR is merged on GitHub.
 PUSHED = "pushed"
+
+#: Why a pull request build's landing ended with nothing pushed because approval named no commit
+#: of the task's work: the task is done, as a direct build's `NOTHING_TO_MERGE` is
+#: (`a-pull-request-build-lands-every-task-without-hand-repairs-and-says-truthfully-what-landed`,
+#: FR-7; `landing_queue.nothing_to_land`).
+NOTHING_TO_PUSH = "approval named no commit of the task's work, so there is nothing to land"
 
 DRAFT = "draft"
 READY = "ready"
@@ -998,7 +1005,7 @@ async def describe(session: AsyncSession, build: Any) -> Tuple[str, str]:
         Task,
         TaskRequirementLink,
     )
-    from .landing_queue import latest_landing
+    from .landing_queue import NOT_LANDED, latest_landing, nothing_to_land
 
     document = await session.get(SpecDocument, build.document_id)
     title = (document.title if document is not None else "") or f"Build {build.id}"
@@ -1064,7 +1071,10 @@ async def describe(session: AsyncSession, build: Any) -> Tuple[str, str]:
         landing = await latest_landing(session, task.id)
         state = task.status
         if landing is not None and task.status == "approved":
-            state = f"approved, {landing.state.replace('_', ' ')}"
+            if landing.state == NOT_LANDED and landing.reason in nothing_to_land():
+                state = "approved, nothing to land"
+            else:
+                state = f"approved, {landing.state.replace('_', ' ')}"
         key = task.spec_task_key or task.display_id
         lines.append(f"- `{key}` {task.display_id} {task.title}: {state}")
     lines += [
@@ -1075,16 +1085,22 @@ async def describe(session: AsyncSession, build: Any) -> Tuple[str, str]:
 
 
 async def every_task_pushed(session: AsyncSession, build_id: str) -> bool:
-    """Whether every task of the build is approved with its latest landing pushed (FR-5)."""
+    """Whether every task of the build is approved with its latest landing pushed (FR-5), or
+    ended with nothing there to land (`a-pull-request-build-lands-every-task-without-hand-repairs-
+    and-says-truthfully-what-landed`, FR-7)."""
     from .db.models import Task
-    from .landing_queue import latest_landing
+    from .landing_queue import NOT_LANDED, latest_landing, nothing_to_land
 
     tasks = list((await session.execute(select(Task).where(Task.build_id == build_id))).scalars())
     if not tasks:
         return False
     for task in tasks:
         landing = await latest_landing(session, task.id)
-        if task.status != "approved" or landing is None or landing.state != PUSHED:
+        if task.status != "approved" or landing is None:
+            return False
+        if landing.state != PUSHED and not (
+            landing.state == NOT_LANDED and landing.reason in nothing_to_land()
+        ):
             return False
     return True
 
@@ -1359,14 +1375,18 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
         build_id, project_id = build.id, project.id
         shas = lq.target_shas(landing)
         unchecked = landing.unchecked
+        merged_already = build.pr_state == MERGED
         await session.commit()
+    if merged_already:
+        # Landed is final (FR-4, FR-5): a landing reaching a build whose PR merged records no
+        # outcome. Its tasks pushed there read landed (`_apply`); the queued row is withdrawn.
+        await _withdraw_queued(landing_id)
+        return True
     if root is None or not main_branch:
         await _not_pushed(landing_id, build_id, why or "the project has no main branch set")
         return True
     if not shas:
-        await _not_pushed(
-            landing_id, build_id, "nothing to push: approval named no commit of the task's work"
-        )
+        await _nothing_to_push(landing_id, build_id)
         return True
     remote = await blocking.run(github_remote, root)
     if remote is None:
@@ -1379,6 +1399,10 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
         build = await session.get(Build, build_id)
         ended = build.pr_state if build is not None and build.pr_state in (MERGED, CLOSED) else None
         await session.commit()
+    if ended == MERGED:
+        # Found merged by the ask just made: as above.
+        await _withdraw_queued(landing_id)
+        return True
     if ended is not None:
         await _not_pushed(
             landing_id,
@@ -1566,6 +1590,36 @@ async def _not_pushed(landing_id: str, build_id: str, reason: str) -> None:
         await landing_queue._announce(session, [landing_id])
 
 
+async def _nothing_to_push(landing_id: str, build_id: str) -> None:
+    """Approval named no commit of the task's work: the landing ends `not_landed` with
+    `NOTHING_TO_PUSH`, a reason that counts the task done, not as a fault on the build (FR-7); the
+    PR is rewritten, since the task no longer holds it in draft."""
+    from . import landing_queue
+    from .db.engine import async_session_factory
+    from .db.models import TaskLanding
+
+    async with async_session_factory() as session:
+        row = await session.get(TaskLanding, landing_id)
+        if row is not None:
+            row.state, row.reason, row.ended_at = landing_queue.NOT_LANDED, NOTHING_TO_PUSH, _now()
+        await session.commit()
+        await landing_queue._announce(session, [landing_id])
+    await refresh(build_id)
+
+
+async def _withdraw_queued(landing_id: str) -> None:
+    """Remove a landing that never ran: nothing was attempted, so there is no outcome to record."""
+    from . import landing_queue
+    from .db.engine import async_session_factory
+    from .db.models import TaskLanding
+
+    async with async_session_factory() as session:
+        row = await session.get(TaskLanding, landing_id)
+        if row is not None and row.state in landing_queue.OPEN:
+            await session.delete(row)
+        await session.commit()
+
+
 # --- noticing a merged or closed PR (FR-9, FR-10) ------------------------------------------------
 
 MERGED = "merged"
@@ -1699,12 +1753,11 @@ async def _apply(build_id: str, answer: Dict[str, Any]) -> None:
     """Record GitHub's answer on the build. A merged PR lands each task the build branch carried,
     naming the merge commit; a closed one records them not landed. The build branch is kept, here
     and on GitHub: nothing here deletes a branch (FR-10)."""
-    from . import landing_queue, task_integration
+    from . import landing_queue
     from .db.engine import async_session_factory
     from .db.models import Build, Project, Task
     from .task_transition_service import _redrain_after_commit
 
-    ti = task_integration
     state = answer.get("state")
     async with async_session_factory() as session:
         build = await session.get(Build, build_id)
@@ -1725,36 +1778,19 @@ async def _apply(build_id: str, answer: Dict[str, Any]) -> None:
             merge_commit = answer.get("merge_commit")
             tasks = (await session.execute(select(Task).where(Task.build_id == build.id))).scalars()
             for task in list(tasks):
+                if state == MERGED:
+                    changed += await _land_in_merged_pr(
+                        session, task, build, main_branch, merge_commit
+                    )
+                    continue
                 landing = await landing_queue.latest_landing(session, task.id)
                 if landing is None or landing.state != PUSHED:
                     continue
-                if state == MERGED:
-                    # One merged integration record per target, carrying GitHub's merge commit: how
-                    # coverage reads the work as on main, and how the main watch knows the move
-                    # that brings it here was this merge and not somebody else's.
-                    for entry in landing.targets or []:
-                        landing_queue._record(
-                            session,
-                            task,
-                            ti.IntegrationResult(
-                                outcome=ti.MERGED,
-                                commit_sha=entry.get("commit_sha"),
-                                source_branch=entry.get("branch"),
-                                target_branch=main_branch,
-                                merged_sha=merge_commit,
-                            ),
-                            landing,
-                        )
-                    landing.state, landing.landed_sha = landing_queue.LANDED, merge_commit
-                    landing.reason = f"merged on GitHub in pull request #{build.pr_number}" + (
-                        f" as {merge_commit[:12]}" if merge_commit else ""
-                    )
-                else:
-                    landing.state = landing_queue.NOT_LANDED
-                    landing.reason = (
-                        f"pull request #{build.pr_number} was closed on GitHub without merging; "
-                        f"the build branch {build_branch_name(build.id)} is kept"
-                    )
+                landing.state = landing_queue.NOT_LANDED
+                landing.reason = (
+                    f"pull request #{build.pr_number} was closed on GitHub without merging; "
+                    f"the build branch {build_branch_name(build.id)} is kept"
+                )
                 landing.ended_at = _now()
                 changed.append(landing.id)
             if state == MERGED and changed:
@@ -1768,6 +1804,90 @@ async def _apply(build_id: str, answer: Dict[str, Any]) -> None:
         if changed:
             await landing_queue._announce(session, changed)
     await _broadcast_build(project_id, build_id, build_state)
+
+
+async def _land_in_merged_pr(
+    session: AsyncSession,
+    task: Any,
+    build: Any,
+    main_branch: str,
+    merge_commit: Optional[str],
+) -> List[str]:
+    """*task* of *build*, whose PR merged, reads landed in it when its work was pushed there,
+    whatever its later landings recorded (`a-pull-request-build-lands-every-task-without-hand-
+    repairs-and-says-truthfully-what-landed`, FR-6). Each landing still `pushed` becomes `landed` in
+    place, as before; where a later row followed the push (CI sent it back, a retry, a refused
+    attempt), a `landed` row is added after it, so the latest row says landed. A push is a row
+    `pushed`, or one sent back after its push (it keeps the pushed commit as `landed_sha`). The
+    landing ids changed."""
+    from . import landing_queue, task_integration
+    from .db.models import TaskLanding
+    from .utils import short_id
+
+    ti = task_integration
+    rows = list(
+        (
+            await session.execute(
+                select(TaskLanding)
+                .where(TaskLanding.task_id == task.id)
+                .order_by(TaskLanding.created_at, TaskLanding.id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalars()
+    )
+    if not rows or rows[-1].state == landing_queue.LANDED:
+        return []
+    pushes = [
+        row
+        for row in rows
+        if row.state == PUSHED or (row.state == landing_queue.SENT_BACK and row.landed_sha)
+    ]
+    if not pushes:
+        return []
+    reason = f"merged on GitHub in pull request #{build.pr_number}" + (
+        f" as {merge_commit[:12]}" if merge_commit else ""
+    )
+    changed: List[str] = []
+    for row in pushes:
+        if row.state == PUSHED:
+            row.state, row.landed_sha, row.reason = landing_queue.LANDED, merge_commit, reason
+            row.ended_at = _now()
+            changed.append(row.id)
+    final = rows[-1]
+    if final.state != landing_queue.LANDED:
+        final = TaskLanding(
+            id=f"land-{short_id()}",
+            project_id=task.project_id,
+            task_id=task.id,
+            state=landing_queue.LANDED,
+            kind=pushes[-1].kind,
+            targets=pushes[-1].targets,
+            order_key=time.time(),
+            actor_kind=pushes[-1].actor_kind,
+            actor=pushes[-1].actor,
+            reason=reason,
+            landed_sha=merge_commit,
+            ended_at=_now(),
+        )
+        session.add(final)
+        changed.append(final.id)
+    # One merged integration record per target, carrying GitHub's merge commit: how coverage
+    # reads the work as on main, and how the main watch knows the move that brings it here was
+    # this merge and not somebody else's.
+    for entry in pushes[-1].targets or []:
+        landing_queue._record(
+            session,
+            task,
+            ti.IntegrationResult(
+                outcome=ti.MERGED,
+                commit_sha=entry.get("commit_sha"),
+                source_branch=entry.get("branch"),
+                target_branch=main_branch,
+                merged_sha=merge_commit,
+            ),
+            final,
+        )
+    return changed
 
 
 async def _broadcast_build(project_id: str, build_id: str, state: str) -> None:
