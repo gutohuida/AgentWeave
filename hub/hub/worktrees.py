@@ -1707,12 +1707,42 @@ def _recover_half_removed(
 
     fresh = _free_replacement_path(path)
     _provision_at(repo_root, fresh, task_id, base, prerequisites, approved, names)
-    note = (
-        f"Checkout {path} was left behind: {differing} tracked file(s) differ from "
-        f"{compared_with}. A fresh checkout is at {fresh}; the old folder was not changed."
-    )
+    note = _replaced_note(path, differing, compared_with, fresh)
     logger.warning("%s", note)
     return TaskCheckout(fresh, replaced_note=note)
+
+
+def _replaced_note(old: Path, differing: int, compared_with: str, fresh: Path) -> str:
+    """The sentence the task shows for a replaced checkout (FR-11, the Contract)."""
+    return (
+        f"Checkout {old} was left behind: {differing} tracked file(s) differ from "
+        f"{compared_with}. A fresh checkout is at {fresh}; the old folder was not changed."
+    )
+
+
+def replacement_note(repo_root: Path, task_id: str, checkout: Path) -> Optional[str]:
+    """The replaced-checkout sentence for *task_id*, derived again from what is on disk, when
+    *checkout* is a replacement beside its own folder and that folder is still there (FR-11).
+
+    For a turn whose task's notes do not carry the sentence yet: the turn that made the
+    replacement may have been rolled back before the note was written. The count is of the old
+    folder against the branch as it is now. None when there is nothing to say.
+    """
+    own = task_worktree_path(repo_root, task_id)
+    if (
+        checkout.absolute() == own.absolute()
+        or not own.is_dir()
+        or own.is_symlink()
+        or _replacement_checkout(repo_root, task_id) is None
+    ):
+        return None
+    branch = task_branch_name(task_id)
+    try:
+        differing = _tracked_files_differing(repo_root, own, branch)
+    except (GitCommandError, OSError, subprocess.SubprocessError, tarfile.TarError):
+        logger.warning("could not compare %s with %s again", own, branch, exc_info=True)
+        return None
+    return _replaced_note(own, differing, branch, checkout)
 
 
 def _free_replacement_path(path: Path) -> Path:

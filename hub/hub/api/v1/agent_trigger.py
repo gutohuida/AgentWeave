@@ -2077,14 +2077,30 @@ async def _trigger_agent_directly(
             ) from exc
         workspace = resolved.path
         workspace_notes = resolved.notes
-        if resolved.replaced_note is not None:
-            # The task's own folder was left behind and this turn runs in a fresh checkout beside
-            # it (FR-11): the task says where the old one is (D6), and the conversation resumed in
-            # the old folder is not resumed here -- this turn starts from the task's brief (D2).
-            if binding.task is not None:
-                _note_on_task(binding.task, resolved.replaced_note)
-            resume_session_id = None
-            session_mode = "new"
+        if takes_task and binding.task is not None:
+            own = worktrees.task_worktree_path(repo_root, turn_workspace.task_id)
+            if not same_directory(str(own), workspace):
+                # The task's own folder was left behind and this turn runs in a fresh checkout
+                # beside it (FR-11). The task says where the old one is (D6), written so that a
+                # turn rolled back after this point cannot lose it: in a session of its own, and
+                # derived again by a later turn while the task's notes do not yet carry it.
+                note = resolved.replaced_note
+                if note is None and replaced_checkout_marker(own) not in str(
+                    binding.task.notes or ""
+                ):
+                    note = await blocking.run(
+                        worktrees.replacement_note, repo_root, turn_workspace.task_id, workspace
+                    )
+                if note is not None:
+                    _note_replaced_checkout(project_id, turn_workspace.task_id, own, note)
+                # A conversation that ran in the old folder is not resumed here; the turn starts
+                # from the task's brief (D2). Asked of where the session last ran, so a rollback
+                # of the turn that made the replacement does not carry the old session over.
+                if resume_session_id is not None and not await _session_last_ran_in(
+                    session, conversation.id, resume_session_id, workspace
+                ):
+                    resume_session_id = None
+                    session_mode = "new"
         if creating:
             from ... import pull_requests
 
@@ -3890,6 +3906,12 @@ async def _queue_decision_notes(
             )
 
 
+def replaced_checkout_marker(old: Path) -> str:
+    """The opening of the replaced-checkout note (FR-11) for the folder *old*: what a task's notes
+    carry once it has been written, and what keeps it from being written twice."""
+    return f"Checkout {old} was left behind:"
+
+
 def _note_on_task(task: Task, line: str) -> None:
     """Add *line* to *task*'s notes, keeping what they held."""
     notes = task.notes
@@ -3899,6 +3921,63 @@ def _note_on_task(task: Task, line: str) -> None:
         task.notes = [*notes, line]
     else:
         task.notes = f"{notes}\n\n{line}"
+
+
+#: Background writes of replaced-checkout notes (`_note_replaced_checkout`).
+_replaced_notes: "set[asyncio.Task[Any]]" = set()
+
+
+def _note_replaced_checkout(project_id: str, task_id: str, old: Path, note: str) -> None:
+    """Append *note* to the task's notes unless they already say *old* was left behind (FR-11, D6).
+
+    In the background, in a session of its own, as `_note_base_from_remote`: the turn holds its own
+    open transaction, which a second writer must not wait on, and a turn refused or held after its
+    replacement checkout exists is rolled back -- which must not take the note with it, since the
+    checkout it describes stays on disk.
+    """
+
+    async def write() -> None:
+        try:
+            async with async_session_factory() as own:
+                task = await own.get(Task, task_id)
+                if task is None or task.project_id != project_id:
+                    return
+                if replaced_checkout_marker(old) in str(task.notes or ""):
+                    return
+                _note_on_task(task, note)
+                await own.commit()
+        except Exception:  # noqa: BLE001 -- the note never stops the turn; a later turn retries
+            logger.warning("could not note the replaced checkout of %s", task_id, exc_info=True)
+
+    job = asyncio.get_running_loop().create_task(write())
+    _replaced_notes.add(job)
+    job.add_done_callback(_replaced_notes.discard)
+
+
+async def settle_replaced_checkout_notes() -> None:
+    """Wait for every replaced-checkout note scheduled (tests, and shutdown)."""
+    while _replaced_notes:
+        await asyncio.gather(*list(_replaced_notes), return_exceptions=True)
+
+
+async def _session_last_ran_in(
+    session: AsyncSession, conversation_id: str, session_id: str, workspace: Path
+) -> bool:
+    """Whether provider session *session_id*'s newest run that recorded a directory ran in
+    *workspace*. True when none recorded one: nothing says it ran anywhere else."""
+    last = (
+        await session.execute(
+            select(Run.workspace_dir)
+            .where(
+                Run.conversation_id == conversation_id,
+                Run.session_id == session_id,
+                Run.workspace_dir.isnot(None),
+            )
+            .order_by(Run.started_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return last is None or same_directory(last, workspace)
 
 
 def _report_locked_checkout(
