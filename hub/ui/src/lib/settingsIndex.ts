@@ -123,7 +123,7 @@ export const SETTINGS_INDEX: ReadonlyArray<SettingEntry> = [
   project('landing', 'Land builds as pull requests', 'A build may put its approved work on one GitHub pull request instead of merging into the main branch.'),
   project('landing', 'One commit per build', 'With pull request landing on, the build branch carries a single commit holding the whole build.'),
   project('landing', "The PR's CI is the full check", 'A pull request build pushes approved work without running the landing checks here; the checks on GitHub decide.'),
-  project('landing', 'CI check names', 'Comma-separated check names. Used only where GitHub marks no check required on the base branch.'),
+  project('landing', 'CI check names', 'Check names, one per line. Used only where GitHub marks no check required on the base branch.'),
   project('landing', 'CI asked every', 'While a counted check is pending, the Hub asks GitHub this often. Whole minutes, 1 to 60.'),
   project('landing', 'CI asking stops after', 'The CI cutoff: after a push, asking on the interval stops this long with a counted check still unconcluded.'),
   project('traces', 'Recorded', 'How many traces are recorded, and the oldest.'),

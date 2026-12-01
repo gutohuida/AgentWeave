@@ -9,7 +9,8 @@ import { Switch } from '@/components/ui/switch'
 import type { CheckPhase, GeneratedFiles, CheckUsualDuration, CheckUsualDurations, ProjectCheck, ProjectSettings } from '@/api/projects'
 import type { ControlValue } from '@/api/modelCatalog'
 import { describeThreshold } from '@/components/environment/describeThreshold'
-import { CommittedInput } from './CommittedInput'
+import { CommittedInput, CommittedTextarea } from './CommittedInput'
+import { checkNamesOf } from '@/lib/checkNames'
 import { AgentOverrides } from './AgentOverrides'
 import { PROJECT_DEFAULTS, permissionOptions, wholeNumber } from './settingsOptions'
 import { ReachGrantsChips } from './ReachGrantsChips'
@@ -578,20 +579,21 @@ function PullRequestRows({ settings, onChange }: RowsProps) {
         <SettingsRow
           label="CI check names"
           htmlFor="s-pr-ci-names"
-          description="Comma-separated. Used only where GitHub marks no check required on the base branch."
+          description="One name per line, exactly as GitHub shows it; a name may contain commas, as a matrix job's does (test (ubuntu-latest, 3.11)). Used only where GitHub marks no check required on the base branch."
           changed={(settings.pr_ci_check_names ?? []).length > 0}
           origin={{ kind: 'changed', other: 'none' }}
           onReset={() => onChange({ pr_ci_check_names: [] }, 'CI check names cleared')}
           control={
-            <CommittedInput
+            <CommittedTextarea
               id="s-pr-ci-names"
+              testId="project-pr-ci-check-names"
               ariaLabel="CI check names"
-              value={(settings.pr_ci_check_names ?? []).join(', ')}
+              mono
+              minRows={2}
+              placeholder={'hub-test\ntest (ubuntu-latest, 3.11)'}
+              value={(settings.pr_ci_check_names ?? []).join('\n')}
               onCommit={(v) =>
-                onChange(
-                  { pr_ci_check_names: v.split(',').map((n) => n.trim()).filter(Boolean) },
-                  'CI check names saved',
-                )
+                onChange({ pr_ci_check_names: checkNamesOf(v) }, 'CI check names saved')
               }
             />
           }

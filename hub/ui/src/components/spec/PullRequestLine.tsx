@@ -63,7 +63,7 @@ export function CiState({ ci, testId = 'build-ci' }: { ci: CiRead | null | undef
       ) : null}
       {ci.error ? (
         <div role="alert" data-testid={`${testId}-error`}>
-          GitHub said: {ci.error}
+          CI could not be judged: {ci.error}
         </div>
       ) : null}
     </div>

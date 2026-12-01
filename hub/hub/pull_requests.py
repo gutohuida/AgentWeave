@@ -529,6 +529,36 @@ def _on_main(bucket: str, error: Optional[str]) -> str:
     return ON_MAIN_NONE
 
 
+def never_reported(counted: Sequence[str], results: Sequence[Dict[str, Any]]) -> List[str]:
+    """The counted names no check on the commit carries, once every check there has finished
+    (F1218). Such a name would read pending for ever -- a name split at its comma, a job renamed --
+    so CI never concludes and a failure is never seen. None while any check is still running, since
+    a job can start late."""
+    if not results or any(str(r.get("bucket") or "pending") == "pending" for r in results):
+        return []
+    reported = {str(r.get("name")) for r in results}
+    return [name for name in counted if name not in reported]
+
+
+def never_reported_error(
+    never: Sequence[str], reported: Sequence[str], sha: str, *, from_github: bool
+) -> str:
+    """What `read_ci` says about *never* (F1218): which names, what the commit does carry, and
+    where the names come from, so the operator knows what to correct."""
+    missing = ", ".join(f"`{name}`" for name in never)
+    present = ", ".join(f"`{name}`" for name in reported) or "none"
+    where = (
+        "GitHub requires it on the base branch, but no workflow runs a check of that name"
+        if from_github
+        else f"correct the project's check names ({CI_CHECK_NAMES}), one name per line, as GitHub "
+        "shows them"
+    )
+    return (
+        f"every check on {sha[:12]} has finished, and none is named {missing}, so CI would never "
+        f"conclude: {where}. The checks on that commit are {present}."
+    )
+
+
 def read_ci(root: Path, main_branch: str, sha: str, listed: Sequence[str]) -> Dict[str, Any]:
     """CI's result on the PR's head *sha* from the counted checks alone (FR-3), each failing one
     compared with the same check on GitHub's latest commit of *main_branch* (FR-11). Answers
@@ -551,6 +581,12 @@ def read_ci(root: Path, main_branch: str, sha: str, listed: Sequence[str]) -> Di
     by_name: Dict[str, Dict[str, Any]] = {}
     for result in head.results:
         by_name.setdefault(result["name"], result)
+    never = never_reported(counted, head.results)
+    if never:
+        out["error"] = never_reported_error(
+            never, sorted(by_name), sha, from_github=bool(required.names)
+        )
+        return out
     for name in counted:
         result = by_name.get(name) or {}
         state = _bucket_state(str(result.get("bucket") or "pending"))
