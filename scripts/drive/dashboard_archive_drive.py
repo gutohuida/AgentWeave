@@ -15,7 +15,9 @@ line per invariant of the spec's criteria:
   must return different rows and carry `archive_note`. The archive file's SHA-256 and a content
   hash of B's four live tables are taken before and after all of the queries.
 - `panels-within-limit` (FR-8, default run): each saved panel that answered within the time limit
-  on A answers within it on B; every panel's time on A and on B is printed.
+  on A answers within it on B, and that answer read live and archive: its rows equal one of A's
+  runs and it carries no `archive_note` (a B answering fast because it never read the archive is
+  not FR-8's behaviour). Every panel's time on A and on B is printed.
 - `index-build-no-stall` and `indexes-match-live` (FR-7, `--index-build`): the first pass over the
   real archive (primary keys only) is run once, with a 10 ms loop-lag sampler beside it and a trace
   on every connection the pass opens to an archive. The build is the span from the first
@@ -640,6 +642,9 @@ async def panels_across_split(hub: Hub, a_db: Path, b_db: Path, scratch: Path) -
     lost: List[str] = []
     drifting: List[str] = []
     slow: List[str] = []
+    #: In the limit on B, but without the archived rows A's answer has (FR-8: "reading live and
+    #: archive"): a B fast only because it never read the archive is not FR-8's behaviour.
+    unread: List[str] = []
     excluded: List[str] = []
     compared = 0
     for panel in saved:
@@ -666,6 +671,13 @@ async def panels_across_split(hub: Hub, a_db: Path, b_db: Path, scratch: Path) -
                 info(f"{panel['title'][:80]}: {how1}")
         else:
             lost.append(f"{panel['title'][:70]}: B vs A1 {how1}")
+        in_limit = b.get("ok") and b["seconds"] <= LIMIT_SECONDS
+        if in_limit and not ((ok1 or ok2) and not b.get("archive_note")):
+            note = b.get("archive_note")
+            unread.append(
+                f"{panel['title'][:60]}: {b['seconds']:.2f}s on B but "
+                + (f"archive_note {json.dumps(note)[:80]}" if note else "rows differ from A's")
+            )
     for line in excluded:
         info(f"not compared, over the limit or refused on A: {line}")
     for line in lost:
@@ -758,12 +770,21 @@ async def panels_across_split(hub: Hub, a_db: Path, b_db: Path, scratch: Path) -
 
     within = "panels-within-limit"
     print(f"\n== {within}", flush=True)
+    for line in unread:
+        info(f"in the limit without reading the archive: {line}")
     check(
         within,
         "every panel within 10 s on A is within 10 s on B",
         compared > 0 and not slow,
         f"{compared - len(slow)} of {compared} within the limit on B"
         + (f"; over or refused: {'; '.join(slow[:3])}" if slow else ""),
+    )
+    check(
+        within,
+        "each in-limit answer on B read live and archive",
+        compared > 0 and not unread,
+        f"{compared - len(slow) - len(unread)} of {compared - len(slow)} in-limit answer(s) on B "
+        "hold A's rows with no archive_note" + (f"; e.g. {unread[0]}" if unread else ""),
     )
 
 
