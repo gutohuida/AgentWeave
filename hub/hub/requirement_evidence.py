@@ -253,6 +253,8 @@ async def record(
             main_branch=main_branch,
             commit=commit,
         )
+        if actor.kind == "agent":
+            await blocking.run(_refuse_off_task_branch, workspace.root, taken, task_id)
         own: Optional[RequirementEvidence] = None
         if actor.kind == "agent" and actor.run_id:
             # D2: this run's own matching row, looked up by run rather than taken from the oldest
@@ -548,6 +550,31 @@ def _take_footprint(
         named=named,
         locator=locator,
         main_branch=main_branch,
+    )
+
+
+def _refuse_off_task_branch(root: Path, taken: Footprint, task_id: Optional[str]) -> None:
+    """Refuse a run's evidence for a task whose branch does not hold the commit it tested (FR-8).
+
+    The footprint is the recording run's own checkout whatever task is named, so evidence for one
+    task could name another's commit and become the newest one approval lands. Asked once, when the
+    evidence is recorded, so a later rebase of the branch does not undo it. A task with no branch
+    (`is_reachable_from` answers None) and a footprint with no commit are recorded as before.
+    """
+    task_branch = _task_branch_of(task_id)
+    commit = taken.commit_sha
+    if not task_branch or taken.kind != "git" or not commit:
+        return
+    if is_reachable_from(root, commit, f"refs/heads/{task_branch}") is not False:
+        return
+    raise EvidenceRefusedError(
+        f"this run's checkout is at commit {commit[:12]}, which is not on {task_branch}, the "
+        f"branch of {task_id}. Evidence is recorded against the commit the run tested, and "
+        f"approving {task_id} lands the commit its evidence names, so this would land work that is "
+        f"not {task_id}'s. Record it from a checkout of {task_branch} (its tip, or a commit on it), "
+        f"or name the task whose branch this commit is on.",
+        code="evidence_off_task_branch",
+        http_status=409,
     )
 
 
@@ -2432,7 +2459,8 @@ async def restamp_run_footprints(
     for code that does not exist reads as already shipped. `task_integration.integration_targets`
     merges on exactly this field.
 
-    Every row of the run is re-pointed, whatever has since been decided about it. The commit is a
+    Every row of the run whose task's branch holds the commit is re-pointed (FR-9: a row for
+    another task keeps its commit), whatever has since been decided about it. The commit is a
     fact about where the work is, not a judgement about the work; sparing accepted rows would leave
     approval merging a commit that does not contain the work, and would make correctness depend on
     how quickly a reviewer clicked. `EvidenceReview` is append-only and is not touched.
@@ -2500,6 +2528,25 @@ async def restamp_run_footprints(
         )
 
     stale = [(evidence, footprint) for evidence, footprint in rows if not _current(footprint)]
+
+    # FR-9: a row is moved only where the final commit is on its own task's branch. A run may
+    # record evidence for another task (from a checkout on that task's branch); its final commit is
+    # on the run's own branch, and re-pointing that row there would land this run's work as the
+    # other task's. A task with no branch (None) is moved as before.
+    def _on_own_branches() -> Dict[str, bool]:
+        branches = {_task_branch_of(evidence.task_id) for evidence, _ in stale} - {None}
+        return {
+            name: is_reachable_from(root, target, f"refs/heads/{name}") is not False
+            for name in branches
+            if name
+        }
+
+    on_branch = await blocking.run(_on_own_branches)
+    stale = [
+        (evidence, footprint)
+        for evidence, footprint in stale
+        if on_branch.get(_task_branch_of(evidence.task_id) or "", True)
+    ]
     if not stale:
         return 0
     locators = list(dict.fromkeys(evidence.locator or "" for evidence, _ in stale))

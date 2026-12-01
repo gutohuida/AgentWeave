@@ -103,7 +103,10 @@ async def test_pr_landing_is_off_and_a_pull_request_build_is_refused_naming_the_
     read = await app.get(SETTINGS, headers=auth_headers)
     assert read.status_code == 200, read.text
     assert read.json()["pr_landing"] is False
-    assert read.json()["pr_single_commit"] is False
+    # Push-time squash is retired: not in the settings at all
+    # (`a-pull-request-build-lands-every-task-without-hand-repairs-and-says-truthfully-what-
+    # landed`, FR-2).
+    assert "pr_single_commit" not in read.json()
 
     await _roster_rows("dev", "qa")
     await _approved(app, auth_headers, author_headers, _document())
@@ -171,9 +174,10 @@ async def test_turned_on_where_github_is_ready_and_a_pull_request_build_starts(
         SETTINGS, json={"pr_landing": True, "pr_single_commit": True}, headers=auth_headers
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["pr_landing"] is True and saved.json()["pr_single_commit"] is True
+    # The retired `pr_single_commit` is still accepted, and ignored (FR-2, D1).
+    assert saved.json()["pr_landing"] is True and "pr_single_commit" not in saved.json()
     project = await _project()
-    assert project.pr_landing is True and project.pr_single_commit is True
+    assert project.pr_landing is True and project.pr_single_commit is False
 
     await _roster_rows("dev", "qa")
     await _approved(app, auth_headers, author_headers, _document())

@@ -2897,8 +2897,11 @@ async def _snapshot_task_checkout(root: Path, task: Task, agent: Optional[str]) 
     branch-tip task is checked with its work. Best-effort: the checks then run on what is there."""
     from . import blocking, worktrees
 
-    checkout = worktrees.task_worktree_path(root, task.id)
-    if not checkout.is_dir():
+    # Where the task's checkout is registered: a replacement beside a left-behind folder (FR-11)
+    # is the one holding the work, and a folder with no `.git` link would have git walk up and
+    # snapshot the project checkout instead.
+    checkout = await blocking.run(worktrees.task_checkout_path, root, task.id)
+    if not checkout.is_dir() or not (checkout / ".git").exists():
         return
     try:
         who = agent or task.assignee or "agent"

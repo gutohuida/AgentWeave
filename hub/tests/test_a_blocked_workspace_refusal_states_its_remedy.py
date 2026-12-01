@@ -178,21 +178,20 @@ def test_a_symlinked_task_checkout_names_the_task_and_asks_for_the_link(repo, tm
     assert ensure_task_worktree(repo, TASK, base="main") == link
 
 
-def test_a_foreign_directory_at_a_task_checkout_asks_for_the_directory(repo):
+def test_a_foreign_directory_at_a_task_checkout_is_left_and_a_fresh_one_made_beside_it(repo):
+    """No longer a refusal (`a-pull-request-build-lands-every-task-...`, FR-11): a folder at the
+    task's path whose tracked files differ from its branch -- here, none of them present -- is
+    left untouched and the task gets a fresh checkout at `<path>-2`. The case whose files match is
+    in `test_worktrees.py`."""
     path = worktrees.task_worktree_path(repo, TASK)
     path.mkdir(parents=True)
     (path / "left-behind.txt").write_text("not a worktree\n")
 
-    with pytest.raises(worktrees.IsolationUnavailableError) as caught:
-        ensure_task_worktree(repo, TASK, base="main")
+    fresh = ensure_task_worktree(repo, TASK, base="main")
 
-    message = str(caught.value)
-    assert TASK in message
-    assert "not the registered git worktree" in message
-    assert f"rm -r {path}" in message
-
-    shutil.rmtree(path)
-    assert ensure_task_worktree(repo, TASK, base="main") == path
+    assert fresh == path.with_name(f"{TASK}-2")
+    assert [p.name for p in path.iterdir()] == ["left-behind.txt"]
+    assert (path / "left-behind.txt").read_text() == "not a worktree\n"
 
 
 def test_a_mid_merge_task_checkout_asks_for_the_merge_and_says_not_to_remove_it(repo):
