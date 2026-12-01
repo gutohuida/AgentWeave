@@ -1104,7 +1104,7 @@ async def update_project_settings(
     # PR landing pushes to GitHub through the user's CLI login: turning it on is refused where that
     # cannot work, naming what is missing (`a-build-lands-as-one-pull-request`, FR-2).
     if merged.pr_landing and not project.pr_landing:
-        from ... import blocking, project_workspace, pull_requests
+        from ... import blocking, pr_hosts, project_workspace
 
         try:
             workspace = await project_workspace.resolve_project_workspace(
@@ -1113,16 +1113,13 @@ async def update_project_settings(
         except project_workspace.ProjectWorkspaceError as exc:
             raise HTTPException(
                 status_code=409,
-                detail=f"Project workspace is unavailable, so its GitHub remote cannot be checked: {exc}",
+                detail=f"Project workspace is unavailable, so its pull-request host remote cannot be checked: {exc}",
             ) from exc
-        problem = await blocking.run(pull_requests.readiness_problem, workspace.root)
+        problem = await blocking.run(pr_hosts.readiness, workspace.root)
         if problem is not None:
             raise HTTPException(
                 status_code=400,
-                detail={
-                    "code": problem.code,
-                    "message": f"PR landing cannot be turned on: {problem.message}",
-                },
+                detail=problem.detail(f"PR landing cannot be turned on: {problem.message}"),
             )
 
     # 'The PR's CI is the full check' needs PR landing on (`the-pr-s-ci-is-the-full-check`, FR-1),

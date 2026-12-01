@@ -39,6 +39,7 @@ from ... import (
     deletion,
     loop_history,
     main_sync,
+    pr_hosts,
     project_workspace,
     pull_requests,
     readable_ids,
@@ -4475,12 +4476,13 @@ async def _refuse_pull_request_landing(session: AsyncSession, project_id: str) -
     except project_workspace.ProjectWorkspaceError as exc:
         raise _unprocessable(
             "workspace_unavailable",
-            f"the project directory is unavailable, so its GitHub remote cannot be checked: {exc}",
+            f"the project directory is unavailable, so its pull-request host cannot be checked: {exc}",
         ) from exc
-    problem = await blocking.run(pull_requests.readiness_problem, root)
+    problem = await blocking.run(pr_hosts.readiness, root)
     if problem is not None:
-        raise _unprocessable(
-            problem.code, f"a build cannot land as a pull request: {problem.message}"
+        raise HTTPException(
+            status_code=422,
+            detail=problem.detail(f"a build cannot land as a pull request: {problem.message}"),
         )
     # With 'the PR's CI is the full check' on, a PR build with nothing to wait for -- no check
     # GitHub marks required on main, and none listed -- is refused (`the-pr-s-ci-is-the-full-check`,

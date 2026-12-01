@@ -19,9 +19,10 @@ from pathlib import Path
 
 import pytest
 
-from hub import pull_requests
+from hub import pr_hosts
 from hub.db.engine import async_session_factory
 from hub.db.models import Build, Project
+from hub.pr_hosts import github as github_host
 
 from .test_a_build_has_a_driver_a_level_and_its_people import (
     _approved,
@@ -133,7 +134,7 @@ async def test_turning_it_on_without_a_github_remote_is_refused(
     _only_git_on_path(monkeypatch, tmp_path, gh_exit=0)
     refused = await app.put(SETTINGS, json={"pr_landing": True}, headers=auth_headers)
     assert refused.status_code == 400, refused.text
-    assert refused.json()["detail"]["code"] == pull_requests.NO_GITHUB_REMOTE
+    assert refused.json()["detail"]["code"] == pr_hosts.NO_HOST_REMOTE
     assert "GitHub remote" in refused.json()["detail"]["message"]
     assert (await _project()).pr_landing is False
 
@@ -146,7 +147,7 @@ async def test_turning_it_on_without_the_github_cli_is_refused(
     _only_git_on_path(monkeypatch, tmp_path)
     refused = await app.put(SETTINGS, json={"pr_landing": True}, headers=auth_headers)
     assert refused.status_code == 400, refused.text
-    assert refused.json()["detail"]["code"] == pull_requests.NO_GITHUB_CLI
+    assert refused.json()["detail"]["code"] == pr_hosts.HOST_CLI_MISSING
     assert "GitHub CLI" in refused.json()["detail"]["message"]
     assert (await _project()).pr_landing is False
 
@@ -159,7 +160,7 @@ async def test_turning_it_on_with_the_cli_logged_out_is_refused(
     _only_git_on_path(monkeypatch, tmp_path, gh_exit=1)
     refused = await app.put(SETTINGS, json={"pr_landing": True}, headers=auth_headers)
     assert refused.status_code == 400, refused.text
-    assert refused.json()["detail"]["code"] == pull_requests.GITHUB_CLI_NOT_LOGGED_IN
+    assert refused.json()["detail"]["code"] == pr_hosts.HOST_CLI_NOT_SIGNED_IN
     assert "not logged in" in refused.json()["detail"]["message"]
     assert (await _project()).pr_landing is False
 
@@ -209,7 +210,7 @@ async def test_a_pull_request_build_is_refused_when_github_stopped_being_ready(
     await _approved(app, auth_headers, author_headers, _document())
     refused = await _build(app, auth_headers, driver="hand", landing="pull_request")
     assert refused.status_code == 422, refused.text
-    assert refused.json()["detail"]["code"] == pull_requests.GITHUB_CLI_NOT_LOGGED_IN
+    assert refused.json()["detail"]["code"] == pr_hosts.HOST_CLI_NOT_SIGNED_IN
     assert await _rows(Build) == []
 
 
@@ -232,7 +233,7 @@ async def test_a_pull_request_build_is_refused_when_github_stopped_being_ready(
     ],
 )
 def test_a_github_remote_is_recognised_by_its_url(url, github):
-    assert pull_requests.is_github_url(url) is github
+    assert github_host.is_github_url(url) is github
 
 
 # --- migration 0168 ------------------------------------------------------------------------------
