@@ -386,7 +386,6 @@ async def test_project_settings_update_is_validated_and_atomic(app, auth_headers
         # Off until the operator turns it on: pushing publishes the work
         # (`a-build-lands-as-one-pull-request`, FR-1).
         "pr_landing": False,
-        "pr_single_commit": False,
         # Off for a new project; its default follows PR landing (`local-and-github-main-stay-in-
         # sync`, D9).
         "main_sync": False,

@@ -5,7 +5,7 @@ pushed without the project's landing-phase checks running here; with it off they
 the push. FR-6 (ci-passed, ac-passed): a pass on the head reads on the build and every pushed task,
 naming the commit. FR-7 (ci-failed, ac-failed): a failure main does not share returns a ready PR to
 draft and sends back the task whose push made the head, naming the check and its link, the same
-with the single-commit setting. FR-8 (ready-on-green, ac-ready): with every task pushed the PR stays
+with the retired single-commit setting stored as on, which is never read. FR-8 (ready-on-green, ac-ready): with every task pushed the PR stays
 a draft while CI is pending and is readied when it passes.
 
 The same harness as the `read-ci` tests: real git against a local bare remote, a fake GitHub CLI.

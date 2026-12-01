@@ -256,6 +256,10 @@ async def test_retrying_after_the_work_merged_says_so_rather_than_repeating_a_sk
     Break 7 itself is not closed here. What is offered for an unretryable reason is group 6's
     subject; this is the API-level record that the button no longer sits on top of a skip that
     nothing could ever clear.
+
+    Since `a-pull-request-build-lands-every-task-without-hand-repairs-and-says-truthfully-what-
+    landed` (FR-4, D3) a task recorded landed is final: the retry is refused naming where it
+    landed, and adds no record, rather than recording `ALREADY_INTEGRATED`.
     """
     make_repo(tmp_path)
     await set_main_branch("main")
@@ -268,17 +272,13 @@ async def test_retrying_after_the_work_merged_says_so_rather_than_repeating_a_sk
     approved = await approve(app, auth_headers, task)
     assert approved.status_code == 200, approved.text
 
-    retried = await app.post(f"{TASKS}/{task}/integrations/retry", headers=auth_headers)
-    assert retried.status_code == 200, retried.text
+    assert approved.json()["latest_integration"]["outcome"] == task_integration.MERGED
 
-    rows = retried.json()["integrations"]
-    assert [row["outcome"] for row in rows] == [
-        task_integration.MERGED,
-        task_integration.SKIPPED,
-    ]
-    assert rows[1]["reason"] == task_integration.ALREADY_INTEGRATED.format(
-        commit=rows[0]["commit_sha"][:12], target="main"
-    )
+    retried = await app.post(f"{TASKS}/{task}/integrations/retry", headers=auth_headers)
+    assert retried.status_code == 409, retried.text
+    assert "already landed on main as" in retried.json()["detail"]
+    read = await app.get(f"{TASKS}/{task}/integrations", headers=auth_headers)
+    assert [row["outcome"] for row in read.json()["integrations"]] == [task_integration.MERGED]
 
 
 # ---------------------------------------------------------------------------
