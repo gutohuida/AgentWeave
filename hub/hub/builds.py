@@ -94,13 +94,34 @@ def micros_of(dollars: Optional[float]) -> Optional[int]:
 # --- reads ---------------------------------------------------------------------------------------
 
 
-def pull_request_view(build: Build) -> Optional[Dict[str, Any]]:
+def host_view(setting: str) -> Dict[str, str]:
+    """`{key, name}` of the host a project's *setting* selects, for text that says where an answer
+    came from. `auto` is the first host the Hub asks; a setting naming no host reads as that too."""
+    from .pr_hosts import base
+
+    try:
+        host = base.host_for(setting) if setting != base.AUTO else base.hosts()[0]
+    except ValueError:
+        host = base.hosts()[0]
+    return {"key": host.key, "name": host.name}
+
+
+async def project_pr_host(session: AsyncSession, project_id: str) -> str:
+    """The project's pull-request host setting (`auto` where it has none)."""
+    from .db.models import Project
+
+    project = await session.get(Project, project_id)
+    return (project.pr_host if project is not None else None) or "auto"
+
+
+def pull_request_view(build: Build, pr_host: str = "auto") -> Optional[Dict[str, Any]]:
     """The build's pull request as the build reads it (FR-13): its number, link, state, when the Hub
-    last asked GitHub, GitHub's last error and CI's last result on its head commit. None for a
-    build that does not land as one."""
+    last asked its host, the host's last error and CI's last result on its head commit, and the
+    `host` ({key, name}) *pr_host* selects. None for a build that does not land as one."""
     if build.landing != LANDING_PULL_REQUEST:
         return None
     return {
+        "host": host_view(pr_host),
         "number": build.pr_number,
         "url": build.pr_url,
         "state": build.pr_state,
@@ -638,7 +659,7 @@ async def view(session: AsyncSession, build: Build) -> Dict[str, Any]:
         "window_start": _iso(build.window_start),
         "window_end": _iso(build.window_end),
         "landing": build.landing,
-        "pull_request": pull_request_view(build),
+        "pull_request": pull_request_view(build, await project_pr_host(session, build.project_id)),
         "loop_id": build.loop_id,
         "stop_reason": build.stop_reason,
         "reopenings": list(build.reopenings or []),
@@ -803,7 +824,7 @@ async def document_entry(session: AsyncSession, build: Build) -> Dict[str, Any]:
         "window_start": _iso(build.window_start),
         "window_end": _iso(build.window_end),
         "landing": build.landing,
-        "pull_request": pull_request_view(build),
+        "pull_request": pull_request_view(build, await project_pr_host(session, build.project_id)),
         "started_at": _iso(build.created_at),
         "ended_at": _iso(build.stopped_at) if build.state != RUNNING else None,
         "stop_reason": build.stop_reason,

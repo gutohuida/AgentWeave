@@ -318,7 +318,9 @@ async def build_read(
             # How it lands, and its pull request as the spec page's build strip reads it: the view
             # shows it and asks GitHub on open (`a-build-lands-as-one-pull-request`, FR-9, FR-13).
             "landing": build.landing,
-            "pull_request": builds.pull_request_view(build),
+            "pull_request": builds.pull_request_view(
+                build, await builds.project_pr_host(session, project_id)
+            ),
         },
         "tasks": tasks_read,
         "build_runs": on_build,

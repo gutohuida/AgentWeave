@@ -4,6 +4,7 @@ import {
   useCheckBuildPullRequest,
   type BuildPullRequest,
   type CiRead,
+  hostName,
 } from '@/api/pullRequests'
 import { useMainSync, useSyncMainNow } from '@/api/mainSync'
 import { formatDateTime } from '@/lib/format'
@@ -28,7 +29,15 @@ const MAIN_WORDS: Record<string, string> = {
  * counted check with its state and link, when the Hub last asked, and GitHub's error from a failed
  * ask. Nothing where the project's CI setting never read one.
  */
-export function CiState({ ci, testId = 'build-ci' }: { ci: CiRead | null | undefined; testId?: string }) {
+export function CiState({
+  ci,
+  host = 'GitHub',
+  testId = 'build-ci',
+}: {
+  ci: CiRead | null | undefined
+  host?: string
+  testId?: string
+}) {
   if (!ci) return null
   const sha = ci.head_sha ? ci.head_sha.slice(0, 7) : null
   return (
@@ -39,7 +48,7 @@ export function CiState({ ci, testId = 'build-ci' }: { ci: CiRead | null | undef
         {sha ? ` · ${sha}` : ''}
         {' · '}
         <span data-testid={`${testId}-asked`}>
-          {ci.last_asked_at ? `asked GitHub ${formatDateTime(ci.last_asked_at)}` : 'GitHub not asked yet'}
+          {ci.last_asked_at ? `asked ${host} ${formatDateTime(ci.last_asked_at)}` : `${host} not asked yet`}
         </span>
       </span>
       {ci.checks.length ? (
@@ -72,8 +81,8 @@ export function CiState({ ci, testId = 'build-ci' }: { ci: CiRead | null | undef
 /**
  * The pull request a build lands as, on the build card and on each of its tasks
  * (`a-build-lands-as-one-pull-request`, FR-13): its link, its state (draft, ready, merged,
- * closed), when the Hub last asked GitHub, and GitHub's error from a failed push or ask. With
- * `buildId`, 'check now' asks GitHub and waits for the answer.
+ * closed), when the Hub last asked its host, and the host's error from a failed push or ask. With
+ * `buildId`, 'check now' asks the host and waits for the answer.
  */
 export function PullRequestLine({
   pullRequest,
@@ -85,6 +94,7 @@ export function PullRequestLine({
   const check = useCheckBuildPullRequest()
   if (!pullRequest) return null
   const { url, number, state, last_asked_at: askedAt, error } = pullRequest
+  const host = hostName(pullRequest)
   return (
     <div className="aw-spec-message-text" data-testid="build-pull-request">
       <span>
@@ -104,7 +114,7 @@ export function PullRequestLine({
         ) : null}
         {' · '}
         <span data-testid="build-pull-request-asked">
-          {askedAt ? `asked GitHub ${formatDateTime(askedAt)}` : 'GitHub not asked yet'}
+          {askedAt ? `asked ${host} ${formatDateTime(askedAt)}` : `${host} not asked yet`}
         </span>
       </span>
       {buildId ? (
@@ -120,13 +130,13 @@ export function PullRequestLine({
       ) : null}
       {error ? (
         <div role="alert" data-testid="build-pull-request-error">
-          GitHub said: {error}
+          {host} said: {error}
         </div>
       ) : null}
       {check.isError ? (
-        <div role="alert">{readableApiError(check.error, 'The Hub could not ask GitHub.')}</div>
+        <div role="alert">{readableApiError(check.error, `The Hub could not ask ${host}.`)}</div>
       ) : null}
-      {buildId ? <CiState ci={pullRequest.ci} /> : null}
+      {buildId ? <CiState ci={pullRequest.ci} host={host} /> : null}
     </div>
   )
 }

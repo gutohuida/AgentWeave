@@ -121,6 +121,7 @@ export const SETTINGS_INDEX: ReadonlyArray<SettingEntry> = [
   project('checks', 'Generated files', 'Files a command rebuilds from other files, such as a lockfile or a bundle. Rebuilt when only these conflict on landing.'),
   project('landing', 'Main branch', 'Approving a task merges its work here. Empty: nothing merges.'),
   project('landing', 'Land builds as pull requests', 'A build may put its approved work on one GitHub pull request instead of merging into the main branch.'),
+  project('landing', 'Pull-request host', "Where this project's pull requests are opened: Auto reads the remote, or GitHub."),
   project('landing', "The PR's CI is the full check", 'A pull request build pushes approved work without running the landing checks here; the checks on GitHub decide.'),
   project('landing', 'CI check names', 'Check names, one per line. Used only where GitHub marks no check required on the base branch.'),
   project('landing', 'CI asked every', 'While a counted check is pending, the Hub asks GitHub this often. Whole minutes, 1 to 60.'),

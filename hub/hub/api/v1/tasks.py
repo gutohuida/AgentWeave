@@ -320,7 +320,14 @@ async def _attach_requirements(
         for response in responses:
             response.builder_by_default = marks.get(response.id, {}).get("builder", False)
             response.checker_by_default = marks.get(response.id, {}).get("checker", False)
-        pull_requests_by_build = {row.id: builds.pull_request_view(row) for row in build_rows}
+        pr_hosts_by_project = {
+            project_id: await builds.project_pr_host(session, project_id)
+            for project_id in {row.project_id for row in build_rows}
+        }
+        pull_requests_by_build = {
+            row.id: builds.pull_request_view(row, pr_hosts_by_project[row.project_id])
+            for row in build_rows
+        }
         for response in responses:
             if response.build_id:
                 response.pull_request = pull_requests_by_build.get(response.build_id)

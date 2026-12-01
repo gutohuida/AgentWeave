@@ -189,6 +189,7 @@ async def test_turned_on_where_github_is_ready_and_a_pull_request_build_starts(
     running = (await _read(app, auth_headers))["builds"][0]
     assert running["landing"] == "pull_request"
     assert running["pull_request"] == {
+        "host": {"key": "github", "name": "GitHub"},
         "number": None,
         "url": None,
         "state": None,
