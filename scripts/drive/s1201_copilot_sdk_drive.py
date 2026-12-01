@@ -29,7 +29,7 @@ check in the `drive_baseline` shape:
 and exits 1 if any check failed. Checks 2 and 3 take over two hours; --short runs the flow task
 only (use it for the baseline on today's code, where it fails at the runner).
 
-    py -3.11 scripts/drive/s1201_copilot_sdk_drive.py --short
+    py -3.11 scripts/drive/s1201_copilot_sdk_drive.py --long-minutes 2   # baseline: reaches every check
     py -3.11 scripts/drive/s1201_copilot_sdk_drive.py --model <cheapest long-context model>
 """
 
@@ -61,10 +61,6 @@ MINUTE = 60
 
 HUB = ""
 RESULTS: list[tuple[str, bool, bool, str]] = []  # key, reached, failed_at_assertion, detail
-
-
-class Stop(Exception):
-    pass
 
 
 def free_port() -> int:
@@ -105,8 +101,7 @@ def record(key, ok, detail, reached=True):
     RESULTS.append((key, reached, not ok and reached, detail))
     print(f"check {key}: reached={'yes' if reached else 'no'} "
           f"failed_at_assertion={'yes' if (reached and not ok) else 'no'} -- {detail}", flush=True)
-    if not ok:
-        raise Stop(key)
+    return ok
 
 
 def wait_for(fn, secs, every=1.0):
@@ -180,26 +175,40 @@ def find_key(obj, key):
     return found
 
 
+def follow_up(base, message, conv):
+    """Trigger a turn once the agent is idle; a turn the Hub queued is followed to its own run."""
+    wait_for(lambda: not ro("select 1 from runs where agent=? and status in "
+                            "('running','queued','starting','pending')", (AGENT,)), 180, 2)
+    known = {r["id"] for r in ro("select id from runs where agent=?", (AGENT,))}
+    code, run = trigger(base, message, conversation_id=conv)
+    run_id = run.get("run_id") if isinstance(run, dict) else None
+    if code in (200, 202) and not run_id:
+        run_id = wait_for(lambda: next((r["id"] for r in ro(
+            "select id from runs where agent=? order by started_at desc", (AGENT,))
+            if r["id"] not in known), None), 180, 2)
+    return code, run, run_id
+
+
 def run_status(run_id):
     rows = ro("select * from runs where id=?", (run_id,))
     return rows[0] if rows else {}
 
 
 def answer_cards(base, seen):
-    _, pending = api("GET", f"{base}/permissions")
+    _, pending = api("GET", f"{base}/permission-requests?include_expired=true")
     for card in pending if isinstance(pending, list) else []:
-        if card["id"] not in seen:
+        if card["id"] not in seen and card.get("status") == "pending":
             seen.add(card["id"])
             print(f"  approval card {card['id']}: {card.get('tool_name')} "
                   f"{json.dumps(card.get('tool_input'))[:160]}", flush=True)
-            api("POST", f"{base}/permissions/{card['id']}/decide", {"allow": True})
+            api("POST", f"{base}/permission-requests/{card['id']}/decide", {"allow": True})
 
 
 def sample_turn(base, run_id, minutes, stop_after_quiet=False):
     """Every 60 s print the observed values; return (quiet_samples, final status)."""
     quiet_samples, started = [], time.time()
     seen_cards: set[str] = set()
-    while time.time() - started < minutes * MINUTE + 5 * MINUTE:
+    while time.time() - started < minutes * MINUTE + (5 * MINUTE if stop_after_quiet is False else 0):
         answer_cards(base, seen_cards)
         row = run_status(run_id)
         _, agents = api("GET", f"{base}/agents")
@@ -228,30 +237,43 @@ def drive(args):
     assert code in (200, 201), (code, project)
     base = f"/projects/{project['id']}"
 
-    # The runner. Today's Hub has no `transport`: the field is refused or ignored.
+    # The runner. Today's Hub has no `transport`: the field is refused. On a refusal the drive falls
+    # back to a plain Copilot (ACP) runner and goes on, so every later check reaches its own
+    # assertion on today's code and the baseline says which behaviour ACP already has.
     code, runner = api("POST", f"{base}/runners", {
         "name": "Copilot SDK", "cli": "copilot", "model": args.model, "transport": "sdk"})
     transport = runner.get("transport") if isinstance(runner, dict) else None
     print(f"  runner create -> {code} transport={transport!r} {str(runner)[:200]}", flush=True)
     record("runner-accepts-sdk-transport", code in (200, 201) and transport == "sdk",
            f"POST runners transport=sdk -> {code}, read back transport={transport!r}")
+    if code not in (200, 201):
+        code, runner = api("POST", f"{base}/runners",
+                           {"name": "Copilot ACP", "cli": "copilot", "model": args.model})
+        assert code in (200, 201), (code, runner)
+        print("  fell back to an ACP runner; later checks run over ACP", flush=True)
 
     for name in (AGENT, PEER):
         code, out = api("POST", f"{base}/agents", {"name": name, "runner_id": runner["id"]})
         assert code in (200, 201), (code, out)
+    # Every shell command goes to the operator under `manual`.
+    code, out = api("PATCH", f"{base}/agents/{AGENT}", {"default_permission_mode": "manual"})
+    print(f"  posture manual -> {code}", flush=True)
     _, agent = api("GET", f"{base}/agents/{AGENT}")
     window = (agent.get("config") or {}).get("copilot_context_window") if isinstance(agent, dict) else None
     print(f"  profile window setting={window!r} (absent reads as long_context)", flush=True)
 
     code, task = api("POST", f"{base}/tasks", {
         "title": "SDK drive task", "assignee": AGENT,
-        "description": ("Do these in order. 1) Run the shell command `echo sdk-drive-ok` and show its "
-                        "output. 2) Call send_message to the agent " + PEER + " with subject "
-                        "'sdk-drive' and content 'hello from the sdk drive'. 3) Finish.")})
+        "description": ("Do these in order. 1) Run the shell command `Set-Content -Path "
+                        "sdk-drive-marker.txt -Value ok` (it needs the operator's approval). 2) Call "
+                        "send_message to the agent " + PEER + " with subject 'sdk-drive' and content "
+                        "'hello from the sdk drive'. 3) Finish.")})
     assert code in (200, 201), (code, task)
     code, run = trigger(base, "Work the assigned task now: " + task["title"], task_id=task["id"])
     run_id = run.get("run_id") if isinstance(run, dict) else None
     record("flow-turn-starts", code in (200, 202) and bool(run_id), f"{code} {str(run)[:200]}")
+    if not run_id:
+        return
 
     seen: set[str] = set()
     end = time.time() + 15 * MINUTE
@@ -270,13 +292,13 @@ def drive(args):
     record("session-is-an-sdk-session", cli == "copilot-sdk",
            f"stored provider_session_cli={cli!r} (SDK sessions store 'copilot-sdk'; ACP stores 'copilot')")
     record("approval-card-answered", bool(seen), f"cards answered={len(seen)}")
-    peer = ro("select count(*) n from messages where to_agent=? and content like ?",
+    peer = ro("select count(*) n from messages where recipient=? and content like ?",
               (PEER, "%hello from the sdk drive%"))[0]["n"]
     record("peer-got-the-message", peer >= 1, f"messages to {PEER}: {peer}")
     record("credits-recorded", (row.get("ai_nano_aiu") or 0) > 0, f"ai_nano_aiu={row.get('ai_nano_aiu')}")
     _, agents = api("GET", f"{base}/agents")
     usage = next((u for u in find_key(agents, "context_usage") if u), None) or {}
-    size = usage.get("window") or usage.get("size") or usage.get("context_window") or 0
+    size = usage.get("limit_tokens") or 0  # the meter's window
     print(f"  context meter={usage}", flush=True)
     record("context-window-above-200k-and-reported", size > 200_000,
            f"meter window={size}, usage={usage}")
@@ -288,38 +310,46 @@ def drive(args):
     if args.short:
         return
 
+    minutes = args.long_minutes
     _, convs = api("GET", f"{base}/agent/{AGENT}/conversations")
-    conv = convs[0]["id"]
-    # Follow-up 1: prints every 60 s for 65 min, so no quiet notice.
-    cmd = 'for ($i=1; $i -le 65; $i++) { "tick $i"; Start-Sleep -Seconds 60 }'
-    _, run = trigger(base, f"Run this PowerShell command and wait for it to finish, then say done: {cmd}",
-                     conversation_id=conv)
-    quiet, final = sample_turn(base, run["run_id"], 65)
-    record("printing-turn-no-quiet-notice", final == "completed" and not quiet,
-           f"status={final} quiet samples at minutes={quiet}")
-    # Follow-up 2: silent for 65 min; quiet notice after 60 min; the operator presses Stop.
-    _, run = trigger(base, "Run this PowerShell command and wait for it: Start-Sleep -Seconds 3900",
-                     conversation_id=conv)
-    quiet, final = sample_turn(base, run["run_id"], 65, stop_after_quiet=True)
-    time.sleep(5)
-    _, agents = api("GET", f"{base}/agents")
-    cleared = not [q for q in find_key(agents, "quiet") if q]
-    record("silent-turn-quiet-notice-then-stop",
-           bool(quiet) and quiet[0] >= 60 and final in ("stopped", "cancelled", "interrupted")
-           and cleared, f"quiet samples={quiet} final={final} cleared={cleared}")
+    conv = convs[0]["id"] if isinstance(convs, list) and convs else None
+    # Follow-up 1: prints every 60 s, so no quiet notice.
+    cmd = f'for ($i=1; $i -le {minutes}; $i++) {{ "tick $i"; Start-Sleep -Seconds 60 }}'
+    code, run, rid = follow_up(base, f"Run this PowerShell command and wait for it to finish, then "
+                                     f"say done: {cmd}", conv)
+    if record("printing-turn-starts", bool(rid), f"{code} run={rid} {str(run)[:120]}"):
+        quiet, final = sample_turn(base, rid, minutes)
+        record("printing-turn-no-quiet-notice", final == "completed" and not quiet,
+               f"status={final} quiet samples at minutes={quiet}")
+    # Follow-up 2: silent; a quiet notice is due after 60 min; the operator presses Stop at the
+    # notice, or at the end of a shortened turn (--long-minutes below 60), where no notice can come.
+    code, run, rid = follow_up(base, f"Run this PowerShell command and wait for it: "
+                                     f"Start-Sleep -Seconds {minutes * 60}", conv)
+    if record("silent-turn-starts", bool(rid), f"{code} run={rid} {str(run)[:120]}"):
+        quiet, final = sample_turn(base, rid, minutes, stop_after_quiet=True)
+        if final == "still-running":
+            api("POST", f"{base}/agent/{AGENT}/stop", {})
+            final = "stopped-by-drive"
+            time.sleep(5)
+        _, agents = api("GET", f"{base}/agents")
+        cleared = not [q for q in find_key(agents, "quiet") if q]
+        record("silent-turn-quiet-notice-then-stop",
+               bool(quiet) and quiet[0] >= 60 and final in ("stopped", "cancelled", "interrupted")
+               and cleared, f"quiet samples={quiet} final={final} cleared={cleared}")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--short", action="store_true", help="the flow task only")
+    ap.add_argument("--long-minutes", type=int, default=65,
+                    help="length of each follow-up command (65 for the criterion; a short value "
+                         "only reaches the checks, it cannot reach the 60-minute quiet notice)")
     ap.add_argument("--model", default="claude-haiku-4.5",
                     help="the cheapest Copilot model with a long-context tier")
     args = ap.parse_args()
     proc = start_hub()
     try:
         drive(args)
-    except Stop:
-        pass
     finally:
         stop_hub(proc)
     bad = [r for r in RESULTS if not r[1] or r[2]]
