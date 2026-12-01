@@ -243,6 +243,10 @@ class RpcTransport(ABC):
     tests_mcp_before_first_prompt: ClassVar[bool] = False
     instruction_channel: ClassVar[Optional[str]] = None
     context_window_source: ClassVar[Literal["reported", "catalog"]]
+    # The `provider_session_cli` a session this transport makes is stored under, when it is not
+    # the adapter's own name: Copilot's SDK transport stores `copilot-sdk`, so its sessions and
+    # ACP's are never handed to each other (`copilot-runs-through-its-sdk...` D2).
+    session_cli: ClassVar[Optional[str]] = None
 
     def approval_channel(self, tool_surface: str) -> Literal["rpc"]:
         """The Hub answers every server->client request; this does not depend on the tool
@@ -344,8 +348,13 @@ class RunnerAdapter(ABC):
         raise."""
 
     @abstractmethod
-    def transport(self, flags: Optional[Sequence[str]]) -> StreamTransport | RpcTransport:
-        """The transport a run with these **raw** flags uses. `None` means no flags."""
+    def transport(
+        self, flags: Optional[Sequence[str]], transport: Optional[str] = None
+    ) -> StreamTransport | RpcTransport:
+        """The transport a run with these **raw** flags uses. `None` means no flags.
+
+        *transport* is the runner's `Runner.transport` column (`acp`, `sdk` or NULL): only Copilot
+        reads it (`copilot-runs-through-its-sdk-with-a-context-window-you-choose` D1/D5)."""
 
     @abstractmethod
     def stream_transport(self) -> Optional[StreamTransport]:

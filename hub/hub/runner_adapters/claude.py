@@ -272,7 +272,9 @@ class ClaudeAdapter(RunnerAdapter):
             proc_env.pop("ANTHROPIC_BASE_URL", None)
         return proc_env
 
-    def transport(self, flags: Optional[Sequence[str]]) -> StreamTransport:
+    def transport(
+        self, flags: Optional[Sequence[str]], transport: Optional[str] = None
+    ) -> StreamTransport:
         return _STREAM_TRANSPORT
 
     def stream_transport(self) -> Optional[StreamTransport]:
