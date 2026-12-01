@@ -11,8 +11,10 @@ on the operator's copy).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
+import re
 import sqlite3
 import stat
 import time
@@ -1440,3 +1442,121 @@ async def test_a_test_that_starts_running_mid_pass_keeps_its_results(
     # t::gone's newest result is the pass's starting maximum id, which never leaves (D5).
     assert left == {"t::late": 31, "t::gone": 1}
     assert report["test_results"]["removed"] == 29
+
+
+# indexes-match-live (FR-7, D4)
+
+
+def _index_defs(connection, table: str) -> dict:
+    """Each index of *table* as (columns or expressions, WHERE clause), by index name."""
+    out = {}
+    for name, sql in connection.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? "
+        "AND sql IS NOT NULL",
+        (table,),
+    ):
+        body = re.sub(
+            r"^\s*CREATE\s+(UNIQUE\s+)?INDEX\s+(IF\s+NOT\s+EXISTS\s+)?", "", sql, flags=re.I
+        )
+        out[name] = re.sub(r"\s+", " ", body.split(" ON ", 1)[1].split(" ", 1)[1]).strip().lower()
+    return out
+
+
+def _row_hashes(path, tables) -> dict:
+    """A content hash of every row of each table, keyed by table and row."""
+    connection = sqlite3.connect(str(path))
+    try:
+        return {
+            table: {
+                repr(row[0]): hashlib.sha256(repr(row).encode()).hexdigest()
+                for row in connection.execute(f"SELECT * FROM {table}")
+            }
+            for table in tables
+        }
+    finally:
+        connection.close()
+
+
+async def test_the_archive_gets_the_live_tables_indexes_without_the_live_lock(
+    app, archive_folder, monkeypatch
+) -> None:
+    """indexes-match-live: an archive made with primary keys only, holding rows in all four
+    tables, has after a pass each live index of them (expression and partial ones included), no
+    archived row's content hash changes, and no index builds while the live write lock is held."""
+    kinds = ("traces", "test_results", "agent_output", "event_log")
+    tables = ("trace_spans", "test_history", "agent_outputs", "event_logs")
+    for kind in kinds:
+        await _policy(kind, 1, "archive")
+    old = PASS_NOW - timedelta(days=3)
+    await _seed(
+        _span_row("span-ix", old),
+        _result("check", "t::ix", old, id_=7),
+        _result("check", "t::ix-new", PASS_NOW, id_=8),
+        _output("out-ix", old),
+        _event("evt-ix", old),
+    )
+    path = archive_folder / f"{PROJECT}.history.db"
+    # The first pass builds no index: the archive it leaves has primary keys only.
+    with monkeypatch.context() as bare:
+        bare.setattr(history_archive.Archive, "bring_indexes_into_step", lambda self, s: None)
+        report = (await history_retention.sweep(now=PASS_NOW, kinds=kinds))[PROJECT]
+    assert all(report[k]["removed"] == 1 for k in kinds), report
+    connection = sqlite3.connect(str(path))
+    try:
+        for table in tables:
+            assert _index_defs(connection, table) == {}, table
+    finally:
+        connection.close()
+    before = _row_hashes(path, tables)
+    assert all(len(rows) == 1 for rows in before.values()), before
+
+    # More rows to leave, so the next pass opens the archive and builds the indexes.
+    await _seed(
+        _span_row("span-ix2", old),
+        _result("check", "t::ix2", old, id_=9),
+        _result("check", "t::ix2-new", PASS_NOW, id_=10),
+        _output("out-ix2", old),
+        _event("evt-ix2", old),
+    )
+    free: list = []
+    live = await _live_file()
+    build = history_archive.Archive.bring_indexes_into_step
+
+    def probing(self, statements) -> None:
+        connection = sqlite3.connect(live, timeout=0, isolation_level=None)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("ROLLBACK")
+            free.append(True)
+        except sqlite3.OperationalError:
+            free.append(False)
+        finally:
+            connection.close()
+        build(self, statements)
+
+    monkeypatch.setattr(history_archive.Archive, "bring_indexes_into_step", probing)
+    report = (await history_retention.sweep(now=PASS_NOW, kinds=kinds))[PROJECT]
+    assert all(report[k]["removed"] == 1 for k in kinds), {k: report[k]["removed"] for k in kinds}
+    assert len(free) == len(kinds) and all(free), free
+
+    archive = sqlite3.connect(str(path))
+    liveconn = sqlite3.connect(live)
+    try:
+        for table in tables:
+            wanted = _index_defs(liveconn, table)
+            assert wanted, table
+            assert set(_index_defs(archive, table).values()) >= set(wanted.values()), table
+    finally:
+        archive.close()
+        liveconn.close()
+    after = _row_hashes(path, tables)
+    for table in tables:
+        assert {k: v for k, v in after[table].items() if k in before[table]} == before[table]
+        assert len(after[table]) == 2, table
+
+
+def test_an_archive_index_is_if_not_exists_and_never_unique() -> None:
+    sql = history_archive.archive_index_sql(
+        "CREATE UNIQUE INDEX ix ON t (lower(a), b DESC) WHERE c IS NOT NULL"
+    )
+    assert sql == "CREATE INDEX IF NOT EXISTS ix ON t (lower(a), b DESC) WHERE c IS NOT NULL"
