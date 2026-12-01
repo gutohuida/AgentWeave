@@ -11,6 +11,7 @@ on the operator's copy).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -1461,13 +1462,29 @@ def _index_defs(connection, table: str) -> dict:
     return out
 
 
+def _row_hashes(path, tables) -> dict:
+    """A content hash of every row of each table, keyed by table and row."""
+    connection = sqlite3.connect(str(path))
+    try:
+        return {
+            table: {
+                repr(row[0]): hashlib.sha256(repr(row).encode()).hexdigest()
+                for row in connection.execute(f"SELECT * FROM {table}")
+            }
+            for table in tables
+        }
+    finally:
+        connection.close()
+
+
 async def test_the_archive_gets_the_live_tables_indexes_without_the_live_lock(
     app, archive_folder, monkeypatch
 ) -> None:
-    """indexes-match-live: an archive created with primary keys only has, after a pass, each live
-    index of the four tables (expression and partial ones included), no archived row changes, and
-    no index builds while the live write lock is held."""
+    """indexes-match-live: an archive made with primary keys only, holding rows in all four
+    tables, has after a pass each live index of them (expression and partial ones included), no
+    archived row's content hash changes, and no index builds while the live write lock is held."""
     kinds = ("traces", "test_results", "agent_output", "event_log")
+    tables = ("trace_spans", "test_history", "agent_outputs", "event_logs")
     for kind in kinds:
         await _policy(kind, 1, "archive")
     old = PASS_NOW - timedelta(days=3)
@@ -1477,6 +1494,29 @@ async def test_the_archive_gets_the_live_tables_indexes_without_the_live_lock(
         _result("check", "t::ix-new", PASS_NOW, id_=8),
         _output("out-ix", old),
         _event("evt-ix", old),
+    )
+    path = archive_folder / f"{PROJECT}.history.db"
+    # The first pass builds no index: the archive it leaves has primary keys only.
+    with monkeypatch.context() as bare:
+        bare.setattr(history_archive.Archive, "bring_indexes_into_step", lambda self, s: None)
+        report = (await history_retention.sweep(now=PASS_NOW, kinds=kinds))[PROJECT]
+    assert all(report[k]["removed"] == 1 for k in kinds), report
+    connection = sqlite3.connect(str(path))
+    try:
+        for table in tables:
+            assert _index_defs(connection, table) == {}, table
+    finally:
+        connection.close()
+    before = _row_hashes(path, tables)
+    assert all(len(rows) == 1 for rows in before.values()), before
+
+    # More rows to leave, so the next pass opens the archive and builds the indexes.
+    await _seed(
+        _span_row("span-ix2", old),
+        _result("check", "t::ix2", old, id_=9),
+        _result("check", "t::ix2-new", PASS_NOW, id_=10),
+        _output("out-ix2", old),
+        _event("evt-ix2", old),
     )
     free: list = []
     live = await _live_file()
@@ -1496,11 +1536,10 @@ async def test_the_archive_gets_the_live_tables_indexes_without_the_live_lock(
 
     monkeypatch.setattr(history_archive.Archive, "bring_indexes_into_step", probing)
     report = (await history_retention.sweep(now=PASS_NOW, kinds=kinds))[PROJECT]
-    assert all(report[k]["removed"] == 1 for k in kinds), report
-    assert free and all(free), free
+    assert all(report[k]["removed"] == 1 for k in kinds), {k: report[k]["removed"] for k in kinds}
+    assert len(free) == len(kinds) and all(free), free
 
-    tables = ("trace_spans", "test_history", "agent_outputs", "event_logs")
-    archive = sqlite3.connect(str(archive_folder / f"{PROJECT}.history.db"))
+    archive = sqlite3.connect(str(path))
     liveconn = sqlite3.connect(live)
     try:
         for table in tables:
@@ -1510,7 +1549,10 @@ async def test_the_archive_gets_the_live_tables_indexes_without_the_live_lock(
     finally:
         archive.close()
         liveconn.close()
-    assert set(_archived(archive_folder, "agent_outputs", "id")) == {"out-ix"}
+    after = _row_hashes(path, tables)
+    for table in tables:
+        assert {k: v for k, v in after[table].items() if k in before[table]} == before[table]
+        assert len(after[table]) == 2, table
 
 
 def test_an_archive_index_is_if_not_exists_and_never_unique() -> None:
