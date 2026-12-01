@@ -226,9 +226,10 @@ async def test_both_moved_conflict_shown(app, auth_headers, bind_project_workspa
     assert shown["conflicting_files"] == ["README.md"]
     assert (shown["local_only"], shown["remote_only"]) == (1, 1)
     assert "README.md" in shown["reason"]
-    # The old name answers the same body.
-    alias = (await app.get(f"{PROJECT}/main/github", headers=auth_headers)).json()["main"]
-    assert alias["state"] == "split" and alias["conflicting_files"] == ["README.md"]
+    # The body carries no host-named key, and the old names answer 404.
+    assert "github" not in shown
+    assert (await app.get(f"{PROJECT}/main/github", headers=auth_headers)).status_code == 404
+    assert (await app.post(f"{PROJECT}/main/update", headers=auth_headers)).status_code == 404
     # A later look on the same tips keeps the verdict.
     await _timed_tick()
     again = (await app.get(f"{PROJECT}/main/sync", headers=auth_headers)).json()["sync"]
@@ -294,8 +295,7 @@ async def test_dirty_checkout_not_moved(app, auth_headers, bind_project_workspac
     for body in (synced, shown):
         assert body["state"] == "behind" and body["remote_tip"] == theirs
         assert "uncommitted" in body["reason"]
-    alias = (await app.get(f"{PROJECT}/main/github", headers=auth_headers)).json()["main"]
-    assert alias["behind"] is True and alias["can_update"] is False
+    assert shown["behind"] is True and shown["can_update"] is False
 
 
 # --- FR-12: no remote, or the sync off, is as before ---------------------------------------------
@@ -316,8 +316,6 @@ async def test_no_remote_no_sync(
 
     assert (checkout / "operator.py").is_file() and _tip(repo) == mine
     assert shown.json() == {"sync": None} and now.json() == {"sync": None}
-    assert (await app.get(f"{PROJECT}/main/github", headers=auth_headers)).json() == {"main": None}
-    assert (await app.post(f"{PROJECT}/main/update", headers=auth_headers)).status_code == 409
     assert net.calls == []
     async with async_session_factory() as db:
         from hub.db.models import MainSyncState
@@ -393,3 +391,21 @@ async def test_an_unreachable_remote_is_shown_and_moves_nothing(
     git(repo, "remote", "set-url", "origin", str(bare))
     await _timed_tick()
     assert _remote(bare) == mine
+
+
+# --- the-pull-request-host-is-one-interface FR-11: no host-named alias --------------------------
+
+
+@pytest.mark.asyncio
+async def test_host_named_aliases_are_gone(app, auth_headers):
+    assert (await app.get(f"{PROJECT}/main/github", headers=auth_headers)).status_code == 404
+    assert (await app.post(f"{PROJECT}/main/update", headers=auth_headers)).status_code == 404
+
+
+def test_pull_request_view_names_the_selected_host():
+    from hub import builds
+    from hub.db.models import Build
+
+    build = Build(landing=builds.LANDING_PULL_REQUEST)
+    assert builds.pull_request_view(build)["host"] == {"key": "github", "name": "GitHub"}
+    assert builds.pull_request_view(build, "github")["host"] == {"key": "github", "name": "GitHub"}

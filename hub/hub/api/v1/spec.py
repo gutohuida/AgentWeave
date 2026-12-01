@@ -5509,7 +5509,9 @@ async def check_build_pull_request(
     await session.refresh(build)
     main = await pull_requests.main_behind(project_id)
     return {
-        "pull_request": builds.pull_request_view(build),
+        "pull_request": builds.pull_request_view(
+            build, await builds.project_pr_host(session, project_id)
+        ),
         "main": main.view() if main is not None else None,
     }
 

@@ -143,7 +143,7 @@ URL_FAMILY = [
     (r"^projects/[^/]+/manager/runs", "manager/runs"),
     (r"^projects/[^/]+/manager/activity", "manager/activity"),
     (r"^projects/[^/]+/manager/jobs", "manager/jobs"),
-    (r"^projects/[^/]+/main/github", "mainAgainstGitHub"),
+    (r"^projects/[^/]+/main/sync", "mainSync"),
     (r"^projects/[^/]+/([^/?]+)", None),  # the first segment, as it is
 ]
 

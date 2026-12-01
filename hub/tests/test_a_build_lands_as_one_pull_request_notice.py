@@ -201,19 +201,19 @@ async def test_main_checked_out_with_a_change_is_left_alone_and_shown_behind(
     assert git(repo, "rev-parse", "main").stdout.strip() == main_before
     assert (repo / "README.md").read_text(encoding="utf-8") == "the operator's own edit\n"
     # ... and the project shows that main is behind GitHub, with why Update cannot yet.
-    shown = (await app.get(f"{PROJECT}/main/github", headers=auth_headers)).json()["main"]
+    shown = (await app.get(f"{PROJECT}/main/sync", headers=auth_headers)).json()["sync"]
     assert shown["behind"] is True and shown["can_update"] is False
-    assert shown["github"] == merge and "uncommitted" in shown["reason"]
-    update = await app.post(f"{PROJECT}/main/update", headers=auth_headers)
+    assert shown["remote_tip"] == merge and "uncommitted" in shown["reason"]
+    update = await app.post(f"{PROJECT}/main/sync", headers=auth_headers)
     assert update.status_code == 200, update.text
-    refused = update.json()["main"]
+    refused = update.json()["sync"]
     assert refused["updated"] is False and "uncommitted" in refused["reason"]
     assert git(repo, "rev-parse", "main").stdout.strip() == main_before
     assert (repo / "README.md").read_text(encoding="utf-8") == "the operator's own edit\n"
 
     # Once the change is gone, Update does the same fast-forward.
     git(repo, "checkout", "--", "README.md")
-    done = (await app.post(f"{PROJECT}/main/update", headers=auth_headers)).json()["main"]
+    done = (await app.post(f"{PROJECT}/main/sync", headers=auth_headers)).json()["sync"]
     assert done["updated"] is True and done["behind"] is False
     assert git(repo, "rev-parse", "main").stdout.strip() == merge
 

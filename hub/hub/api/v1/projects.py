@@ -1356,12 +1356,6 @@ async def mark_main_notice_seen(
     return main_watch.view(notice)
 
 
-_NO_SYNC = (
-    "this project does not sync its main: the main sync setting is off, no main branch is set, or "
-    "the project directory has no remote"
-)
-
-
 async def _sync_body(project_id: str, session: AsyncSession, *, run: bool) -> Optional[dict]:
     from ... import main_sync
 
@@ -1397,32 +1391,6 @@ async def sync_main_now(
     stands; `reason` says why the two could not be made equal. `{"sync": null}` where it does not
     apply."""
     return {"sync": await _sync_body(project_identity[0], session, run=True)}
-
-
-@router.get("/{project_id}/main/github")
-async def main_against_github(
-    project_identity: Tuple[str, str] = Depends(get_operator_project),
-    session: AsyncSession = Depends(get_session),
-) -> dict:
-    """The old name of `GET /main/sync`, kept for the app's main tile: the same body under
-    `main`."""
-    return {"main": await _sync_body(project_identity[0], session, run=False)}
-
-
-@router.post("/{project_id}/main/update")
-async def update_main_from_github(
-    project_identity: Tuple[str, str] = Depends(get_operator_project),
-    session: AsyncSession = Depends(get_session),
-) -> dict:
-    """The old name of `POST /main/sync` (Update), answering under `main`. 409 `no_github_main`
-    where the project does not sync, as before."""
-    body = await _sync_body(project_identity[0], session, run=True)
-    if body is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "no_github_main", "message": _NO_SYNC},
-        )
-    return {"main": body}
 
 
 async def _settle_the_scheduled_work_question(session: AsyncSession, project_id: str) -> None:
