@@ -9,6 +9,7 @@ import {
   useUpdateAgentCheckpointMode,
   useUpdateAgentCheckpointOverride,
   useUpdateAgentDescription,
+  useUpdateAgentContextWindow,
   useUpdateAgentGithubMcp,
   useUpdateAgentGrant,
   useUpdateAgentPermissionDefault,
@@ -220,6 +221,7 @@ function RunningSection({ agent }: { agent: AgentSummary }) {
   const waiting = useUpdateAgentWaiting()
   const reviewAgents = useUpdateAgentReviewAgents()
   const githubMcp = useUpdateAgentGithubMcp()
+  const contextWindow = useUpdateAgentContextWindow()
   const { run, notices } = usePatchWrites()
   const { data: runners = [], error: runnersError } = useRunners()
   const { data: catalog, error: catalogError } = useModelCatalog()
@@ -364,6 +366,8 @@ function RunningSection({ agent }: { agent: AgentSummary }) {
       {agent.runner === 'copilot' || model?.provider === 'copilot' ? (
         <AgentCopilotGroup
           agent={agent}
+          transport={runners.find((candidate) => candidate.id === agent.runner_id)?.transport ?? null}
+          onContextWindow={(window, said) => run([w(contextWindow, { agent: agent.name, window })], said)}
           onReviewAgents={(agents, said) => run([w(reviewAgents, { agent: agent.name, agents })], said)}
           onGithubMcp={(enabled, said) => run([w(githubMcp, { agent: agent.name, enabled })], said)}
         />
