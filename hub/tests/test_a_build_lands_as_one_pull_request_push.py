@@ -2,8 +2,8 @@
 
 Approved tasks of a build landing as a pull request are pushed to the build branch instead of
 merged into main. Real git throughout, against a local bare repository standing in for GitHub's
-remote; only the GitHub CLI is answered by a fake (`pull_requests._run_gh`), which records every
-call the Hub made through `pull_requests.gh`.
+remote; only the GitHub CLI is answered by a fake (`pr_hosts.github._run_gh`), which records every
+call the Hub made through `pr_hosts.github.gh`.
 
 FR-3 checked-before-push (chk-ac1), FR-4 draft-at-first (draft-ac1), FR-5 ready-and-back
 (ready-ac1), FR-6 description (desc-ac1), FR-8 main-moved (main-ac1), FR-12 never-merges
@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from hub import landing_queue, pull_requests, worktrees
+from hub import landing_queue, pr_hosts, pull_requests, worktrees
 from hub.db.engine import async_session_factory
 from hub.db.models import (
     Build,
@@ -35,6 +35,7 @@ from hub.db.models import (
     Task,
     TaskRequirementLink,
 )
+from hub.pr_hosts import github as github_host
 from hub.task_transition_service import apply_transition
 from hub.task_transitions import operator
 
@@ -137,9 +138,13 @@ async def _pr_build(
     monkeypatch.setenv("PATH", path)
     git(repo, "remote", "set-url", "origin", str(bare))
     git(repo, "push", "-q", "origin", "main")
-    monkeypatch.setattr(pull_requests, "github_remote", lambda root: "origin")
+    monkeypatch.setattr(
+        pr_hosts,
+        "select",
+        lambda root, setting="auto": pr_hosts.Selected(github_host.HOST, "origin", "github.com"),
+    )
     fake = FakeGitHub()
-    monkeypatch.setattr(pull_requests, "_run_gh", fake)
+    monkeypatch.setattr(github_host, "_run_gh", fake)
     (build,) = await _rows(Build)
     return repo, bare, fake, build.id
 
@@ -341,7 +346,7 @@ async def test_draft_pr_at_the_first_task_then_ready_draft_ready(
     # nm-ac1: every call the Hub made is one the module allows.
     assert fake.calls
     for call in fake.calls:
-        pull_requests.check_gh_call(call)
+        github_host.check_gh_call(call)
         assert tuple(call[:2]) in {
             ("pr", "create"),
             ("pr", "edit"),
@@ -524,9 +529,9 @@ async def test_main_moved_without_a_conflict_is_merged_into_the_build_branch(
 )
 def test_the_module_never_issues_a_merge_approval_base_or_protection_change(call, monkeypatch):
     ran = []
-    monkeypatch.setattr(pull_requests, "_run_gh", lambda root, args: ran.append(args))
-    with pytest.raises(pull_requests.RefusedGitHubCallError):
-        pull_requests.gh(Path("."), *call)
+    monkeypatch.setattr(github_host, "_run_gh", lambda root, args: ran.append(args))
+    with pytest.raises(github_host.RefusedGitHubCallError):
+        github_host.gh(Path("."), *call)
     assert ran == []
 
 
@@ -541,11 +546,11 @@ def test_the_module_never_issues_a_merge_approval_base_or_protection_change(call
     ],
 )
 def test_the_module_issues_the_pr_calls_it_needs(call):
-    pull_requests.check_gh_call(call)
+    github_host.check_gh_call(call)
 
 
 def test_the_gh_wrapper_is_the_only_caller_of_the_cli_in_the_module():
     """Every `_run_gh` call in the module is inside `gh`, which checks it first."""
-    source = Path(pull_requests.__file__).read_text(encoding="utf-8")
+    source = Path(github_host.__file__).read_text(encoding="utf-8")
     assert source.count("_run_gh(") == 2  # its definition and `gh`'s one call
     assert "check_gh_call(args)\n    try:\n        return _run_gh(root, list(args))" in source

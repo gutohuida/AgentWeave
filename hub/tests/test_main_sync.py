@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
-from hub import main_sync, main_watch, project_checks, pull_requests, traces, worktrees
+from hub import main_sync, main_watch, pr_hosts, project_checks, traces, worktrees
 from hub.db.engine import async_session_factory
 from hub.db.models import Project, TaskCheckRun
 
@@ -343,7 +343,7 @@ async def test_sync_default_follows_pr_landing(
     assert net.calls == [] and _remote(bare) == before
     assert (await app.get(f"{PROJECT}/main/sync", headers=auth_headers)).json() == {"sync": None}
 
-    monkeypatch.setattr(pull_requests, "readiness_problem", lambda root: None)
+    monkeypatch.setattr(pr_hosts, "readiness", lambda root, setting="auto": None)
 
     async def save(**body):
         saved = await app.put(f"{PROJECT}/settings", json=body, headers=auth_headers)
