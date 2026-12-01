@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BuildPlanDialog } from '@/components/spec/BuildPlanDialog'
 import { MainSyncNotice, PullRequestLine } from '@/components/spec/PullRequestLine'
 import { useConfigStore } from '@/store/configStore'
+import { BuildView } from '@/components/builds/BuildView'
+import { NO_ADDRESS, type BuildRead } from '@/components/builds/buildViewModel'
 
 const posts: string[] = []
 let main: Record<string, unknown> | null = null
@@ -204,5 +206,54 @@ describe('main against the remote', () => {
     expect(screen.queryByTestId('main-sync-counts')).toBeNull()
     await userEvent.click(screen.getByTestId('main-sync-now'))
     await waitFor(() => expect(posts[0]).toContain('/main/sync'))
+  })
+})
+
+describe('the build view of a pull-request build', () => {
+  // Opening the build from the side panel asks GitHub, as the spec page's build strip does (FR-9):
+  // before, only the spec page asked, so a PR merged after its CI concluded stayed "draft".
+  const header = {
+    id: 'build-1',
+    document_id: 'doc-1',
+    document_title: 'A build',
+    document_path: null,
+    state: 'running' as const,
+    level: 'reviewed',
+    created_at: '2026-11-17T08:00:00Z',
+    stopped_at: null,
+    stop_reason: null,
+    needs_operator: null,
+    attention_dismissed: false,
+  }
+  const pullRequest = { number: 24, url: 'https://github.com/o/r/pull/24', state: 'draft' as const, last_asked_at: '2026-12-01T16:14:49Z', error: null }
+
+  function view(build: BuildRead['build']) {
+    const read: BuildRead = { build, tasks: [], build_runs: [], as_of: '2026-12-01T17:00:00Z' }
+    return wrap(
+      <BuildView read={read} status="ready" now={new Date('2026-12-01T17:00:00Z')} address={NO_ADDRESS} onAddressChange={() => {}} onRetry={() => {}} onOpenDocument={() => {}} onOpenConversation={() => {}} />,
+    )
+  }
+
+  it('asks GitHub in the background on open and shows the PR with check now', async () => {
+    view({ ...header, landing: 'pull_request', pull_request: pullRequest })
+    await waitFor(() => expect(posts).toContain('/api/v1/projects/proj-test/project/builds/build-1/pull-request/check?wait=false'))
+    expect(screen.getByTestId('build-pull-request-state').textContent).toBe('draft')
+    expect(screen.getByTestId('build-pull-request-link').textContent).toBe('#24')
+    await userEvent.click(screen.getByTestId('build-pull-request-check'))
+    await waitFor(() => expect(posts).toContain('/api/v1/projects/proj-test/project/builds/build-1/pull-request/check?wait=true'))
+  })
+
+  it('asks nothing and shows no PR for a build landing on main', async () => {
+    view({ ...header, landing: 'main', pull_request: null })
+    await screen.findByTestId('build-view')
+    expect(posts.filter((path) => path.includes('/pull-request/check'))).toEqual([])
+    expect(screen.queryByTestId('build-pull-request')).toBeNull()
+  })
+
+  it('asks nothing about a finished build, and still shows its PR', async () => {
+    view({ ...header, state: 'finished', landing: 'pull_request', pull_request: { ...pullRequest, state: 'merged' } })
+    await screen.findByTestId('build-view')
+    expect(posts.filter((path) => path.endsWith('wait=false'))).toEqual([])
+    expect(screen.getByTestId('build-pull-request-state').textContent).toBe('merged')
   })
 })
