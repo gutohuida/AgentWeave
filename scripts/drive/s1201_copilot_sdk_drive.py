@@ -20,9 +20,10 @@ profile on it (default window left at long), then:
      CLI's version.
   2. follow-up turn: a command printing a line every 60 s for 65 min. Must complete with no quiet
      notice at any 60-second sample.
-  3. follow-up turn: a command silent for 65 min, in one synchronous shell call the agent must not
-     poll (checked: `silent-turn-stayed-silent`). One quiet notice must appear after 60 min; the
-     drive presses Stop; the turn ends and the notice clears.
+  3. follow-up turn: a long command, during which the drive freezes the Copilot process for 60+
+     min so the SDK sends nothing (`silent-turn-stayed-silent`; the CLI caps a shell wait at 600 s,
+     so no prompt can do it). One quiet notice must appear after 60 min; the drive thaws Copilot
+     and presses Stop; the turn ends and the notice clears.
 
 It samples every 60 s during the long turns and prints each observed value. It prints one line per
 check in the `drive_baseline` shape:
@@ -49,6 +50,8 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+
+from s1201_freeze import freeze, harness_pids, thaw
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -249,26 +252,11 @@ def reported_windows(run_id):
     return sorted(found)
 
 
-def silent_shell_calls(run_id):
-    """The run's tool calls as (title, rawInput), and the longest stretch in seconds with no
-    output row stored, so the silent turn can say whether the agent kept the SDK silent."""
-    calls, stamps = [], []
-    for row in ro("select kind, payload, timestamp from agent_outputs where run_id=? "
-                  "order by sequence", (run_id,)):
-        stamps.append(row["timestamp"])
-        if row["kind"] != "tool_use":
-            continue
-        payload = json.loads(row["payload"]) if isinstance(row["payload"], str) else (row["payload"] or {})
-        try:
-            raw = json.loads(payload.get("input") or "{}").get("rawInput") or {}
-        except (ValueError, AttributeError):
-            raw = {}
-        calls.append((payload.get("summary"), raw))
-    gap = 0.0
-    parsed = [time.mktime(time.strptime(str(t)[:19], "%Y-%m-%d %H:%M:%S")) for t in stamps if t]
-    for a, b in zip(parsed, parsed[1:]):
-        gap = max(gap, b - a)
-    return calls, gap
+def output_rows(run_id):
+    """How many output rows the run has stored, and whether one is its Start-Sleep command."""
+    rows = ro("select kind, payload from agent_outputs where run_id=?", (run_id,))
+    started = any(r["kind"] == "tool_use" and "Start-Sleep" in str(r["payload"]) for r in rows)
+    return len(rows), started
 
 
 def run_status(run_id):
@@ -437,49 +425,86 @@ def drive(args):
                f"status={final} quiet samples at minutes={quiet} {why}")
     else:
         record("printing-turn-no-quiet-notice", False, "the turn never started (no run)")
-    # Follow-up 2: silent; a quiet notice is due after 60 min; the operator presses Stop at the
-    # notice, or at the end of a shortened turn (--long-minutes below 60), where no notice can come.
-    # The SDK must send nothing for 60 minutes, so the command runs in ONE synchronous shell
-    # call that waits for it (2026-12-02: told only to "wait", the agent ran it async and read the
-    # shell every 600 s, and each read is activity under FR-11, so no notice was due).
+    # Follow-up 2: silent. Copilot CLI caps a shell call's initial_wait at 600 s and then reports
+    # "still running" (QA, live, 2026-12-02), and an agent told only to wait polls the shell every
+    # 600 s; each of those is activity under FR-11, so no prompt yields 60 silent minutes. The
+    # drive makes the silence itself instead: once the long command is running it freezes the
+    # Copilot process the SDK spawned (s1201_freeze, NtSuspendProcess), so the SDK sends nothing,
+    # the silence of a hung harness. At the notice (or at the end of a shortened turn) it thaws the
+    # process and presses Stop; the notice must clear and the turn end.
     seconds = minutes * 60
     code, run, rid = follow_up(
         base,
-        "Call your shell tool exactly once, with mode \"sync\" and initial_wait "
-        f"{seconds + 300}, to run this PowerShell command: Start-Sleep -Seconds {seconds}. "
-        "Do not use mode \"async\", do not detach it, and call no other tool while it runs: "
-        "in particular never read, poll or wait on the shell's output. When the command "
-        "returns, reply with the single word done.",
+        "Run this PowerShell command and wait for it to finish, then reply done: "
+        f"Start-Sleep -Seconds {seconds + 600}",
         conv,
     )
     sdk, why = over_sdk(conv)
     record("silent-turn-starts", bool(rid) and sdk, f"{code} run={rid} {why}")
-    if rid:
-        quiet, final = sample_turn(base, rid, minutes, stop_after_quiet=True)
-        if final == "still-running":
-            api("POST", f"{base}/agent/{AGENT}/stop", {})
-            final = "stopped-by-drive"
-            time.sleep(5)
-        _, agents = api("GET", f"{base}/agents")
-        cleared = not [q for q in find_key(agents, "quiet") if q]
-        calls, gap = silent_shell_calls(rid)
-        stayed_silent = (len(calls) == 1 and calls[0][1].get("mode") != "async"
-                         and "Start-Sleep" in str(calls[0][1].get("command")))
-        print(f"  silent turn tool calls={calls}; longest stretch with no output stored="
-              f"{gap / 60:.1f} min", flush=True)
-        record("silent-turn-stayed-silent", stayed_silent and (minutes < 60 or gap >= 60 * MINUTE),
-               f"tool calls={calls} longest silent stretch={gap / 60:.1f} min (needs one sync "
-               "Start-Sleep call and, at full length, 60 min with nothing stored; a failure here "
-               "is the drive's prompt not holding, not the product)")
-        record("silent-turn-quiet-notice-then-stop",
-               bool(quiet) and quiet[0] >= 60 and final in ("stopped", "cancelled", "interrupted")
-               and cleared and sdk,
-               f"quiet samples={quiet} final={final} cleared={cleared} {why}"
-               + ("; shortened below 60 minutes, so no notice can come either: only the "
-                  "SDK condition above is the product's reason; a full-length run removes the other" if minutes < 60 else ""))
+    if not rid:
+        record("silent-turn-stayed-silent", False, "the turn never started (no run)")
+        record("silent-turn-quiet-notice-then-stop", False, "the turn never started (no run)")
+        return
+    started = wait_for(lambda: output_rows(rid)[1] or None, 5 * MINUTE, 2)
+    time.sleep(5)
+    pids = harness_pids(HUB_PROC.pid) if started else []
+    if not pids:
+        record("silent-turn-stayed-silent", False,
+               f"command started={bool(started)}; no Copilot process found under the Hub to freeze")
+        record("silent-turn-quiet-notice-then-stop", False, "the silence could not be made")
+        api("POST", f"{base}/agent/{AGENT}/stop", {})
+        return
+    freeze(pids)
+    frozen_at, rows_at_freeze = time.time(), output_rows(rid)[0]
+    print(f"  froze Copilot pids {pids} with {rows_at_freeze} output rows stored", flush=True)
+    notices, early, final = [], [], None
+    try:
+        while time.time() - frozen_at < (minutes + 5) * MINUTE:
+            row = run_status(rid)
+            _, agents = api("GET", f"{base}/agents")
+            quiet = [q for q in find_key(agents, "quiet") if q]
+            minute = (time.time() - frozen_at) / MINUTE
+            print(f"  frozen t+{minute:5.1f}m status={row.get('status')} "
+                  f"quiet={'yes' if quiet else 'no'} rows={output_rows(rid)[0]}", flush=True)
+            if row.get("status") not in ("running", "queued", "starting", "pending"):
+                final = row.get("status")
+                break
+            if quiet:
+                notices = quiet
+                if minute < 59:
+                    early.append(round(minute, 1))
+                break
+            time.sleep(MINUTE)
+    finally:
+        rows_at_thaw = output_rows(rid)[0]
+        silent_for = time.time() - frozen_at
+        thaw(pids)
+    print(f"  thawed after {silent_for / MINUTE:.1f} min; rows {rows_at_freeze}->{rows_at_thaw}",
+          flush=True)
+    if final is None:
+        api("POST", f"{base}/agent/{AGENT}/stop", {})
+        wait_for(lambda: run_status(rid).get("status") not in
+                 ("running", "queued", "starting", "pending") or None, 3 * MINUTE, 2)
+        final = run_status(rid).get("status")
+    _, agents = api("GET", f"{base}/agents")
+    cleared = not [q for q in find_key(agents, "quiet") if q]
+    short = minutes < 60
+    record("silent-turn-stayed-silent",
+           rows_at_thaw == rows_at_freeze and (short or silent_for >= 60 * MINUTE),
+           f"output rows stored while Copilot was frozen: {rows_at_thaw - rows_at_freeze}; frozen "
+           f"{silent_for / MINUTE:.1f} min (needs none stored and, at full length, 60 min; a "
+           "failure here is the drive's freeze not holding, not the product)")
+    quiet_seconds = [n.get("quiet_seconds") for n in notices if isinstance(n, dict)]
+    record("silent-turn-quiet-notice-then-stop",
+           (short or (bool(notices) and not early and all((q or 0) >= 3600 for q in quiet_seconds)))
+           and final in ("stopped", "cancelled", "interrupted") and cleared and sdk,
+           f"notice={notices} early sightings(min)={early} final={final} cleared={cleared} {why}"
+           + ("; shortened below 60 minutes, so no notice is due: only Stop and clearing are "
+              "checked; a full-length run checks the notice" if short else ""))
 
 
 SDK_RUNNER = {"transport": None}
+HUB_PROC = None
 
 
 def main():
@@ -488,10 +513,12 @@ def main():
     ap.add_argument("--long-minutes", type=int, default=65,
                     help="length of each follow-up command (65 for the criterion; a short value "
                          "only reaches the checks, it cannot reach the 60-minute quiet notice)")
-    ap.add_argument("--model", default="claude-haiku-4.5",
-                    help="the cheapest Copilot model with a long-context tier")
+    ap.add_argument("--model", default="claude-sonnet-5.5",
+                    help="a Copilot model with a long-context tier (claude-haiku-4.5 has none: "
+                         "its window is 136,000, so context-window-above-200k fails on it)")
     args = ap.parse_args()
-    proc = start_hub()
+    global HUB_PROC
+    proc = HUB_PROC = start_hub()
     try:
         drive(args)
     finally:
