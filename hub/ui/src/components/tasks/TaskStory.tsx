@@ -92,10 +92,10 @@ function Summary({ story }: { story: Story }) {
           </StatePill>
         </span>
       </div>
-      <div>
+      <div className="aw-story-spend">
         <span className="aw-story-label">Cost</span>
         <span className="aw-story-value" title={count(summary.tokens) || undefined}>
-          <SpendFigure spend={summary.spend} align="start" empty="—" />
+          <SpendFigure spend={summary.spend} align="start" empty="—" partialMark="compact" />
         </span>
         {summary.premium_requests ? (
           <span className="aw-story-sub">

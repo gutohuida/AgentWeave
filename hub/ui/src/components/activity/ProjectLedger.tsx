@@ -43,7 +43,7 @@ function amountText(row: { usd: number | null; spend?: Spend | null }): string {
 
 /** A figure on screen: the spend figure with its breakdown on hover, or `amountText`. */
 function Amount({ row, align }: { row: { usd: number | null; spend?: Spend | null }; align?: 'start' | 'end' }) {
-  if (row.spend) return <SpendFigure spend={row.spend} align={align} empty="—" />
+  if (row.spend) return <SpendFigure spend={row.spend} align={align} empty="—" partialMark="compact" />
   return <>{amountText(row)}</>
 }
 
@@ -265,7 +265,7 @@ export function ProjectLedger({ onOpenTask }: { onOpenTask: (taskId: string) => 
       </header>
 
       <div className="aw-story-summary" data-testid="ledger-totals">
-        <div>
+        <div className="aw-story-spend">
           <span className="aw-story-label">Spent</span>
           <span className="aw-story-value" data-testid="ledger-total-spend">
             <Amount row={{ usd: spend.total_usd, spend: spend.spend }} align="start" />
@@ -273,7 +273,7 @@ export function ProjectLedger({ onOpenTask }: { onOpenTask: (taskId: string) => 
           <small className="aw-tl-meta">
             {spend.total_tokens > 0 ? tokens(spend.total_tokens) : 'Nothing recorded yet'}
             {spend.worker_usd ? ` · ${formatCost(spend.worker_usd)} by the Hub` : ''}
-            {spend.unpriced && !spend.spend ? ` · ${spend.unpriced} unpriced` : ''}
+            {spend.spend?.unpriced_turns ? ` · ${spend.spend.unpriced_turns} unpriced` : spend.unpriced && !spend.spend ? ` · ${spend.unpriced} unpriced` : ''}
           </small>
         </div>
         <div>

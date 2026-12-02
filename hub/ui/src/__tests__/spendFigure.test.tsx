@@ -223,4 +223,19 @@ describe('the Activity ledger', () => {
     expect(screen.getByTestId('ledger-spend-by-task')).toHaveTextContent('Quiet task')
     expect(document.body.textContent).not.toMatch(/\$0\.00|\b0 AI credits|\b0 tokens/)
   })
+  it('layout-narrow: a partial Spent tile carries one mark, not the badge, takes the wide track, and its line says how many are unpriced', () => {
+    const partial = { ...spendOf(copilotPart(340), codexPart(CODEX_TOKENS)), usd_micros: null, unpriced_turns: 605 }
+    ledger.current = {
+      merges: [],
+      spend: { total_usd: null, total_tokens: 6_100_000, worker_usd: 0, unpriced: 605, spend: partial, by_day: [], by_agent: [], by_task: [] },
+      divergences: [], messages: [], origins: { spec: 0, loop: 0, agent: 0, operator: 0 }, notices: [],
+      totals: { merged: 0, integrations: 0, divergences: 0, open_divergences: 0, tasks: 0 },
+    } as Ledger
+    render(<ProjectLedger onOpenTask={vi.fn()} />)
+    const tile = screen.getByTestId('ledger-total-spend')
+    expect(tile.querySelector('.aw-spend-partial')).toBeNull()
+    expect(tile.querySelector('.aw-spend-partial-mark')).not.toBeNull()
+    expect(tile.parentElement).toHaveClass('aw-story-spend')
+    expect(tile.parentElement).toHaveTextContent('605 unpriced')
+  })
 })

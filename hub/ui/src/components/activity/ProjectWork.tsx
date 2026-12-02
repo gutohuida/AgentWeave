@@ -84,7 +84,7 @@ function CostCell({ row, request }: { row: WorkRow; request?: TracesRequest }) {
   return (
     <td className="aw-work-num" data-testid="work-cost">
       <strong>
-        {row.spend ? <SpendFigure spend={row.spend} empty={money(null, row.runs.total)} /> : money(row.cost_micros.total, row.runs.total)}
+        {row.spend ? <SpendFigure spend={row.spend} empty={money(null, row.runs.total)} partialMark="compact" /> : money(row.cost_micros.total, row.runs.total)}
       </strong>
       <small>
         <RunCount count={row.runs.total} request={request} />
