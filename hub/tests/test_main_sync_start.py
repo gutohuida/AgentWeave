@@ -16,10 +16,11 @@ import subprocess
 import pytest
 from sqlalchemy import select
 
-from hub import builds, pull_requests, task_workspace
+from hub import builds, pr_hosts, task_workspace
 from hub.api.v1 import agent_trigger
 from hub.db.engine import async_session_factory
 from hub.db.models import Build, EventLog
+from hub.pr_hosts import github as github_host
 
 from .test_a_build_has_a_driver_a_level_and_its_people import (
     _approved,
@@ -63,7 +64,7 @@ async def test_protected_main_refused_at_start(
     await _project(tmp_path, bind_project_workspace)
     asked: list = []
 
-    def protected(root, branch):
+    def protected(root, branch, setting="auto"):
         asked.append(branch)
         return RULE
 
@@ -82,7 +83,7 @@ async def test_protected_main_refused_at_start(
 
     # A pull-request build still starts, and is not asked about protection.
     await _set(pr_landing=True)
-    monkeypatch.setattr(pull_requests, "readiness_problem", lambda root: None)
+    monkeypatch.setattr(pr_hosts, "readiness", lambda root, setting="auto": None)
     built = await _build(app, auth_headers, driver="hand", landing="pull_request")
     assert built.status_code == 200, built.text
     (build,) = await _rows(Build)
@@ -97,7 +98,7 @@ async def test_an_unprotected_main_starts_a_direct_build_after_a_sync(
     """The read answering nothing lets the build start, and the start syncs: the operator's
     commit is on the remote once the build exists (FR-6, D7)."""
     repo, bare = await _project(tmp_path, bind_project_workspace)
-    monkeypatch.setattr(builds, "main_protection", lambda root, branch: None)
+    monkeypatch.setattr(builds, "main_protection", lambda root, branch, setting="auto": None)
     mine = _commit(repo, "operator.py", "x = 1\n", "the operator's own commit")
     await _roster_rows("dev", "qa")
     await _approved(app, auth_headers, author_headers, _document())
@@ -115,7 +116,7 @@ async def test_a_project_that_does_not_sync_is_never_asked_about_protection(
     """FR-12: with the sync off a direct landing pushes nothing, so no host is asked."""
     await _project(tmp_path, bind_project_workspace, sync=False)
 
-    def never(root, branch):
+    def never(root, branch, setting="auto"):
         raise AssertionError("the protection read ran for a project that does not sync")
 
     monkeypatch.setattr(builds, "main_protection", never)
@@ -137,8 +138,13 @@ def test_the_protection_read_finds_a_ruleset_requiring_pull_requests(tmp_path, m
         calls.append(args)
         return subprocess.CompletedProcess(args, answer["code"], answer["out"], "")
 
-    monkeypatch.setattr(pull_requests, "github_repo", lambda root: "example/example")
-    monkeypatch.setattr(pull_requests, "_run_gh", run_gh)
+    monkeypatch.setattr(
+        pr_hosts,
+        "select",
+        lambda root, setting="auto": pr_hosts.Selected(github_host.HOST, "origin", "github.com"),
+    )
+    monkeypatch.setattr(github_host, "github_repo", lambda root, remote: "example/example")
+    monkeypatch.setattr(github_host, "_run_gh", run_gh)
 
     answer.update(code=0, out=json.dumps([{"type": "pull_request", "ruleset_source": "ex/ex"}]))
     found = builds.main_protection(tmp_path, "main")
@@ -149,7 +155,7 @@ def test_the_protection_read_finds_a_ruleset_requiring_pull_requests(tmp_path, m
     assert builds.main_protection(tmp_path, "main") is None
     answer.update(code=1, out="")
     assert builds.main_protection(tmp_path, "main") is None
-    monkeypatch.setattr(pull_requests, "github_repo", lambda root: None)
+    monkeypatch.setattr(github_host, "github_repo", lambda root, remote: None)
     assert builds.main_protection(tmp_path, "main") is None
 
 
@@ -157,7 +163,7 @@ def test_the_protection_read_finds_classic_protection_requiring_pull_requests(
     tmp_path, monkeypatch
 ):
     """Classic branch protection is not a ruleset: where no ruleset requires pull requests,
-    `builds.main_protection` reads the branch's protection (through `pull_requests.gh`, so the
+    `builds.main_protection` reads the branch's protection (through `pr_hosts.github.gh`, so the
     allowlist passes it) and a `required_pull_request_reviews` there is a refusal. Protection
     requiring only status checks, an unprotected branch (GitHub's 404) and a non-admin's 403 are
     not; a push git refuses is classified then (D6)."""
@@ -171,8 +177,13 @@ def test_the_protection_read_finds_classic_protection_requiring_pull_requests(
 
     rules = "repos/example/example/rules/branches/main"
     protection = "repos/example/example/branches/main/protection"
-    monkeypatch.setattr(pull_requests, "github_repo", lambda root: "example/example")
-    monkeypatch.setattr(pull_requests, "_run_gh", run_gh)
+    monkeypatch.setattr(
+        pr_hosts,
+        "select",
+        lambda root, setting="auto": pr_hosts.Selected(github_host.HOST, "origin", "github.com"),
+    )
+    monkeypatch.setattr(github_host, "github_repo", lambda root, remote: "example/example")
+    monkeypatch.setattr(github_host, "_run_gh", run_gh)
 
     answers[rules] = (0, "[]")
     answers[protection] = (

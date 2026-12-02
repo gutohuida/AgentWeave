@@ -124,6 +124,12 @@ class Project(Base):
     pr_landing: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", nullable=False
     )
+    # Which pull-request host the project's PRs are on (`the-pull-request-host-is-one-interface`,
+    # FR-4, migration 0200): `auto` detects it from the remote URL, `github` treats the remote as
+    # GitHub at the hostname it really reaches (`pr_hosts.HOST_SETTING_VALUES`, `pr_hosts.select`).
+    pr_host: Mapped[str] = mapped_column(
+        String(32), default="auto", server_default="auto", nullable=False
+    )
     # Whether the Hub keeps the local main and the remote's main at one commit (`local-and-github-
     # main-stay-in-sync`, D9, migration 0199): fetch, bring in, send out (`main_sync`). Migrated to
     # `pr_landing`'s value; turning PR landing on later turns it on too, unless the operator set it
@@ -446,7 +452,7 @@ class Runner(Base):
     # a-copilot-agent-uses-hooks-and-its-own-agents design D7). `api_key_var` names a variable in
     # the Hub's environment; the key itself is stored nowhere. NULL: the CLI's own subscription.
     provider_config: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
-    # A Copilot runner's transport, one of `RUNNER_TRANSPORTS` (migration 0200; `copilot-runs-
+    # A Copilot runner's transport, one of `RUNNER_TRANSPORTS` (migration 0201; `copilot-runs-
     # through-its-sdk-with-a-context-window-you-choose` D1). NULL, which every runner stored before
     # the column has, reads as `acp`; any other CLI's runner keeps it NULL (the routes refuse one).
     transport: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)

@@ -37,7 +37,7 @@ ALEMBIC_INI = Path(__file__).parent.parent / "hub" / "alembic.ini"
 # The revision `alembic upgrade head` must land on. Named once so the assertion and its failure
 # message cannot disagree — they did, for two head bumps, telling anyone debugging a failure to go
 # read the wrong migration.
-HEAD_REVISION = "0200"
+HEAD_REVISION = "0201"
 
 
 # ---------------------------------------------------------------------------
@@ -6413,3 +6413,38 @@ def test_migration_0199_sets_main_sync_from_pr_landing(tmp_path) -> None:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
     assert not {"main_sync", "main_sync_set_by_operator"} & columns
     assert "main_sync_state" not in tables
+
+
+def test_migration_0200_adds_pr_host_reading_auto(tmp_path) -> None:
+    """`the-pull-request-host-is-one-interface` FR-4 (PURHO-3): a project that existed before the
+    migration reads `auto`, as does one inserted after it without naming the host. The downgrade
+    drops the column."""
+    path = tmp_path / "pr_host.db"
+    db_url = f"sqlite+aiosqlite:///{path}"
+    _run(_create_all_at(db_url))
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE projects DROP COLUMN pr_host")
+        conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+        conn.execute("INSERT INTO alembic_version (version_num) VALUES ('0199')")
+        conn.execute(
+            "INSERT INTO projects (id, name, created_at) "
+            "VALUES ('p-old', 'old', '2026-01-01T00:00:00Z')"
+        )
+        conn.commit()
+    _upgrade_to(db_url, "0200")
+    with sqlite3.connect(path) as conn:
+        old = conn.execute("SELECT pr_host FROM projects WHERE id = 'p-old'").fetchone()
+        conn.execute(
+            "INSERT INTO projects (id, name, created_at) VALUES ('p-new', 'n', '2026-01-01')"
+        )
+        new = conn.execute("SELECT pr_host FROM projects WHERE id = 'p-new'").fetchone()
+        column = next(
+            row for row in conn.execute("PRAGMA table_info(projects)") if row[1] == "pr_host"
+        )
+        conn.commit()
+    assert old == ("auto",) and new == ("auto",)
+    assert column[2].upper() == "VARCHAR(32)" and column[3] == 1  # type, not null
+    _downgrade_to(db_url, "0199")
+    with sqlite3.connect(path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(projects)")}
+    assert "pr_host" not in columns

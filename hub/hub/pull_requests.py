@@ -1,7 +1,9 @@
 """A build that lands as one GitHub pull request (`a-build-lands-as-one-pull-request`).
 
-This module is the Hub's only client of a code host, and it talks to GitHub through the user's own
-GitHub CLI login (`gh`), never a token of its own.
+This module is the Hub's host-neutral landing logic. Everything it asks of a pull-request host it
+asks through the project's `pr_hosts.PullRequestHost` (`the-pull-request-host-is-one-interface`,
+FR-1), chosen by `pr_hosts.select` on every call; the host talks to its service through its own
+CLI and the operator's existing sign-in, never a token (FR-10). GitHub is `pr_hosts.github`.
 
 **Readiness** (FR-2): PR landing is refused, when it is turned on and when a build landing as a pull
 request starts, unless the project directory has a GitHub remote, the GitHub CLI is installed and it
@@ -20,15 +22,15 @@ holding the whole build's tree. The first push opens a draft PR against the proj
 (FR-4); every push and every draft or ready change rewrites its title and description (FR-6); it is
 readied once every task of the build is pushed and returned to draft when one is sent back (FR-5).
 
-**What it may ask of GitHub** (FR-12): `git push` of the build branch, and through the CLI only the
-commands in `GH_ALLOWED` -- `gh` is called through `gh` alone, which refuses anything else, so the
-Hub cannot merge a PR, approve it, change its base or touch branch protection.
+**What it may ask of the host** (FR-12): `git push` of the build branch, and through the host only
+its `PullRequestHost` members; each host refuses any CLI call outside its own allowlist
+(`pr_hosts.github.GH_ALLOWED`), so the Hub cannot merge a PR, approve it, change its base or touch
+branch protection.
 
 **The PR's CI is the full check** (`the-pr-s-ci-is-the-full-check`, task `settings`): the checks
 that count for a PR are those GitHub marks required on its base branch, else the project's list of
-check names (FR-3, `counted_checks`). The required ones are read with two plain `gh api` GETs, the
-branch and the rules that apply to it, and `gh` allows no other `gh api` call (`required_checks`)
-but two GETs of one commit's check runs and status (`commit_checks`).
+check names (FR-3, `counted_checks`). The host reads the required ones (`required_checks`) and a
+commit's check results (`commit_checks`), each as the Hub's buckets.
 
 Task `read-ci`: with the setting on, each push records CI pending on the commit it pushed
 (`ci_pushed`); only the PR's head decides (FR-4), and a result on a commit a later push replaced
@@ -41,12 +43,8 @@ failing one fails there too nothing is sent back, else the latest task pushed is
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import json
 import logging
 import os
-import re
-import shutil
 import subprocess
 import tempfile
 import time
@@ -54,13 +52,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
-from urllib.parse import quote
 
 from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from . import main_sync, traces
+from . import main_sync, pr_hosts, traces
 
 if TYPE_CHECKING:
     from . import generated_files
@@ -71,141 +68,14 @@ logger = logging.getLogger(__name__)
 #: settings route names it.
 SETTING = "pr_landing"
 
-#: How long one GitHub CLI or git call of the readiness check may take.
-CHECK_TIMEOUT_SECONDS = 20
-
-NO_GITHUB_REMOTE = "no_github_remote"
-NO_GITHUB_CLI = "no_github_cli"
-GITHUB_CLI_NOT_LOGGED_IN = "github_cli_not_logged_in"
-
-# `https://github.com/o/r(.git)`, `git@github.com:o/r.git`, `ssh://git@github.com/o/r.git`.
-_GITHUB_URL = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@)github\.com[:/]")
-
-
-@dataclass(frozen=True)
-class Problem:
-    """Why PR landing cannot be used in a project: one of the three things it needs is missing."""
-
-    code: str
-    message: str
-
-
-def is_github_url(url: str) -> bool:
-    return bool(_GITHUB_URL.match((url or "").strip()))
-
-
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return traces.run(
-        ["git", *args],
-        ok_codes=(0, 1, 2, 128),
-        cwd=str(root),
-        capture_output=True,
-        text=True,
-        timeout=CHECK_TIMEOUT_SECONDS,
-    )
-
-
-def github_remote(root: Path) -> Optional[str]:
-    """The name of the project directory's GitHub remote, `origin` first when it is one; None when
-    no remote points at GitHub (or the directory is not a repository)."""
-    try:
-        listed = _git(root, "remote")
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if listed.returncode != 0:
-        return None
-    names: List[str] = [line.strip() for line in (listed.stdout or "").splitlines() if line.strip()]
-    names.sort(key=lambda name: name != "origin")
-    for name in names:
-        try:
-            url = _git(root, "remote", "get-url", name)
-        except (OSError, subprocess.SubprocessError):
-            continue
-        if url.returncode == 0 and is_github_url(url.stdout or ""):
-            return name
-    return None
-
-
-def gh_executable() -> Optional[str]:
-    """The GitHub CLI on the Hub's PATH, or None."""
-    return shutil.which("gh")
-
-
-def gh_logged_in(gh: str) -> bool:
-    """Whether the GitHub CLI holds a login for github.com (`gh auth status` exits 0)."""
-    try:
-        answered = traces.run(
-            [gh, "auth", "status", "--hostname", "github.com"],
-            ok_codes=(0, 1),
-            capture_output=True,
-            text=True,
-            timeout=CHECK_TIMEOUT_SECONDS,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return answered.returncode == 0
-
-
-def readiness_problem(root: Path) -> Optional[Problem]:
-    """What stops a build landing as a pull request from this project directory, or None when it
-    can: a GitHub remote, the GitHub CLI installed, and logged in, checked in that order (FR-2).
-    Runs git and the CLI, so it is called off the event loop (`blocking.run`)."""
-    if github_remote(root) is None:
-        return Problem(
-            NO_GITHUB_REMOTE,
-            f"the project directory {root} has no GitHub remote: PR landing pushes the build "
-            "branch to GitHub, so a remote pointing at github.com has to exist first",
-        )
-    gh = gh_executable()
-    if gh is None:
-        return Problem(
-            NO_GITHUB_CLI,
-            "the GitHub CLI (gh) is not installed, or not on the Hub's PATH: PR landing opens "
-            "and updates the pull request through it",
-        )
-    if not gh_logged_in(gh):
-        return Problem(
-            GITHUB_CLI_NOT_LOGGED_IN,
-            "the GitHub CLI is not logged in to github.com: run `gh auth login`, since PR landing "
-            "uses your own login",
-        )
-    return None
-
-
-# --- the GitHub CLI calls the Hub may make (FR-12) -----------------------------------------------
-
-#: The only `gh` subcommands the Hub issues: open, edit, ready (or return to draft) and read its PR.
-#: Merging, reviewing, closing, `gh api` and anything touching branch protection are not here, and
-#: `gh` refuses them before anything runs.
-GH_ALLOWED = frozenset({("pr", "create"), ("pr", "edit"), ("pr", "ready"), ("pr", "view")})
-
-#: The only `gh api` calls the Hub makes: a GET, with no other argument, of a branch or of the rules
-#: that apply to it, to learn its required status checks (`required_checks`). Anything else naming
-#: branch protection is refused, even as a read.
-_API_READ = re.compile(r"^repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:rules/)?branches/[^\s?#]+$")
-#: ... and a GET of one branch's classic protection, nothing below it, to learn whether it requires
-#: pull requests (`builds.main_protection`, `local-and-github-main-stay-in-sync` FR-5): a read,
-#: which the Hub's promise never to change protection (FR-12) leaves open.
-_PROTECTION_READ = re.compile(
-    r"^repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/branches/(?P<branch>[^\s?#]+)/protection$"
-)
-#: ... and a GET of the check runs or the combined status of one commit (a SHA, or a branch for its
-#: latest commit), to read CI's result there (`commit_checks`), one page of 100 at a time (F1146).
-_COMMIT_READ = re.compile(
-    r"^repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/commits/[^\s?#]+/(?:check-runs|status)"
-    r"\?per_page=100(?:&page=[1-9][0-9]?)?$"
-)
-#: The most pages `commit_checks` reads of either list: 2,000 entries, past any real CI.
-COMMIT_READ_MAX_PAGES = 20
-
-#: How long one push, fetch or GitHub CLI call of a landing may take.
+#: How long one push or fetch of a landing may take.
 NETWORK_TIMEOUT_SECONDS = 180
 
-#: The build branch, on the project directory and on GitHub.
+#: The build branch, on the project directory and on the host.
 BRANCH_PREFIX = "agentweave/build/"
 
 #: A pull request build's landing that was pushed to the build branch: the work is on the PR, and
-#: lands on main only when the PR is merged on GitHub.
+#: lands on main only when the PR is merged on the host.
 PUSHED = "pushed"
 
 #: Why a pull request build's landing ended with nothing pushed because approval named no commit
@@ -214,67 +84,25 @@ PUSHED = "pushed"
 #: FR-7; `landing_queue.nothing_to_land`).
 NOTHING_TO_PUSH = "approval named no commit of the task's work, so there is nothing to land"
 
-DRAFT = "draft"
-READY = "ready"
+DRAFT = pr_hosts.base.DRAFT
+READY = pr_hosts.base.READY
+
+#: The data a host answers with (`pr_hosts.base`), under the names this module always used.
+Problem = pr_hosts.Problem
+RequiredChecks = pr_hosts.RequiredChecks
+CommitChecks = pr_hosts.CommitChecks
 
 
-class RefusedGitHubCallError(ValueError):
-    """A `gh` call outside `GH_ALLOWED`, or one that would change the PR's base (FR-12)."""
+def _host_of(root: Path, setting: str = pr_hosts.AUTO) -> pr_hosts.Selected | pr_hosts.Problem:
+    """The host the project directory's pull requests are on under the project's host *setting*
+    (`Project.pr_host`), recomputed on every call (`pr_hosts.select`), or why there is none.
+    Blocking."""
+    return pr_hosts.select(root, setting)
 
 
-def check_gh_call(args: Sequence[str]) -> None:
-    """Refuse any `gh` call the Hub must never make (FR-12). Raises `RefusedGitHubCallError`."""
-    words = tuple(args[:2])
-    if words[:1] == ("api",) and len(args) == 2:
-        path = str(args[1])
-        readable = _API_READ.match(path) or _COMMIT_READ.match(path)
-        if readable and "protection" not in path.lower().split("/"):
-            return
-        guarded = _PROTECTION_READ.match(path)
-        if guarded and "protection" not in guarded.group("branch").lower().split("/"):
-            return
-        raise RefusedGitHubCallError(f"the Hub never runs `gh api {path}`")
-    if words not in GH_ALLOWED:
-        raise RefusedGitHubCallError(f"the Hub never runs `gh {' '.join(args[:2])}`")
-    rest = list(args[2:])
-    if words == ("pr", "edit") and any(
-        arg in ("--base", "-B") or arg.startswith("--base=") for arg in rest
-    ):
-        raise RefusedGitHubCallError("the Hub never changes a pull request's base branch")
-    if words == ("pr", "ready") and any(arg.startswith("-") and arg != "--undo" for arg in rest):
-        raise RefusedGitHubCallError("`gh pr ready` takes only `--undo` from the Hub")
-
-
-def _run_gh(root: Path, args: List[str]) -> subprocess.CompletedProcess:
-    """Run the GitHub CLI (a seam: tests answer for GitHub here)."""
-    exe = gh_executable()
-    if exe is None:
-        raise OSError("the GitHub CLI (gh) is not installed, or not on the Hub's PATH")
-    return traces.run(
-        [exe, *args],
-        ok_codes=(0, 1),
-        cwd=str(root),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=NETWORK_TIMEOUT_SECONDS,
-        env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"},
-    )
-
-
-def gh(root: Path, *args: str) -> subprocess.CompletedProcess:
-    """Every GitHub CLI call the Hub makes goes through here, and only an allowed one runs."""
-    check_gh_call(args)
-    try:
-        return _run_gh(root, list(args))
-    except (OSError, subprocess.SubprocessError) as exc:
-        return subprocess.CompletedProcess(args, 1, "", f"{type(exc).__name__}: {exc}")
-
-
-def _gh_error(result: subprocess.CompletedProcess) -> str:
-    said = ((result.stderr or "") + (result.stdout or "")).strip()[:2000]
-    return said or f"gh exited {result.returncode}"
+def _setting_of(project: Any) -> str:
+    """The project's pull-request host setting (`Project.pr_host`, FR-4), `auto` where unknown."""
+    return getattr(project, "pr_host", None) or pr_hosts.AUTO
 
 
 # --- the checks that count (`the-pr-s-ci-is-the-full-check`, FR-3) -------------------------------
@@ -292,80 +120,19 @@ CHECK_PENDING = "pending"
 CHECK_PASSED = "passed"
 CHECK_FAILED = "failed"
 
-# `gh pr checks --json bucket` (and `judge`'s input): which buckets are a pass, and which a failure.
+# The Hub's buckets (a host's `commit_checks`, and `judge`'s input): which buckets are a pass, and which a failure.
 # A skipped check is GitHub's own pass for a required check; a cancelled one did not pass.
 _PASSING_BUCKETS = frozenset({"pass", "skipping"})
 _FAILING_BUCKETS = frozenset({"fail", "cancel"})
 
-_REPO_IN_URL = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 
-
-@dataclass(frozen=True)
-class RequiredChecks:
-    """The status checks GitHub marks required on a branch, and why they could not be read, if
-    they could not (`error`; `names` is then whatever the readable half answered)."""
-
-    names: List[str]
-    error: Optional[str] = None
-
-
-def github_repo(root: Path) -> Optional[str]:
-    """`owner/repo` of the project directory's GitHub remote, or None."""
-    name = github_remote(root)
-    if name is None:
-        return None
-    try:
-        url = _git(root, "remote", "get-url", name)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    found = _REPO_IN_URL.search((url.stdout or "").strip())
-    return f"{found.group(1)}/{found.group(2)}" if found else None
-
-
-def _json_of(result: subprocess.CompletedProcess) -> Any:
-    return json.loads(result.stdout or "null")
-
-
-def required_checks(root: Path, branch: str) -> RequiredChecks:
-    """The status checks GitHub marks required on *branch*: branch protection's, as the branch
-    reads them, and those of every ruleset that applies to it. Two `gh api` GETs; runs the CLI, so
-    it is called off the event loop."""
-    repo = github_repo(root)
-    if repo is None:
-        return RequiredChecks([], "the project directory has no GitHub remote")
-    quoted = quote(branch, safe="/")
-    names: List[str] = []
-    errors: List[str] = []
-
-    branch_read = gh(root, "api", f"repos/{repo}/branches/{quoted}")
-    if branch_read.returncode == 0:
-        try:
-            guarded = (_json_of(branch_read) or {}).get("protection") or {}
-            status = guarded.get("required_status_checks") or {} if guarded.get("enabled") else {}
-            names.extend(str(c) for c in status.get("contexts") or [])
-            names.extend(
-                str(c.get("context")) for c in status.get("checks") or [] if c.get("context")
-            )
-        except (ValueError, AttributeError) as exc:
-            errors.append(f"the branch {branch} could not be read: {exc}")
-    else:
-        errors.append(f"the branch {branch} could not be read: {_gh_error(branch_read)}")
-
-    rules_read = gh(root, "api", f"repos/{repo}/rules/branches/{quoted}")
-    if rules_read.returncode == 0:
-        try:
-            for rule in _json_of(rules_read) or []:
-                if rule.get("type") != "required_status_checks":
-                    continue
-                for c in (rule.get("parameters") or {}).get("required_status_checks") or []:
-                    if c.get("context"):
-                        names.append(str(c["context"]))
-        except (ValueError, AttributeError) as exc:
-            errors.append(f"the rules of {branch} could not be read: {exc}")
-    else:
-        errors.append(f"the rules of {branch} could not be read: {_gh_error(rules_read)}")
-
-    return RequiredChecks(list(dict.fromkeys(names)), "; ".join(errors) or None)
+def required_checks(root: Path, branch: str, setting: str = pr_hosts.AUTO) -> RequiredChecks:
+    """The status checks the project's host marks required on *branch* (`PullRequestHost.
+    required_checks`). Runs the host's CLI, so it is called off the event loop."""
+    selected = _host_of(root, setting)
+    if isinstance(selected, pr_hosts.Problem):
+        return RequiredChecks([], selected.message)
+    return selected.host.required_checks(root, selected.remote, branch)
 
 
 def counted_checks(required: RequiredChecks, listed: Sequence[str]) -> List[str]:
@@ -395,7 +162,9 @@ def nothing_to_wait_for(
     )
 
 
-def wait_problem(root: Path, branch: Optional[str], listed: Sequence[str]) -> Optional[str]:
+def wait_problem(
+    root: Path, branch: Optional[str], listed: Sequence[str], setting: str = pr_hosts.AUTO
+) -> Optional[str]:
     """Why a project with the CI setting on would have nothing to wait for (`nothing_to_wait_for`),
     or None. A non-empty list is enough without asking GitHub; otherwise GitHub's required checks on
     *branch* are read, so this runs the CLI and is called off the event loop."""
@@ -405,7 +174,7 @@ def wait_problem(root: Path, branch: Optional[str], listed: Sequence[str]) -> Op
         return nothing_to_wait_for(
             RequiredChecks([], "the project has no main branch set"), listed, "main"
         )
-    return nothing_to_wait_for(required_checks(root, branch), listed, branch)
+    return nothing_to_wait_for(required_checks(root, branch, setting), listed, branch)
 
 
 def judge(counted: Sequence[str], results: Sequence[Dict[str, Any]]) -> str:
@@ -439,19 +208,6 @@ ON_MAIN_FAILED = "failed"
 ON_MAIN_PASSED = "passed"
 ON_MAIN_NONE = "none"
 
-# A check run's conclusion, and a commit status's state, as `judge`'s buckets.
-_RUN_BUCKETS = {
-    "success": "pass",
-    "neutral": "pass",
-    "skipped": "skipping",
-    "failure": "fail",
-    "timed_out": "fail",
-    "action_required": "fail",
-    "startup_failure": "fail",
-    "cancelled": "cancel",
-}
-_STATUS_BUCKETS = {"success": "pass", "failure": "fail", "error": "fail"}
-
 
 def _bucket_state(bucket: str) -> str:
     if bucket in _FAILING_BUCKETS:
@@ -459,80 +215,6 @@ def _bucket_state(bucket: str) -> str:
     if bucket in _PASSING_BUCKETS:
         return CHECK_PASSED
     return CHECK_PENDING
-
-
-@dataclass
-class CommitChecks:
-    """GitHub's checks on one commit, each `{name, bucket, url}`; *error* where either read failed,
-    and then *results* decide nothing."""
-
-    results: List[Dict[str, Any]] = field(default_factory=list)
-    error: Optional[str] = None
-
-
-def commit_checks(root: Path, repo: str, ref: str) -> CommitChecks:
-    """The check runs and commit statuses on *ref* (a SHA, or a branch for its latest commit): two
-    `gh api` GETs. A check run more than once is read at its latest run. Blocking."""
-    quoted = quote(ref, safe="")
-    out = CommitChecks()
-    latest: Dict[str, Dict[str, Any]] = {}
-    runs, error = _every_page(root, f"repos/{repo}/commits/{quoted}/check-runs", "check_runs")
-    if error is None:
-        try:
-            for run in runs:
-                name = str(run.get("name") or "")
-                if not name:
-                    continue
-                if name in latest and int(latest[name].get("id") or 0) > int(run.get("id") or 0):
-                    continue
-                latest[name] = run
-        except (ValueError, AttributeError, TypeError) as exc:
-            out.error = f"the check runs on {ref} could not be read: {exc}"
-    else:
-        out.error = f"the check runs on {ref} could not be read: {error}"
-    for name, run in latest.items():
-        done = str(run.get("status") or "").lower() == "completed"
-        bucket = _RUN_BUCKETS.get(str(run.get("conclusion") or "").lower(), "pending")
-        out.results.append(
-            {"name": name, "bucket": bucket if done else "pending", "url": run.get("html_url")}
-        )
-    statuses, error = _every_page(root, f"repos/{repo}/commits/{quoted}/status", "statuses")
-    if error is None:
-        try:
-            for each in statuses:
-                name = str(each.get("context") or "")
-                if name and name not in latest:
-                    bucket = _STATUS_BUCKETS.get(str(each.get("state") or "").lower(), "pending")
-                    out.results.append(
-                        {"name": name, "bucket": bucket, "url": each.get("target_url")}
-                    )
-        except (ValueError, AttributeError, TypeError) as exc:
-            out.error = out.error or f"the commit status of {ref} could not be read: {exc}"
-    else:
-        out.error = out.error or f"the commit status of {ref} could not be read: {error}"
-    return out
-
-
-def _every_page(root: Path, path: str, key: str) -> Tuple[List[Any], Optional[str]]:
-    """Every entry of *key* in the paged GET of *path*, 100 a page (F1146: one page read alone
-    left a counted check past the first 100 pending until the cutoff), or the error that stopped
-    it. A page short of 100, or the `total_count` reached, is the last."""
-    entries: List[Any] = []
-    for page in range(1, COMMIT_READ_MAX_PAGES + 1):
-        suffix = "?per_page=100" if page == 1 else f"?per_page=100&page={page}"
-        answer = gh(root, "api", path + suffix)
-        if answer.returncode != 0:
-            return entries, _gh_error(answer)
-        try:
-            body = _json_of(answer) or {}
-            rows = list(body.get(key) or [])
-            total = body.get("total_count")
-        except (ValueError, AttributeError, TypeError) as exc:
-            return entries, str(exc)
-        entries.extend(rows)
-        if len(rows) < 100 or (isinstance(total, int) and len(entries) >= total):
-            break
-    return entries, None
 
 
 def _on_main(bucket: str, error: Optional[str]) -> str:
@@ -575,22 +257,25 @@ def never_reported_error(
     )
 
 
-def read_ci(root: Path, main_branch: str, sha: str, listed: Sequence[str]) -> Dict[str, Any]:
+def read_ci(
+    root: Path, main_branch: str, sha: str, listed: Sequence[str], setting: str = pr_hosts.AUTO
+) -> Dict[str, Any]:
     """CI's result on the PR's head *sha* from the counted checks alone (FR-3), each failing one
     compared with the same check on GitHub's latest commit of *main_branch* (FR-11). Answers
     `{state, head_sha, checks: [{name, state, url, main_result?}], main_error, error}`; `state` is None
     where GitHub could not be read, which decides nothing. Blocking."""
     out: Dict[str, Any] = {"state": None, "head_sha": sha, "checks": [], "error": None}
-    repo = github_repo(root)
-    if repo is None:
-        out["error"] = "the project directory has no GitHub remote"
+    selected = _host_of(root, setting)
+    if isinstance(selected, pr_hosts.Problem):
+        out["error"] = selected.message
         return out
-    required = required_checks(root, main_branch)
+    host, remote = selected.host, selected.remote
+    required = host.required_checks(root, remote, main_branch)
     counted = counted_checks(required, listed)
     if not counted:
         out["error"] = nothing_to_wait_for(required, listed, main_branch)
         return out
-    head = commit_checks(root, repo, sha)
+    head = host.commit_checks(root, remote, sha)
     if head.error:
         out["error"] = head.error
         return out
@@ -610,7 +295,7 @@ def read_ci(root: Path, main_branch: str, sha: str, listed: Sequence[str]) -> Di
     state = judge(counted, head.results)
     failing = [check for check in out["checks"] if check["state"] == CHECK_FAILED]
     if failing:
-        main = commit_checks(root, repo, main_branch)
+        main = host.commit_checks(root, remote, main_branch)
         on_main: Dict[str, Dict[str, Any]] = {}
         for result in main.results:
             on_main.setdefault(result["name"], result)
@@ -1105,11 +790,6 @@ async def every_task_pushed(session: AsyncSession, build_id: str) -> bool:
     return True
 
 
-def _number_of(url: str) -> Optional[int]:
-    found = re.search(r"/pull/(\d+)", url or "")
-    return int(found.group(1)) if found else None
-
-
 def sync_pr(
     root: Path,
     branch: str,
@@ -1119,55 +799,18 @@ def sync_pr(
     title: str,
     body: str,
     ready: bool,
+    setting: str = pr_hosts.AUTO,
 ) -> Dict[str, Any]:
     """Open the PR as a draft where there is none (FR-4), else rewrite its title and description
-    (FR-6); then ready it or return it to draft as *ready* says (FR-5). Blocking. Answers
-    `{number, url, state, error}`, `error` GitHub's own words where a call failed."""
-    out: Dict[str, Any] = {"number": number, "url": None, "state": state, "error": None}
-    handle, body_file = tempfile.mkstemp(prefix="aw-pr-", suffix=".md")
-    with os.fdopen(handle, "w", encoding="utf-8") as written:
-        written.write(body)
-    try:
-        if number is None:
-            made = gh(
-                root,
-                "pr",
-                "create",
-                "--draft",
-                "--base",
-                main_branch,
-                "--head",
-                branch,
-                "--title",
-                title,
-                "--body-file",
-                body_file,
-            )
-            url = next((w for w in (made.stdout or "").split() if "/pull/" in w), "")
-            if made.returncode != 0 or _number_of(url) is None:
-                out["error"] = f"could not open the pull request: {_gh_error(made)}"
-                return out
-            out.update(number=_number_of(url), url=url, state=DRAFT)
-        else:
-            edited = gh(root, "pr", "edit", str(number), "--title", title, "--body-file", body_file)
-            if edited.returncode != 0:
-                out["error"] = f"could not update the pull request: {_gh_error(edited)}"
-        if ready and out["state"] != READY:
-            done = gh(root, "pr", "ready", str(out["number"]))
-            if done.returncode == 0:
-                out["state"] = READY
-            else:
-                out["error"] = f"could not mark the pull request ready: {_gh_error(done)}"
-        elif not ready and out["state"] == READY:
-            done = gh(root, "pr", "ready", str(out["number"]), "--undo")
-            if done.returncode == 0:
-                out["state"] = DRAFT
-            else:
-                out["error"] = f"could not return the pull request to draft: {_gh_error(done)}"
-        return out
-    finally:
-        with contextlib.suppress(OSError):
-            os.unlink(body_file)
+    (FR-6); then ready it or return it to draft as *ready* says (FR-5), on the project's host
+    (`PullRequestHost.sync_pr`). Blocking. Answers `{number, url, state, error}`, `error` the
+    host's own words where a call failed."""
+    selected = _host_of(root, setting)
+    if isinstance(selected, pr_hosts.Problem):
+        return {"number": number, "url": None, "state": state, "error": selected.message}
+    return selected.host.sync_pr(
+        root, selected.remote, branch, main_branch, number, state, title, body, ready
+    )
 
 
 async def _record_pr(build_id: str, synced: Dict[str, Any]) -> None:
@@ -1220,9 +863,19 @@ async def refresh(build_id: str, *, opening: bool = False) -> None:
             ready = ready and ci.get("head_sha") == build.pr_pushed_sha
         number, state = build.pr_number, build.pr_state
         main_branch = (project.main_branch if project is not None else None) or "main"
+        setting = _setting_of(project)
         await session.commit()
     synced = await blocking.run(
-        sync_pr, root, build_branch_name(build_id), main_branch, number, state, title, body, ready
+        sync_pr,
+        root,
+        build_branch_name(build_id),
+        main_branch,
+        number,
+        state,
+        title,
+        body,
+        ready,
+        setting,
     )
     await _record_pr(build_id, synced)
 
@@ -1349,6 +1002,7 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
         except Exception as exc:  # noqa: BLE001 -- recorded on the landing
             why = f"the project directory is unavailable: {exc}"
         main_branch = project.main_branch
+        setting = _setting_of(project)
         generated = generated_files.settings_of(project)
         ci_on = bool(project.pr_ci_full_check)
         expected = build.pr_pushed_sha
@@ -1388,10 +1042,11 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
     if not shas:
         await _nothing_to_push(landing_id, build_id)
         return True
-    remote = await blocking.run(github_remote, root)
-    if remote is None:
-        await _not_pushed(landing_id, build_id, "the project directory has no GitHub remote")
+    selected = await blocking.run(_host_of, root, setting)
+    if isinstance(selected, pr_hosts.Problem):
+        await _not_pushed(landing_id, build_id, selected.message)
         return True
+    remote = selected.remote
     # Before each push GitHub is asked whether the PR is still open (FR-9): the branch of a PR
     # merged or closed there takes no more work.
     await ask(project_id, build_id)
@@ -1622,8 +1277,8 @@ async def _withdraw_queued(landing_id: str) -> None:
 
 # --- noticing a merged or closed PR (FR-9, FR-10) ------------------------------------------------
 
-MERGED = "merged"
-CLOSED = "closed"
+MERGED = pr_hosts.base.MERGED
+CLOSED = pr_hosts.base.CLOSED
 
 #: The asks in flight, one per project: an action while one runs joins it rather than asking again.
 _asking: Dict[Tuple[int, str], "asyncio.Task[Any]"] = {}
@@ -1685,31 +1340,14 @@ async def open_pr_builds(session: AsyncSession, project_id: Optional[str] = None
     return list((await session.execute(query)).scalars())
 
 
-def read_pr(root: Path, number: int) -> Dict[str, Any]:
-    """GitHub's word on PR *number*: `{state, merge_commit, error}`, *state* one of `draft`,
-    `ready`, `merged`, `closed`, or None with *error* where it could not be read. Blocking."""
-    import json
-
-    def failed(error: str) -> Dict[str, Any]:
-        return {"state": None, "merge_commit": None, "error": error}
-
-    answered = gh(root, "pr", "view", str(number), "--json", "state,isDraft,mergeCommit")
-    if answered.returncode != 0:
-        return failed(f"could not read the pull request: {_gh_error(answered)}")
-    try:
-        data = json.loads(answered.stdout or "{}")
-    except ValueError:
-        return failed(f"GitHub's answer was not JSON: {(answered.stdout or '')[:300]}")
-    state = str(data.get("state") or "").upper()
-    if state == "MERGED":
-        merge_commit = (data.get("mergeCommit") or {}).get("oid") or None
-        return {"state": MERGED, "merge_commit": merge_commit, "error": None}
-    if state == "CLOSED":
-        return {"state": CLOSED, "merge_commit": None, "error": None}
-    if state == "OPEN":
-        open_state = DRAFT if data.get("isDraft") else READY
-        return {"state": open_state, "merge_commit": None, "error": None}
-    return failed(f"GitHub answered the pull request's state as {state!r}")
+def read_pr(root: Path, number: int, setting: str = pr_hosts.AUTO) -> Dict[str, Any]:
+    """The host's word on PR *number* (`PullRequestHost.read_pr`): `{state, merge_commit, error}`,
+    *state* one of `draft`, `ready`, `merged`, `closed`, or None with *error* where it could not be
+    read. Blocking."""
+    selected = _host_of(root, setting)
+    if isinstance(selected, pr_hosts.Problem):
+        return {"state": None, "merge_commit": None, "error": selected.message}
+    return selected.host.read_pr(root, selected.remote, number)
 
 
 async def ask(project_id: str, build_id: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -1718,6 +1356,7 @@ async def ask(project_id: str, build_id: Optional[str] = None) -> List[Dict[str,
     when that is safe (FR-11). Answers what each build was found to be."""
     from . import blocking, project_workspace
     from .db.engine import async_session_factory
+    from .db.models import Project
 
     async with async_session_factory() as session:
         builds = [
@@ -1735,10 +1374,11 @@ async def ask(project_id: str, build_id: Optional[str] = None) -> List[Dict[str,
             await session.commit()
             return []
         asked = [(build.id, int(build.pr_number)) for build in builds]
+        setting = _setting_of(await session.get(Project, project_id))
         await session.commit()
     found: List[Dict[str, Any]] = []
     for each, number in asked:
-        answer = await blocking.run(read_pr, root, number)
+        answer = await blocking.run(read_pr, root, number, setting)
         await _apply(each, answer)
         found.append({"build_id": each, **answer})
         if answer["state"] in (DRAFT, READY):
@@ -2041,8 +1681,9 @@ async def check_ci(build_id: str) -> Optional[str]:
         sha = build.pr_pushed_sha
         main_branch = project.main_branch or "main"
         listed = list(project.pr_ci_check_names or [])
+        setting = _setting_of(project)
         await session.commit()
-    read = await blocking.run(read_ci, root, main_branch, sha, listed)
+    read = await blocking.run(read_ci, root, main_branch, sha, listed, setting)
     return await _apply_ci(build_id, read)
 
 

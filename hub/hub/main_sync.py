@@ -25,7 +25,7 @@ call, and has no sync state (FR-12). The setting's default follows PR landing (D
 
 **One state** (D8): every sync writes the project's `main_sync_state` row, and whenever its `state`,
 `local` or `remote_tip` changes one `main_sync` event carries the whole object. The routes read it
-(`current`); `main_behind_github` is still sent for the app's old main tile.
+(`current`).
 
 **When** (D3): before a task's checkout is created (`before_start`), on every `TIMED_EVERY`th look of
 the main watch (5 minutes) and right after a move the Hub did not make (`main_watch.after_look`), and
@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -131,8 +132,6 @@ class SyncState:
             "reason": self.reason or None,
             "conflicting_files": list(self.conflicting_files),
             "last_synced_at": synced.isoformat() if synced is not None else None,
-            # The old `main/github` body's names, for the app's main tile until it moves (Contract).
-            "github": self.remote_tip,
             "behind": self.behind,
             "updated": self.updated,
             "can_update": self.behind and self.state == BEHIND and not self.reason,
@@ -227,6 +226,12 @@ def project_remote(root: Path) -> Optional[str]:
     return names[0] if len(names) == 1 else None
 
 
+#: An HTTP 401 or 403 as git reports it ("The requested URL returned error: 403"). Never the bare
+#: digits: a `--porcelain` refusal echoes the pushed sha and the remote's path, and either can hold
+#: them, which once read a server hook's refusal as credentials and retried it at every timed sync.
+_HTTP_DENIED = re.compile(r"(?:error|http(?:/[\d.]+)?|status)[:\s]+40[13]\b")
+
+
 def classify(said: str) -> str:
     """What a refused push (or a failed fetch) was (D6): `lease`, `protected`, `credentials`,
     `unreachable`, or `rejected` for any other refusal (a server hook), from git's own words."""
@@ -246,7 +251,7 @@ def classify(said: str) -> str:
         )
     ):
         return PROTECTED
-    if any(
+    if _HTTP_DENIED.search(text) or any(
         marker in text
         for marker in (
             "authentication failed",
@@ -256,8 +261,6 @@ def classify(said: str) -> str:
             "terminal prompts disabled",
             "invalid username or password",
             "access denied",
-            "403",
-            "401",
         )
     ):
         return CREDENTIALS
@@ -612,8 +615,6 @@ async def broadcast(project_id: str, state: SyncState) -> None:
 
     try:
         await sse_manager.broadcast(project_id, EVENT, state.view())
-        # The app's old main tile listens for this until it moves (Contract).
-        await sse_manager.broadcast(project_id, "main_behind_github", state.view())
     except Exception:  # noqa: BLE001
         logger.debug("main sync broadcast failed", exc_info=True)
 
