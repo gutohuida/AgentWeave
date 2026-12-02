@@ -1,0 +1,40 @@
+scratch hub http://127.0.0.1:61593 db=C:\Users\huida\Documents\projects\AgentWeave\.agentweave\tasks\task-3c198efd986b\testbed\s1201-copilot-sdk\121743\hub.db
+  runner create -> 201 transport='sdk' {'id': 'runner-8de105187df5', 'project_id': 'proj-1e0ec3e94637', 'name': 'Copilot SDK', 'cli': 'copilot', 'model': 'claude-haiku-4.5', 'flags': None, 'provider_config': None, 'transport': 'sdk', 'crea
+check runner-accepts-sdk-transport: reached=yes failed_at_assertion=no -- POST runners transport=sdk -> 201, read back transport='sdk'
+  posture manual -> 200
+  profile window setting=None (absent reads as long_context)
+  approval card perm-7d1a8b07e636: a command {"command": "aw-tool list_tasks 2>&1 | Out-String"}
+  approval card perm-8b30627916ca: a command {"command": "Set-Content -Path sdk-drive-marker.txt -Value ok"}
+  flow run run-d826def194ba status=completed error=None version='1.0.118' nano_aiu=4205845000
+check flow-turn-starts: reached=yes failed_at_assertion=no -- 200 run=run-d826def194ba [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+check session-is-an-sdk-session: reached=yes failed_at_assertion=no -- stored provider_session_cli='copilot-sdk' (SDK sessions store 'copilot-sdk'; ACP stores 'copilot')
+check approval-card-answered: reached=yes failed_at_assertion=no -- cards answered=2 [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+  timeline tool calls=[('shell', 'command'), ('shell', 'command'), ('shell', 'command'), ('shell', 'command'), ('shell', 'command'), ('shell', 'command'), ('shell', 'command')]
+check timeline-shows-the-tool-calls: reached=yes failed_at_assertion=no -- tool_use rows on the run=[('shell', 'command'), ('shell', 'command'), ('shell', 'command'), ('shell', 'command'), ('shell', 'command'), ('shell', 'command'), ('shell', 'command')] [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+check peer-got-the-message: reached=yes failed_at_assertion=no -- messages to sdkpeer: 1 [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+check credits-recorded: reached=yes failed_at_assertion=no -- ai_nano_aiu=4205845000
+  context meter={'agent': 'sdkdev', 'status': 'measured', 'context_tokens': 25413, 'limit_tokens': 136000, 'percent': 18.69, 'model': 'claude-haiku-4.5', 'session_id': None, 'source': 'copilot_sdk', 'basis': 'provider_context', 'breakdown': None, 'observed_at': 1796213897.3912022, 'conversation_id': 'conv-16ae670b20aa'}
+  windows Copilot reported on the run=[136000]; meter source='copilot_sdk'
+check context-window-above-200k: reached=yes failed_at_assertion=yes -- meter window=136000
+check meter-window-equals-the-window-copilot-reported: reached=yes failed_at_assertion=no -- meter window=136000 source='copilot_sdk'; Copilot reported [136000] (read from the run's persisted context_warning samples with source 'copilot_sdk', basis 'provider_context': copilot_sdk.usage_sample stores session.usage_info's tokenLimit there as it came, the raw event is not stored; needs equal)
+check session-reports-installed-cli-version: reached=yes failed_at_assertion=no -- installed='GitHub Copilot CLI 1.0.118.' run.runner_version='1.0.118'
+check printing-turn-starts: reached=yes failed_at_assertion=no -- 200 run=run-f1b17ffee034 [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+  t+  0m status=running quiet=no nano_aiu=None version=None
+  t+  1m status=running quiet=no nano_aiu=None version=None
+  t+  2m status=running quiet=no nano_aiu=None version=None
+  t+  3m status=completed quiet=no nano_aiu=2192170000 version=1.0.118
+check printing-turn-no-quiet-notice: reached=yes failed_at_assertion=no -- status=completed quiet samples at minutes=[] [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+check silent-turn-starts: reached=yes failed_at_assertion=no -- 200 run=run-9b9422e6718d [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+  froze Copilot pids [25496] with 2 output rows stored
+  frozen t+  0.0m status=running quiet=no rows=2
+  frozen t+  1.0m status=running quiet=no rows=2
+  frozen t+  2.0m status=running quiet=no rows=2
+  frozen t+  3.0m status=running quiet=no rows=2
+  frozen t+  4.0m status=running quiet=no rows=2
+  frozen t+  5.0m status=running quiet=no rows=2
+  frozen t+  6.0m status=running quiet=no rows=2
+  thawed after 7.0 min; rows 2->2
+check silent-turn-stayed-silent: reached=yes failed_at_assertion=no -- output rows stored while Copilot was frozen: 0; frozen 7.0 min (needs none stored and, at full length, 60 min; a failure here is the drive's freeze not holding, not the product)
+check silent-turn-quiet-notice-then-stop: reached=yes failed_at_assertion=no -- notice=[] early sightings(min)=[] final=stopped cleared=True [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']; shortened below 60 minutes, so no notice is due: only Stop and clearing are checked; a full-length run checks the notice
+
+14 passed, 1 failed  (artefacts: C:\Users\huida\Documents\projects\AgentWeave\.agentweave\tasks\task-3c198efd986b\testbed\s1201-copilot-sdk\121743)

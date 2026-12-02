@@ -11,6 +11,7 @@ let workspaceLoading = false
 let roster: AgentSummary[] = []
 
 vi.mock('@/api/runners', () => ({
+  useUpdateRunner: () => ({ mutate: vi.fn(), isPending: false }),
   useRunners: () => ({ data: [], isLoading: false }),
   useBindAgentRunner: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
   useBindAgentModel: () => ({ mutate: vi.fn(), isPending: false, isError: false }),

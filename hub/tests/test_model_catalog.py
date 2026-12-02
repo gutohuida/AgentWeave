@@ -207,11 +207,22 @@ class TestCopilotCatalog:
         ]
         assert render_control_config("copilot", {"effort": "high"}) == {}
 
-    def test_copilot_declares_no_context_tier(self):
+    def test_copilot_context_tier_is_offered_only_on_the_sdk_transport(self):
         # F780: Copilot's ACP mode ignores `--context` and a persisted `contextTier` (drive
-        # 2026-10-19, CLI 1.0.99: claude-sonnet-5 reported 200,000 either way), so a choice the
-        # composer offered would change nothing.
+        # 2026-10-19, CLI 1.0.99: claude-sonnet-5 reported 200,000 either way), so `context` stays
+        # undeclared. The SDK sets the window (`inference.context_tier`), so `context_tier` is
+        # declared and accepted only for a runner on that transport.
         assert get_provider("copilot").control("context") is None
+        assert get_provider("copilot").control("context_tier") is not None
+        accepted, rejection = validate_overrides(
+            "copilot", {"context_tier": "default"}, transport="sdk"
+        )
+        assert rejection is None and accepted == {"context_tier": "default"}
+        for transport in (None, "acp"):
+            _, rejection = validate_overrides(
+                "copilot", {"context_tier": "default"}, transport=transport
+            )
+            assert rejection is not None and rejection.control == "context_tier"
 
     def test_a_stored_control_that_left_the_catalog_is_dropped_not_refused(self):
         # F780: the composer sends a conversation's stored overrides back with every message, so

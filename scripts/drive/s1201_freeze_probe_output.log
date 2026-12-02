@@ -1,0 +1,28 @@
+[    6.8s] event thinking: 'The user is asking me to run a PowerShell command that sleeps for 1260 seconds ('
+[    6.8s] event tool_use: 'Running command'
+[   12.6s] freezing harness pids [20120]
+[  307.0s] NOTICE run_quiet {"agent": "probe", "run_id": "run-probe", "task_id": null, "build_id": null, "quiet_seconds": 300, "quiet_since": "2026-12-02T12:16:59.113888Z", "raised_at": "2
+[  672.6s] thawing after 660s; events while frozen: []; turn done=False
+[  672.6s] NOTICE run_quiet_cleared {"agent": "probe", "run_id": "run-probe", "task_id": null, "build_id": null, "reason": "activity"}
+[  672.6s] event tool_result: 'shell completed'
+[  674.0s] event text: "I've started the sleep command. It's running and will complete in about 21 minut"
+[  702.6s] pressing Stop
+[  712.7s] event diagnostic: 'Operation cancelled by user'
+[  712.8s] outcome status=interrupted error=None
+{
+ "frozen_at": 12.577916622161865,
+ "thawed_at": 672.5886967182159,
+ "events_while_frozen": [],
+ "notices": [
+  [
+   307.0214524269104,
+   "run_quiet"
+  ],
+  [
+   672.59228682518,
+   "run_quiet_cleared"
+  ]
+ ],
+ "outcome": "interrupted",
+ "runner_version": "1.0.118"
+}

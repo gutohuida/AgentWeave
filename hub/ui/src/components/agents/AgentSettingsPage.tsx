@@ -9,6 +9,7 @@ import {
   useUpdateAgentCheckpointMode,
   useUpdateAgentCheckpointOverride,
   useUpdateAgentDescription,
+  useUpdateAgentContextWindow,
   useUpdateAgentGithubMcp,
   useUpdateAgentGrant,
   useUpdateAgentPermissionDefault,
@@ -20,7 +21,14 @@ import { ApiError, readableApiError } from '@/api/client'
 import { useBindAgentCharter, useCharters } from '@/api/charters'
 import { permissionModeValues, useModelCatalog } from '@/api/modelCatalog'
 import { useProjectSettings } from '@/api/projects'
-import { useBindAgentModel, useProviderLaunchability, useRunners, useUpdateAgentWaiting } from '@/api/runners'
+import {
+  useBindAgentModel,
+  useProviderLaunchability,
+  useRunners,
+  useUpdateAgentWaiting,
+  useUpdateRunner,
+  type RunnerTransport,
+} from '@/api/runners'
 import type { AgentPoolEntry, PoolEntryWrite } from '@/api/agentPool'
 import { PoolEditor } from './pool/PoolEditor'
 import { entryLabel } from './pool/poolModel'
@@ -213,6 +221,7 @@ function RunningSection({ agent }: { agent: AgentSummary }) {
   const waiting = useUpdateAgentWaiting()
   const reviewAgents = useUpdateAgentReviewAgents()
   const githubMcp = useUpdateAgentGithubMcp()
+  const contextWindow = useUpdateAgentContextWindow()
   const { run, notices } = usePatchWrites()
   const { data: runners = [], error: runnersError } = useRunners()
   const { data: catalog, error: catalogError } = useModelCatalog()
@@ -290,6 +299,21 @@ function RunningSection({ agent }: { agent: AgentSummary }) {
     )
   }
   const poolLabel = (entry: Pick<AgentPoolEntry, 'cli' | 'model' | 'effort'>) => entryLabel(catalog, entry)
+  // A Copilot entry's transport is its runner's (D1), saved on the runner itself.
+  const updateRunner = useUpdateRunner()
+  const transports: Record<string, RunnerTransport> = {}
+  for (const runner of runners) if (runner.cli === 'copilot') transports[runner.id] = runner.transport ?? 'acp'
+  const setTransport = (entry: AgentPoolEntry, transport: RunnerTransport) => {
+    setPoolError(null)
+    updateRunner.mutate(
+      { id: entry.runner_id, updates: { transport } },
+      {
+        onSuccess: () =>
+          toast({ title: `${poolLabel(entry)} now runs over ${transport === 'sdk' ? 'the SDK' : 'ACP'}`, tone: 'success' }),
+        onError: (error: unknown) => setPoolError(readableApiError(error, 'The Hub did not return a reason.')),
+      },
+    )
+  }
 
   return (
     <AgentRunningSettings
@@ -301,7 +325,9 @@ function RunningSection({ agent }: { agent: AgentSummary }) {
             pool={current}
             catalog={catalog}
             error={poolError}
-            pending={updatePool.isPending}
+            pending={updatePool.isPending || updateRunner.isPending}
+            transports={transports}
+            onSetTransport={setTransport}
             onAdd={(choice) =>
               // Named by model: the Hub uses the project's runner for it, or makes one (FR-2).
               writePool(
@@ -340,6 +366,8 @@ function RunningSection({ agent }: { agent: AgentSummary }) {
       {agent.runner === 'copilot' || model?.provider === 'copilot' ? (
         <AgentCopilotGroup
           agent={agent}
+          transport={runners.find((candidate) => candidate.id === agent.runner_id)?.transport ?? null}
+          onContextWindow={(window, said) => run([w(contextWindow, { agent: agent.name, window })], said)}
           onReviewAgents={(agents, said) => run([w(reviewAgents, { agent: agent.name, agents })], said)}
           onGithubMcp={(enabled, said) => run([w(githubMcp, { agent: agent.name, enabled })], said)}
         />

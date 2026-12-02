@@ -42243,3 +42243,33 @@ Two defects. (1) `GeneralSettings.tsx:589-592` shows the list joined with `", "`
 **Tier:** 0
 
 The test assumes the held notice's `aw-notice` thread outlives two `_eventually` waits: the watcher giving up its claim and ready files (up to 1.5 s). Only after both does it check that the watcher is still draining. Nothing holds that delivery open for a fixed span. Suspect: on a slow runner, once the app-window marker reads listening, the held delivery finishes (it is handed to the window, or `_drain_notice_deliveries` returns) before the `is_alive` check, so the watcher has already ended. To confirm: run the file in a loop under CPU load and log when the `aw-notice` thread ends relative to the release of the ready file. The fix is probably for the test to hold the delivery itself, for example with an event the fake `deliver` waits on, rather than racing its natural end.
+
+## F1220 — Copilot CLI 1.0.118 runs commands it calls read-only without asking, so "Ask me" no longer puts every command on a card
+
+**Status:** open
+**Source:** found by driving, 2026-12-01, while building CRTSC-3 (task-c6bc83b1a174, the Copilot SDK transport). `copilot_acp.run_turn` under `permission_mode="manual"`, prompt "Run `Start-Sleep -Seconds 2; echo done`", claude-haiku-5.5: on the machine's CLI (1.0.91 under `--no-auto-update`) Copilot sent `session/request_permission` and the card showed "a command"; on a scratch CLI 1.0.118 (`npm install --prefix %TEMP%\cli118 @github/copilot@1.0.118`, passed as `cli`) it ran the command with no request at all. The SDK transport on 1.0.118 behaves the same (`echo`, `Start-Sleep` ran unasked; a file write was asked).
+**Theme:** Copilot / permissions
+**Ready:** no (needs a decision)
+**Tier:** 1
+
+1.0.118's `copilot help config` says it: `defaultPermissionMode` `"manual"` means "write and command requests are prompted; read-only requests are auto-approved", and it classes `echo` and `Start-Sleep` as read-only. The Hub's Ask me posture promises the operator decides each action, and its judge is never asked about these. It is not the SDK's doing: ACP gets it too as soon as the CLI is updated, and the SDK acceptance drive needs the CLI updated. Two consequences now: the drive's step "(1) runs a shell command the posture sends to the operator" must use a command Copilot treats as a write (`New-Item`, `Set-Content`), or it will see no card; and the operator should decide whether Ask me may accept Copilot's read-only class or whether the Hub must find a setting that makes every request reach it (none was found in 1.0.118's help or the SDK 2.0.5 session options).
+
+## F1221 — `test_hook_rejection_waits_without_retry` failed on CI with three pushes where it expects one
+
+**Status:** open
+**Source:** found by CI: build-d9fb3d24075a's PR #27 at 34bd05c, run 46759744628, `hub-test-shard (4)` (job 143044879039), gw3. `tests/test_main_sync_landing.py:365` asserts one push, but the network log held three identical `git push --force-with-lease=refs/heads/main:...` calls (the first push, then one per `_timed_tick`). Re-running the failed jobs on the same commit passed (job 143052146886), and the test passed 3/3 locally. The branch (the Copilot SDK transport) does not touch `main_sync.py`, `landing_queue.py` or the test. master's CI was green.
+**Theme:** Tests (flaky)
+**Ready:** no (needs a repro)
+**Tier:** 0
+
+The timed sync retries a push only when its landing reads `unreachable`, `credentials` or `remote_keeps_moving` (`landing_queue.PUSH_RETRIED`). The extra pushes therefore mean the hook's refusal was not classified `rejected` on that run. `main_sync.classify` (`hub/hub/main_sync.py:228`) checks git's words for `timed out` / `connection reset` / `unable to access` before it falls back to `rejected`. A loaded runner whose push stderr carried one of those words (or lost the hook's line) would read `unreachable` and be retried. To confirm: log the stderr `classify` was given when the landing's reason is not `rejected`, and run the file under `-n 4` in a loop.
+
+## F1222 — A CI job GitHub cancelled for want of a runner sends the task back as a failure, round after round
+
+**Status:** open
+**Source:** found by building, 2026-12-02: build-d9fb3d24075a's PR #27 at c376be4, run 46889612296. `test (macos-latest, 3.12)` was cancelled twice, as job 143489814599 and then the re-run 143500851698. Both jobs have `conclusion: cancelled`, zero steps and no log (the logs endpoint answers 404 BlobNotFound). Both carry the annotations "The job was not acquired by Runner of type hosted even after multiple attempts" and "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times." Every other check on the commit passed. Each time, the Hub sent CRTSC-6 back with "`test (macos-latest, 3.12)` failed … Fix it on the task's branch". There is nothing on the branch to fix, and the task can be completed again only by changing something or naming a blocker.
+**Theme:** PR landing / CI
+**Ready:** yes
+**Tier:** 0
+
+`_FAILING_BUCKETS = {"fail", "cancel"}` (`hub/hub/pull_requests.py:125-126`) reads every cancelled check as a failure of the work. A check that GitHub cancelled before any step ran, because no runner acquired it, says nothing about the commit. The seam: a cancelled check with no steps, or one whose annotation says it was not acquired by a runner, is the host's outage. It should be re-run, or shown as a CI error, rather than sending the task back. Test: `judge` or `read_ci` given a cancelled check with zero steps answers an error or pending, not `failed`, and `_apply_ci` sends nothing back.

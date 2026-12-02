@@ -425,6 +425,9 @@ class Agent(Base):
 
 
 RUNNER_CLIS = ("claude", "codex", "copilot")
+# How a Copilot runner reaches Copilot (`copilot-runs-through-its-sdk...` D1): over ACP, or through
+# GitHub's Copilot SDK. Only a Copilot runner may hold one; NULL reads as `acp`.
+RUNNER_TRANSPORTS = ("acp", "sdk")
 
 
 class Runner(Base):
@@ -449,6 +452,10 @@ class Runner(Base):
     # a-copilot-agent-uses-hooks-and-its-own-agents design D7). `api_key_var` names a variable in
     # the Hub's environment; the key itself is stored nowhere. NULL: the CLI's own subscription.
     provider_config: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    # A Copilot runner's transport, one of `RUNNER_TRANSPORTS` (migration 0201; `copilot-runs-
+    # through-its-sdk-with-a-context-window-you-choose` D1). NULL, which every runner stored before
+    # the column has, reads as `acp`; any other CLI's runner keeps it NULL (the routes refuse one).
+    transport: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=_now, onupdate=_now, nullable=False
@@ -591,7 +598,8 @@ class Conversation(Base):
     project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), nullable=False)
     agent: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     provider_session_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    # The CLI (`claude`, `codex`, `copilot`) whose session `provider_session_id` is, or NULL when
+    # The CLI (`claude`, `codex`, `copilot`, or `copilot-sdk` for a session Copilot's SDK made, D2
+    # of `copilot-runs-through-its-sdk...`) whose session `provider_session_id` is, or NULL when
     # that is not known: a session the operator typed, a job's stored id, one an agent reported
     # about itself, or one that predates the column and no completed run could attribute. A
     # session is resumed only by the CLI that made it, so a launch compares this with the bound

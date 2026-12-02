@@ -3,7 +3,7 @@ import { Icon } from '@/components/common/Icon'
 import { Button } from '@/components/ui/button'
 import { ModelPicker } from './ModelPicker'
 import { ChatChoiceControls } from './pool/ChatModelPicker'
-import { chatChoice, isEntryControl } from './pool/poolModel'
+import { CHAT_RUNNER_KEY, chatChoice, isEntryControl } from './pool/poolModel'
 import type { AgentPoolEntry } from '@/api/agentPool'
 import { useModelCatalog, providerForRunner, type ControlDescriptor } from '@/api/modelCatalog'
 import type { Runner } from '@/api/runners'
@@ -24,6 +24,10 @@ interface ComposerModelControlsProps {
    * catalog provider's models/controls are offered. Re-derives the moment this changes,
    * so switching the composer's target agent switches the offered catalog with it. */
   runner: string | undefined | null
+  /** The bound runner's transport. The context window is the SDK's, so it is offered on `sdk` only. */
+  runnerTransport?: 'acp' | 'sdk' | null
+  /** The profile's default window: what the picker shows until the conversation chooses its own. */
+  profileContextWindow?: 'default' | 'long_context'
   /** Effective values at rest: an explicit override, or (when absent) the resolved
    * default — the caller is responsible for that resolution so this component only ever
    * renders what it's given, with no catalog knowledge of its own beyond rendering it. */
@@ -53,7 +57,7 @@ interface ComposerModelControlsProps {
   poolStartedOn?: string | null
   onChangeChatOverrides?: (overrides: Record<string, string>) => void
   /** The project's runners, to name a stored choice on a runner the pool does not hold. */
-  runners?: Array<Pick<Runner, 'id' | 'cli' | 'model'>>
+  runners?: Array<Pick<Runner, 'id' | 'cli' | 'model' | 'transport'>>
 }
 
 /** A compact "Label: Value ▾" trigger + popover listbox — the one interaction shape every
@@ -213,6 +217,8 @@ function EnumControlPill({
  */
 export function ComposerModelControls({
   runner,
+  runnerTransport = null,
+  profileContextWindow = 'long_context',
   effectiveModel,
   effectiveControls,
   onChangeModel,
@@ -234,6 +240,17 @@ export function ComposerModelControls({
   const provider = catalog?.providers.find((p) => p.provider === providerId)
   if (!provider) return null
 
+  // The window is the SDK's: it is offered when the runner this chat will run on is on that
+  // transport, and shows the profile's default until the conversation chooses its own (D4).
+  const chosenRunnerId = choice?.entry?.runner_id ?? chatOverrides[CHAT_RUNNER_KEY]
+  const chosenTransport = chosenRunnerId
+    ? (runners?.find((candidate) => candidate.id === chosenRunnerId)?.transport ?? null)
+    : runnerTransport
+  const offered = (control: ControlDescriptor) =>
+    control.id !== 'context_tier' || chosenTransport === 'sdk'
+  const effectiveFor = (control: ControlDescriptor) =>
+    effectiveControls[control.id] ?? (control.id === 'context_tier' ? profileContextWindow : undefined)
+
   if (usePool && onChangeChatOverrides) {
     // The chat's own choice: the pool first, then the catalog, beside its own effort pill
     // (FR-3, FR-6); the CLI's other controls (the posture) stay, read from the chosen CLI.
@@ -251,12 +268,12 @@ export function ComposerModelControls({
           openRequest={modelPickerRequest}
         />
         {provider.controls
-          .filter((control) => control.kind === 'enum' && !isEntryControl(control.id))
+          .filter((control) => control.kind === 'enum' && !isEntryControl(control.id) && offered(control))
           .map((control) => (
             <EnumControlPill
               key={control.id}
               control={control}
-              effectiveValue={effectiveControls[control.id]}
+              effectiveValue={effectiveFor(control)}
               onChangeControl={onChangeControl}
             />
           ))}
@@ -293,12 +310,12 @@ export function ComposerModelControls({
         </span>
       )}
       {provider.controls
-        .filter((control) => control.kind === 'enum')
+        .filter((control) => control.kind === 'enum' && offered(control))
         .map((control) => (
           <EnumControlPill
             key={control.id}
             control={control}
-            effectiveValue={effectiveControls[control.id]}
+            effectiveValue={effectiveFor(control)}
             onChangeControl={onChangeControl}
           />
         ))}

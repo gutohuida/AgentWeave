@@ -1,0 +1,157 @@
+scratch hub http://127.0.0.1:63466 db=C:\Users\huida\Documents\projects\AgentWeave\.agentweave\tasks\task-22507e4be732\testbed\s1201-copilot-sdk\124900\hub.db
+  runner create -> 201 transport='sdk' {'id': 'runner-6e6729b4a461', 'project_id': 'proj-93c421598834', 'name': 'Copilot SDK', 'cli': 'copilot', 'model': 'claude-sonnet-5.5', 'flags': None, 'provider_config': None, 'transport': 'sdk', 'cre
+check runner-accepts-sdk-transport: reached=yes failed_at_assertion=no -- POST runners transport=sdk -> 201, read back transport='sdk'
+  posture manual -> 200
+  profile window setting=None (absent reads as long_context)
+  approval card perm-d9cf988afd5b: a command {"command": "aw-tool list_tasks; git status --short | Select-Object -First 5; Get-ChildItem -Name | Select-Object -First 30"}
+  approval card perm-58bf97da1164: a command {"command": "Set-Content -Path sdk-drive-marker.txt -Value ok"}
+  flow run run-40b3f1943791 status=completed error=None version='1.0.118' nano_aiu=10363310000
+check flow-turn-starts: reached=yes failed_at_assertion=no -- 200 run=run-40b3f1943791 [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+check session-is-an-sdk-session: reached=yes failed_at_assertion=no -- stored provider_session_cli='copilot-sdk' (SDK sessions store 'copilot-sdk'; ACP stores 'copilot')
+check approval-card-answered: reached=yes failed_at_assertion=no -- cards answered=2 [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+  timeline tool calls=[('shell', 'command'), ('shell', 'command'), ('edit', 'file_change'), ('shell', 'command')]
+check timeline-shows-the-tool-calls: reached=yes failed_at_assertion=no -- tool_use rows on the run=[('shell', 'command'), ('shell', 'command'), ('edit', 'file_change'), ('shell', 'command')] [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+check peer-got-the-message: reached=yes failed_at_assertion=no -- messages to sdkpeer: 1 [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+check credits-recorded: reached=yes failed_at_assertion=no -- ai_nano_aiu=10363310000
+  context meter={'agent': 'sdkdev', 'status': 'measured', 'context_tokens': 34391, 'limit_tokens': 936000, 'percent': 3.67, 'model': 'claude-sonnet-5.5', 'session_id': None, 'source': 'copilot_sdk', 'basis': 'provider_context', 'breakdown': None, 'observed_at': 1796215766.6712017, 'conversation_id': 'conv-b030bb9adb50'}
+  windows Copilot reported on the run=[936000]; meter source='copilot_sdk'
+check context-window-above-200k: reached=yes failed_at_assertion=no -- meter window=936000
+check meter-window-equals-the-window-copilot-reported: reached=yes failed_at_assertion=no -- meter window=936000 source='copilot_sdk'; Copilot reported [936000] (read from the run's persisted context_warning samples with source 'copilot_sdk', basis 'provider_context': copilot_sdk.usage_sample stores session.usage_info's tokenLimit there as it came, the raw event is not stored; needs equal)
+check session-reports-installed-cli-version: reached=yes failed_at_assertion=no -- installed='GitHub Copilot CLI 1.0.118.' run.runner_version='1.0.118'
+check printing-turn-starts: reached=yes failed_at_assertion=no -- 200 run=run-95d60916b067 [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+  t+  0m status=running quiet=no nano_aiu=None version=None
+  t+  1m status=running quiet=no nano_aiu=None version=None
+  t+  2m status=running quiet=no nano_aiu=None version=None
+  t+  3m status=running quiet=no nano_aiu=None version=None
+  t+  4m status=running quiet=no nano_aiu=None version=None
+  t+  5m status=running quiet=no nano_aiu=None version=None
+  t+  6m status=running quiet=no nano_aiu=None version=None
+  t+  7m status=running quiet=no nano_aiu=None version=None
+  t+  8m status=running quiet=no nano_aiu=None version=None
+  t+  9m status=running quiet=no nano_aiu=None version=None
+  t+ 10m status=running quiet=no nano_aiu=None version=None
+  t+ 11m status=running quiet=no nano_aiu=None version=None
+  t+ 12m status=running quiet=no nano_aiu=None version=None
+  t+ 13m status=running quiet=no nano_aiu=None version=None
+  t+ 14m status=running quiet=no nano_aiu=None version=None
+  t+ 15m status=running quiet=no nano_aiu=None version=None
+  t+ 16m status=running quiet=no nano_aiu=None version=None
+  t+ 17m status=running quiet=no nano_aiu=None version=None
+  t+ 18m status=running quiet=no nano_aiu=None version=None
+  t+ 19m status=running quiet=no nano_aiu=None version=None
+  t+ 20m status=running quiet=no nano_aiu=None version=None
+  t+ 21m status=running quiet=no nano_aiu=None version=None
+  t+ 22m status=running quiet=no nano_aiu=None version=None
+  t+ 23m status=running quiet=no nano_aiu=None version=None
+  t+ 24m status=running quiet=no nano_aiu=None version=None
+  t+ 25m status=running quiet=no nano_aiu=None version=None
+  t+ 26m status=running quiet=no nano_aiu=None version=None
+  t+ 27m status=running quiet=no nano_aiu=None version=None
+  t+ 28m status=running quiet=no nano_aiu=None version=None
+  t+ 29m status=running quiet=no nano_aiu=None version=None
+  t+ 30m status=running quiet=no nano_aiu=None version=None
+  t+ 31m status=running quiet=no nano_aiu=None version=None
+  t+ 32m status=running quiet=no nano_aiu=None version=None
+  t+ 33m status=running quiet=no nano_aiu=None version=None
+  t+ 34m status=running quiet=no nano_aiu=None version=None
+  t+ 35m status=running quiet=no nano_aiu=None version=None
+  t+ 36m status=running quiet=no nano_aiu=None version=None
+  t+ 37m status=running quiet=no nano_aiu=None version=None
+  t+ 38m status=running quiet=no nano_aiu=None version=None
+  t+ 39m status=running quiet=no nano_aiu=None version=None
+  t+ 40m status=running quiet=no nano_aiu=None version=None
+  t+ 41m status=running quiet=no nano_aiu=None version=None
+  t+ 42m status=running quiet=no nano_aiu=None version=None
+  t+ 43m status=running quiet=no nano_aiu=None version=None
+  t+ 44m status=running quiet=no nano_aiu=None version=None
+  t+ 45m status=running quiet=no nano_aiu=None version=None
+  t+ 46m status=running quiet=no nano_aiu=None version=None
+  t+ 47m status=running quiet=no nano_aiu=None version=None
+  t+ 48m status=running quiet=no nano_aiu=None version=None
+  t+ 49m status=running quiet=no nano_aiu=None version=None
+  t+ 50m status=running quiet=no nano_aiu=None version=None
+  t+ 51m status=running quiet=no nano_aiu=None version=None
+  t+ 52m status=running quiet=no nano_aiu=None version=None
+  t+ 53m status=running quiet=no nano_aiu=None version=None
+  t+ 54m status=running quiet=no nano_aiu=None version=None
+  t+ 55m status=running quiet=no nano_aiu=None version=None
+  t+ 56m status=running quiet=no nano_aiu=None version=None
+  t+ 57m status=running quiet=no nano_aiu=None version=None
+  t+ 58m status=running quiet=no nano_aiu=None version=None
+  t+ 59m status=running quiet=no nano_aiu=None version=None
+  t+ 60m status=running quiet=no nano_aiu=None version=None
+  t+ 61m status=running quiet=no nano_aiu=None version=None
+  t+ 62m status=running quiet=no nano_aiu=None version=None
+  t+ 63m status=running quiet=no nano_aiu=None version=None
+  t+ 64m status=running quiet=no nano_aiu=None version=None
+  t+ 65m status=running quiet=no nano_aiu=None version=None
+  t+ 66m status=completed quiet=no nano_aiu=77945900000 version=1.0.118
+check printing-turn-no-quiet-notice: reached=yes failed_at_assertion=no -- status=completed quiet samples at minutes=[] [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+check silent-turn-starts: reached=yes failed_at_assertion=no -- 200 run=run-290687bd86a3 [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+  froze Copilot pids [21468] with 4 output rows stored
+  frozen t+  0.0m status=running quiet=no rows=4
+  frozen t+  1.0m status=running quiet=no rows=4
+  frozen t+  2.0m status=running quiet=no rows=4
+  frozen t+  3.0m status=running quiet=no rows=4
+  frozen t+  4.0m status=running quiet=no rows=4
+  frozen t+  5.0m status=running quiet=no rows=4
+  frozen t+  6.0m status=running quiet=no rows=4
+  frozen t+  7.0m status=running quiet=no rows=4
+  frozen t+  8.0m status=running quiet=no rows=4
+  frozen t+  9.0m status=running quiet=no rows=4
+  frozen t+ 10.0m status=running quiet=no rows=4
+  frozen t+ 11.0m status=running quiet=no rows=4
+  frozen t+ 12.0m status=running quiet=no rows=4
+  frozen t+ 13.0m status=running quiet=no rows=4
+  frozen t+ 14.0m status=running quiet=no rows=4
+  frozen t+ 15.0m status=running quiet=no rows=4
+  frozen t+ 16.0m status=running quiet=no rows=4
+  frozen t+ 17.0m status=running quiet=no rows=4
+  frozen t+ 18.0m status=running quiet=no rows=4
+  frozen t+ 19.0m status=running quiet=no rows=4
+  frozen t+ 20.0m status=running quiet=no rows=4
+  frozen t+ 21.0m status=running quiet=no rows=4
+  frozen t+ 22.0m status=running quiet=no rows=4
+  frozen t+ 23.0m status=running quiet=no rows=4
+  frozen t+ 24.0m status=running quiet=no rows=4
+  frozen t+ 25.0m status=running quiet=no rows=4
+  frozen t+ 26.0m status=running quiet=no rows=4
+  frozen t+ 27.0m status=running quiet=no rows=4
+  frozen t+ 28.0m status=running quiet=no rows=4
+  frozen t+ 29.0m status=running quiet=no rows=4
+  frozen t+ 30.0m status=running quiet=no rows=4
+  frozen t+ 31.0m status=running quiet=no rows=4
+  frozen t+ 32.0m status=running quiet=no rows=4
+  frozen t+ 33.0m status=running quiet=no rows=4
+  frozen t+ 34.0m status=running quiet=no rows=4
+  frozen t+ 35.0m status=running quiet=no rows=4
+  frozen t+ 36.0m status=running quiet=no rows=4
+  frozen t+ 37.0m status=running quiet=no rows=4
+  frozen t+ 38.0m status=running quiet=no rows=4
+  frozen t+ 39.0m status=running quiet=no rows=4
+  frozen t+ 40.0m status=running quiet=no rows=4
+  frozen t+ 41.0m status=running quiet=no rows=4
+  frozen t+ 42.0m status=running quiet=no rows=4
+  frozen t+ 43.0m status=running quiet=no rows=4
+  frozen t+ 44.0m status=running quiet=no rows=4
+  frozen t+ 45.0m status=running quiet=no rows=4
+  frozen t+ 46.0m status=running quiet=no rows=4
+  frozen t+ 47.0m status=running quiet=no rows=4
+  frozen t+ 48.0m status=running quiet=no rows=4
+  frozen t+ 49.0m status=running quiet=no rows=4
+  frozen t+ 50.0m status=running quiet=no rows=4
+  frozen t+ 51.0m status=running quiet=no rows=4
+  frozen t+ 52.0m status=running quiet=no rows=4
+  frozen t+ 53.0m status=running quiet=no rows=4
+  frozen t+ 54.0m status=running quiet=no rows=4
+  frozen t+ 55.0m status=running quiet=no rows=4
+  frozen t+ 56.0m status=running quiet=no rows=4
+  frozen t+ 57.0m status=running quiet=no rows=4
+  frozen t+ 58.0m status=running quiet=no rows=4
+  frozen t+ 59.1m status=running quiet=no rows=4
+  frozen t+ 60.1m status=running quiet=yes rows=4
+  thawed after 60.1 min; rows 4->4
+check silent-turn-stayed-silent: reached=yes failed_at_assertion=no -- output rows stored while Copilot was frozen: 0; frozen 60.1 min (needs none stored and, at full length, 60 min; a failure here is the drive's freeze not holding, not the product)
+check silent-turn-quiet-notice-then-stop: reached=yes failed_at_assertion=no -- notice=[{'run_id': 'run-290687bd86a3', 'agent': 'sdkdev', 'task_id': 'task-1fb814cfc986', 'build_id': None, 'quiet_seconds': 3600, 'quiet_since': '2026-12-02T13:55:48.374531Z', 'raised_at': '2026-12-02T14:55:48.390531Z'}] early sightings(min)=[] final=stopped cleared=True [runner transport='sdk', stored session cli='copilot-sdk'; needs 'sdk' and 'copilot-sdk']
+
+15 passed, 0 failed  (artefacts: C:\Users\huida\Documents\projects\AgentWeave\.agentweave\tasks\task-22507e4be732\testbed\s1201-copilot-sdk\124900)

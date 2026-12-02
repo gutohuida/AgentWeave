@@ -392,9 +392,22 @@ CATALOG: Dict[str, ProviderDescriptor] = {
                 default="medium",
                 apply=ApplySpec(style="flag", template="--reasoning-effort {value}"),
             ),
-            # No context-tier control (F780): `copilot --help` offers `--context long_context`, but
-            # over ACP neither it nor a persisted `contextTier` changes the window (drive
-            # 2026-10-19, CLI 1.0.99), and ACP's session offers no option for it.
+            # The window is `context_tier`, offered only on a runner whose transport is the SDK
+            # (`validate_overrides`, the picker): over ACP neither `--context long_context` nor a
+            # persisted `contextTier` changes it (F780, drive 2026-10-19, CLI 1.0.99). It is not
+            # the old `context`, so a conversation that stored that before F780 still has it dropped.
+            # The SDK sets it as `inference.context_tier` and renders no argv.
+            ControlDescriptor(
+                id="context_tier",
+                label="Context window",
+                kind="enum",
+                values=(
+                    ControlValue(id="default", label="Standard"),
+                    ControlValue(id="long_context", label="Long"),
+                ),
+                default="long_context",
+                apply=ApplySpec(style="none"),
+            ),
             # Codex's four values and labels, applied by the Hub over ACP rather than on argv.
             # The default is Workspace only, not Codex's Edit files: Copilot has no sandbox of its
             # own to fall back on, so an unset posture is judged as `workspace` (D8), and the
@@ -674,6 +687,12 @@ def permission_mode_values() -> List[ControlValue]:
     return list(seen.values())
 
 
+#: The Copilot control that picks the session's window (`copilot-runs-through-its-sdk-with-a-context-
+#: window-you-choose`, D4), and the transport it is offered on.
+CONTEXT_TIER_CONTROL = "context_tier"
+SDK_TRANSPORT = "sdk"
+
+
 @dataclass(frozen=True)
 class OverrideRejection:
     control: str
@@ -686,6 +705,7 @@ def validate_overrides(
     *,
     stored_model: Optional[str] = None,
     stored_controls: Optional[Dict[str, str]] = None,
+    transport: Optional[str] = None,
 ) -> Tuple[Dict[str, str], Optional[OverrideRejection]]:
     """Validate *overrides* (control id -> value, plus the special key ``"model"``) against
     *provider*'s catalog entry.
@@ -705,6 +725,10 @@ def validate_overrides(
     *stored_controls* are the conversation's stored overrides: a control the provider no longer
     declares, sent with the value already stored, is dropped rather than refused (F780), because
     the composer sends the stored overrides back with every message.
+
+    *transport* is the runner's: the context window (`context_tier`) is a control only a runner on
+    the SDK transport has, so on any other it is handled like a control the provider does not
+    declare.
     """
     entry = get_provider(provider)
     if entry is None:
@@ -721,12 +745,18 @@ def validate_overrides(
             accepted["model"] = value
             continue
         control = entry.control(key)
+        if key == CONTEXT_TIER_CONTROL and transport != SDK_TRANSPORT:
+            control = None
         if control is None:
             if stored_controls is not None and stored_controls.get(key) == value:
                 continue
             return {}, OverrideRejection(
                 control=key,
-                reason=f"{provider!r} does not declare a {key!r} control",
+                reason=(
+                    "The context window is chosen only on a runner set to the SDK transport."
+                    if key == CONTEXT_TIER_CONTROL and entry.control(key) is not None
+                    else f"{provider!r} does not declare a {key!r} control"
+                ),
             )
         permitted = {v.id for v in control.values}
         if control.kind == "enum" and value not in permitted:

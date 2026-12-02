@@ -88,6 +88,7 @@ from ...conversations import (
     model_withheld_sentence,
     name_conversation,
     new_conversation,
+    runner_session_cli,
     session_not_carried_sentence,
     set_provider_session,
     thread_of,
@@ -1679,7 +1680,11 @@ async def _trigger_agent_directly(
     # every turn passes (manual, queued, job, peer), and not at the rebind, which an unbind or a
     # deleted runner leaves with no previous CLI to compare. A session of unknown CLI is resumed as
     # before (`rebinding-an-agents-runner-starts-clean` D1, D3).
-    crossed_from = foreign_session_cli(conversation, runner)
+    # Compared as the runner's session identity, not its bare CLI, so a Copilot runner switched
+    # between ACP and the SDK gives up the other transport's session too (`copilot-runs-through-
+    # its-sdk-with-a-context-window-you-choose` D2).
+    session_cli = runner_session_cli(runner, runner_row.transport)
+    crossed_from = foreign_session_cli(conversation, session_cli)
     resume_session_id = None if crossed_from else conversation.provider_session_id
     session_mode = "resume" if resume_session_id else "new"
     env = resolve_agent_env(runner, config)
@@ -2167,7 +2172,9 @@ async def _trigger_agent_directly(
     # A transport whose harness starts its MCP servers before the first prompt (Copilot) tests
     # this run itself and is told after that test (`a-run-reaches-the-hub-without-mcp` D9); the
     # pre-spawn description below is then only the fallback it replaces.
-    tests_first = adapter.transport(runner_flags).tests_mcp_before_first_prompt
+    tests_first = adapter.transport(
+        runner_flags, runner_row.transport
+    ).tests_mcp_before_first_prompt
     described_path = described_access_path(
         axes.plane,
         override=hub_client,
@@ -2333,7 +2340,7 @@ async def _trigger_agent_directly(
     # conversation it is shown continuing is one it has no memory of (`the-crossing-is-said`).
     # The withheld model is said on a turn that starts a session only, so once per session.
     if crossed_from is not None:
-        crossing_sentence = session_not_carried_sentence(agent, crossed_from, runner)
+        crossing_sentence = session_not_carried_sentence(agent, crossed_from, session_cli)
         notices.insert(0, crossing_sentence)
         setup_events.append(
             diagnostic_event(
@@ -2341,7 +2348,7 @@ async def _trigger_agent_directly(
                 severity="info",
                 summary=crossing_sentence,
                 code="runner.session_not_carried",
-                facts={"agent": agent, "from_cli": crossed_from, "to_cli": runner},
+                facts={"agent": agent, "from_cli": crossed_from, "to_cli": session_cli},
             )
         )
     if withheld_model is not None and resume_session_id is None:
@@ -2433,7 +2440,7 @@ async def _trigger_agent_directly(
     # itself is the union of every adapter's `transport_sentinels` (design D5) — neither sentinel
     # is a real CLI argument, and either would otherwise leak into `build_command`'s argv
     # unchanged.
-    run_transport = adapter.transport(runner_flags)
+    run_transport = adapter.transport(runner_flags, runner_row.transport)
     runner_flags = [f for f in runner_flags if f not in _TRANSPORT_SENTINELS]
 
     copilot_turn: Optional[_CopilotTurn] = None
@@ -3096,6 +3103,7 @@ async def trigger_agent(
             requested,
             stored_model=stored_overrides.get("model"),
             stored_controls=stored_overrides,
+            transport=runner_row.transport,
         )
         if rejection is not None:
             raise HTTPException(status_code=400, detail=rejection.reason)
@@ -5126,6 +5134,9 @@ async def _prepare_copilot_turn(
         "copilot_github_mcp": config.get("copilot_github_mcp")
         is True
     }
+    # D3: the profile's default window, which a conversation's own `context_tier` overrides.
+    if config.get("copilot_context_window") in ("default", "long_context"):
+        agent_config["copilot_context_window"] = config["copilot_context_window"]
     # D8a: the review agents the rendered bullet named, never the stored setting (a non-review
     # turn names none). Absent when empty: the turn reads only the keys it uses (finding 14).
     review_agents = rendered_context.get("copilot_review_agents") or []
@@ -5244,6 +5255,10 @@ async def _execute_copilot_run(
 
     await _execute_rpc_run(
         runner="copilot",
+        # The transport the turn started on decides what its session is stored as (D2), so a
+        # runner switched mid-turn still records this turn's session as the transport's that made
+        # it.
+        session_cli=transport.session_cli or "copilot",
         start_turn=_start_turn,
         refusal_label=transport.refusal_label,
         project_id=project_id,
@@ -5265,6 +5280,7 @@ async def _execute_rpc_run(
     transport: Optional[RpcTransport] = None,
     *,
     runner: Optional[str] = None,
+    session_cli: Optional[str] = None,
     start_turn: Optional[Callable[[RpcCallbacks], Awaitable[Any]]] = None,
     refusal_label: Optional[Callable[[str, Dict[str, Any]], str]] = None,
     project_id: str,
@@ -5389,6 +5405,8 @@ async def _execute_rpc_run(
         refusal_label = _adapter_refusal_label
 
     assert runner is not None and start_turn is not None and refusal_label is not None
+    if session_cli is None:
+        session_cli = (transport.session_cli if transport is not None else None) or runner
     run_liveness.active_app_server_runs.add(run_id)
     # The run's quiet hour (`a-long-command-does-not-kill-a-codex-or-copilot-turn` FR-3): told
     # once, never acted on. Bound to the run's task and build when it has them, so the build shows it.
@@ -5460,13 +5478,13 @@ async def _execute_rpc_run(
                 if conversation is None:
                     binding_conflict = "Conversation disappeared during provider binding"
                 elif conversation.provider_session_id is None:
-                    set_provider_session(conversation, thread_id, runner)
+                    set_provider_session(conversation, thread_id, session_cli)
                     conversation.updated_at = datetime.now(timezone.utc)
                     session_id = thread_id
                 elif conversation.provider_session_id == thread_id:
                     if conversation.provider_session_cli is None:
                         # This CLI just named the session as its own: now it is known.
-                        set_provider_session(conversation, thread_id, runner)
+                        set_provider_session(conversation, thread_id, session_cli)
                     session_id = thread_id
                 else:
                     binding_conflict = (
@@ -5700,6 +5718,11 @@ async def _execute_rpc_run(
                     run.error = binding_conflict
                 elif outcome.error:
                     run.error = run_secrets.scrub(run_id, outcome.error)
+                # The CLI version the transport read before the turn (the SDK's version gate,
+                # FR-3); an outcome without one (Codex, ACP) leaves the column as it was.
+                outcome_version = getattr(outcome, "runner_version", None)
+                if isinstance(outcome_version, str) and outcome_version:
+                    run.runner_version = outcome_version[:64]
                 run.ended_at = datetime.now(timezone.utc)
                 # NULL when the turn changed nothing — see `_execute_run`.
                 run.snapshot_commit_sha = snapshot_sha
