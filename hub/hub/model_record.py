@@ -16,8 +16,9 @@ entry naming `review_task_id` is a review. Both are the checker's, not the build
 A task counts, with its send-backs, under the model of the run behind its latest move to
 `completed` (the run that finished the build), else under the latest remaining build turn that
 names a model; the other models its build turns ran under are listed in `models_seen`. Each turn's count and cost go under the model that ran *that turn*. A finished turn
-with no usage row, or with a row carrying no price, is **unpriced**: counted and reported, never
-added to the cost as zero. A turn still running has no usage row yet and is reported as
+with no usage row, or with a row carrying neither a reported cost nor an estimate, is
+**unpriced**: counted and reported, never added to the cost as zero. An estimated turn's dollars
+are reported as `estimated_usd_micros`, beside the reported `cost_usd_micros`. A turn still running has no usage row yet and is reported as
 `running_turns`, neither priced nor unpriced.
 """
 
@@ -81,6 +82,7 @@ def _row() -> Dict[str, Any]:
         "unpriced_turns": 0,
         "running_turns": 0,
         "cost_usd_micros": 0,
+        "estimated_usd_micros": 0,
         "tasks": [],
     }
 
@@ -182,11 +184,15 @@ async def model_record(session: AsyncSession, project_id: str) -> Dict[str, Any]
             )
             turn_row["turns"] += 1
             micros: Optional[int] = measured.api_equivalent_usd_micros if measured else None
-            if micros is None:
+            estimate: Optional[int] = measured.estimated_usd_micros if measured else None
+            if micros is None and estimate is None:
                 turn_row["unpriced_turns"] += 1
             else:
                 turn_row["priced_turns"] += 1
-                turn_row["cost_usd_micros"] += micros
+                if micros is not None:
+                    turn_row["cost_usd_micros"] += micros
+                else:
+                    turn_row["estimated_usd_micros"] += estimate or 0
         row["tasks"].append(
             {
                 "task_id": task_id,
@@ -220,8 +226,10 @@ async def model_record(session: AsyncSession, project_id: str) -> Dict[str, Any]
             "running_turns": sum(r["running_turns"] for r in models.values()),
         },
         "note": (
-            "Cost is the API-equivalent figure each priced turn recorded, in millionths of a "
-            "dollar; an unpriced turn is counted in unpriced_turns and added to no cost. A task "
+            "cost_usd_micros is the API-equivalent figure the harness reported, and "
+            "estimated_usd_micros the Hub's estimate for turns that reported none, both in "
+            "millionths of a dollar; a turn with neither is counted in unpriced_turns and added "
+            "to no cost. A task "
             "counts under the model of the run that completed it, else its latest build turn that names one; "
             "review and verdict turns are excluded, and "
             "each turn's cost is under the model that ran it. Per task, evidence_only_send_backs "

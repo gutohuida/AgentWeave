@@ -1065,9 +1065,12 @@ def save_dashboard(
     visualisation skill for this: those are for drawing a chart yourself, and here the app does.
 
     **Every value column stays a number.** The app formats the figures, so a query returns them
-    raw: `round(sum(api_equivalent_usd_micros) / 1e6, 2) as "Cost (USD)"`, never
-    `printf('$%.2f', ...)` or `'$' || ...`, which make the value text that a number, bar,
-    stacked bar or line cannot draw. Put the unit in the column's alias instead.
+    raw: `round(sum(coalesce(api_equivalent_usd_micros, estimated_usd_micros)) / 1e6, 2) as
+    "Cost (USD)"`, never `printf('$%.2f', ...)` or `'$' || ...`, which make the value text that a
+    number, bar, stacked bar or line cannot draw. Put the unit in the column's alias instead.
+    A run's dollars are the figure its harness reported (`api_equivalent_usd_micros`) or, where it
+    reported none, the Hub's estimate (`estimated_usd_micros`); `billing` and `runner` say how far
+    to trust it, and the data note carries a worked example.
 
     **A stacked bar's query pivots: one row per bar, one numeric column per part.** A query that
     groups by both labels gives long rows (`model, reason, count`), which do not stack; keep the
@@ -6282,8 +6285,9 @@ def read_model_record() -> Dict[str, Any]:
 
     Use it when judging which model suits a task. Answers `{"models": [...], "sample": {...}}`;
     each model carries `tasks_built`, `tasks_approved`, `send_backs` (a `total` and a count per
-    reason class), `turns`, `priced_turns`, `unpriced_turns` and `cost_usd_micros` (API-equivalent,
-    millionths of a dollar, over priced runs only), with the tasks behind them. A task counts under
+    reason class), `turns`, `priced_turns`, `unpriced_turns`, `cost_usd_micros` (reported,
+    API-equivalent, millionths of a dollar) and `estimated_usd_micros` (the Hub's estimate for
+    runs that reported none); only a run with neither is unpriced. The tasks come with them. A task counts under
     the model that ran its build runs, not under the profile it was assigned to, since a profile can
     be rebound to another model. An unpriced run is reported as unpriced, never as zero cost.
     Each task also carries `evidence_only_send_backs` and `reviewer_verified_acceptances` (evidence
