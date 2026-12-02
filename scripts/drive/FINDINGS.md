@@ -42263,3 +42263,13 @@ The test assumes the held notice's `aw-notice` thread outlives two `_eventually`
 **Tier:** 0
 
 The timed sync retries a push only when its landing reads `unreachable`, `credentials` or `remote_keeps_moving` (`landing_queue.PUSH_RETRIED`). The extra pushes therefore mean the hook's refusal was not classified `rejected` on that run. `main_sync.classify` (`hub/hub/main_sync.py:228`) checks git's words for `timed out` / `connection reset` / `unable to access` before it falls back to `rejected`. A loaded runner whose push stderr carried one of those words (or lost the hook's line) would read `unreachable` and be retried. To confirm: log the stderr `classify` was given when the landing's reason is not `rejected`, and run the file under `-n 4` in a loop.
+
+## F1222 — A CI job GitHub cancelled for want of a runner sends the task back as a failure, round after round
+
+**Status:** open
+**Source:** found by building, 2026-12-02: build-d9fb3d24075a's PR #27 at c376be4, run 46889612296. `test (macos-latest, 3.12)` was cancelled twice, as job 143489814599 and then the re-run 143500851698. Both jobs have `conclusion: cancelled`, zero steps and no log (the logs endpoint answers 404 BlobNotFound). Both carry the annotations "The job was not acquired by Runner of type hosted even after multiple attempts" and "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times." Every other check on the commit passed. Each time, the Hub sent CRTSC-6 back with "`test (macos-latest, 3.12)` failed … Fix it on the task's branch". There is nothing on the branch to fix, and the task can be completed again only by changing something or naming a blocker.
+**Theme:** PR landing / CI
+**Ready:** yes
+**Tier:** 0
+
+`_FAILING_BUCKETS = {"fail", "cancel"}` (`hub/hub/pull_requests.py:125-126`) reads every cancelled check as a failure of the work. A check that GitHub cancelled before any step ran, because no runner acquired it, says nothing about the commit. The seam: a cancelled check with no steps, or one whose annotation says it was not acquired by a runner, is the host's outage. It should be re-run, or shown as a CI error, rather than sending the task back. Test: `judge` or `read_ci` given a cancelled check with zero steps answers an error or pending, not `failed`, and `_apply_ci` sends nothing back.
