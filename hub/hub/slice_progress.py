@@ -27,6 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import blocking, spec_lifecycle, spec_reading, spec_service
 from .db.models import Build, SpecDocument, SpecDocumentEvent, Task, TaskLanding
+from .spend import Spend
+from .spend import empty as empty_spend
 
 NOT_DRAFTED = "Not drafted"
 DRAFTING = "Drafting"
@@ -191,8 +193,10 @@ async def _facts(session: AsyncSession, documents: List[SpecDocument]) -> Dict[s
             builds_of[document_id],
         )
         started = [t for t in tasks if t.status not in _NOT_STARTED]
-        micros = sum(spent_by[b.id][0] for b in built_rows)
-        unpriced = sum(spent_by[b.id][1] for b in built_rows)
+        tally = Spend()
+        for b in built_rows:
+            tally.merge(spent_by[b.id])
+        micros, unpriced = tally.usd_micros or 0, tally.unpriced_turns
         landed_at = None
         if on_main:
             landed_at = max(
@@ -211,6 +215,8 @@ async def _facts(session: AsyncSession, documents: List[SpecDocument]) -> Dict[s
             "build_running": any(b.state == "running" for b in built_rows),
             "cost_usd": round(micros / 1_000_000, 4),
             "unpriced_turns": unpriced,
+            "spend": tally.view(),
+            "tally": tally,
             "has_cost": bool(built_rows),
             "built_at": _iso(landed_at),
             "started_at": _iso(first_start),
@@ -323,6 +329,7 @@ async def view_with_documents(
     order = [str(item["key"]) for item in stored]
     slices: List[Dict[str, Any]] = []
     micros = unpriced = 0
+    total = Spend()
     for item in stored:
         key = str(item["key"])
         document, fact, state = claimed.get(key), facts.get(key), states[key]
@@ -341,6 +348,7 @@ async def view_with_documents(
             "tasks_total": fact["tasks_total"] if fact else 0,
             "cost_usd": fact["cost_usd"] if fact and fact["has_cost"] else None,
             "unpriced_turns": fact["unpriced_turns"] if fact else 0,
+            "spend": fact["spend"] if fact and fact["has_cost"] else empty_spend(),
             "built_at": fact["built_at"] if fact and state == BUILT else None,
             "started_at": fact["started_at"] if fact else None,
             "waits_for": waits,
@@ -355,6 +363,7 @@ async def view_with_documents(
         if fact:
             micros += round(fact["cost_usd"] * 1_000_000)
             unpriced += fact["unpriced_turns"]
+            total.merge(fact["tally"])
         slices.append(row)
     view = {
         "slices": slices,
@@ -363,6 +372,7 @@ async def view_with_documents(
             "total": len(slices),
             "cost_usd": round(micros / 1_000_000, 4),
             "unpriced_turns": unpriced,
+            "spend": total.view(),
         },
     }
     return view, claimed, facts

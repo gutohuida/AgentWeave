@@ -470,20 +470,68 @@ async def test_spend_comes_per_day_in_dollars_credits_or_unknown_with_the_budget
     assert today["usd"] == 1.75 and today["tokens"] == 1500 and today["unpriced_turns"] == 0
     assert (
         yesterday["usd"] is None
-        and yesterday["credits"] == 3.0
+        and yesterday["premium_requests"] == 3.0
         and yesterday["unpriced_turns"] == 0
     )
     # Unknown, never $0: no dollars and no credits, and the turn counted as unpriced.
-    assert before["usd"] is None and before["credits"] is None and before["unpriced_turns"] == 1
+    assert (
+        before["usd"] is None
+        and before["premium_requests"] is None
+        and before["unpriced_turns"] == 1
+    )
     # A day with no turns has nothing to price.
     assert days[0] == {
         "day": days[0]["day"],
         "usd": None,
         "tokens": 0,
-        "credits": None,
+        "premium_requests": None,
         "unpriced_turns": 0,
+        "spend": {"usd_micros": None, "approximate": False, "unpriced_turns": 0, "parts": []},
     }
     assert spend["token_budget"] == {"limit": 10_000, "used": 2050}
+
+
+@pytest.mark.asyncio
+async def test_copilot_spend_is_ai_credits_and_premium_requests_are_not_called_credits(
+    app, auth_headers
+):
+    """spend-units FR-11 (overview-ai-credits, server half): 340 AI credits over 12 premium
+    requests read as 340 credits in `spend`, and the 12 is `premium_requests`, never `credits`."""
+    local = timezone(timedelta(hours=2))
+    day_start = (NOW - timedelta(hours=2)).astimezone(local)
+    await _add(Run(id="run-u-cp", project_id=P, agent="dev", status="completed"))
+    await _add(
+        _usage(
+            "u-cp",
+            ago(minutes=20),
+            runner="copilot",
+            total_tokens=900,
+            ai_nano_aiu=340_000_000_000,
+            premium_requests=12.0,
+            estimated_usd_micros=3_400_000,
+            price_ref="copilot-credit:0.01",
+        )
+    )
+
+    today = (await _read(app, auth_headers, day_start))["spend"]["days"][-1]
+
+    assert "credits" not in today
+    assert today["premium_requests"] == 12.0
+    assert today["spend"] == {
+        "usd_micros": 3_400_000,
+        "approximate": True,
+        "unpriced_turns": 0,
+        "parts": [
+            {
+                "runner": "copilot",
+                "usd_micros": 3_400_000,
+                "approximate": True,
+                "ai_nano_aiu": 340_000_000_000,
+                "tokens": None,
+                "unpriced_turns": 0,
+            }
+        ],
+    }
 
 
 @pytest.mark.asyncio
@@ -688,7 +736,8 @@ async def test_finished_lists_todays_outcomes_with_their_costs(app, auth_headers
     assert landed["usd"] == 2.0 and landed["tokens"] == 100 and landed["task_id"] == "t-landed"
     assert sent["usd"] == 0.5
     # Not priced: null, never $0.
-    assert failed["usd"] is None and failed["credits"] is None and failed["tokens"] == 70
+    assert failed["usd"] is None and failed["premium_requests"] is None and failed["tokens"] == 70
+    assert failed["spend"]["usd_micros"] is None and failed["spend"]["unpriced_turns"] == 1
     assert failed["run_id"] == "run-failed"
     assert stopped["usd"] == 0.1
     assert "Landed yesterday" not in {i["title"] for i in finished}

@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from . import spend as spend_module
 from .db.models import (
     AIJob,
     EventLog,
@@ -209,8 +210,13 @@ async def story_for(session: AsyncSession, task: Task) -> Dict[str, Any]:
     premium = 0.0
     total_nano = 0
     priced_any = False
+    story_spend = spend_module.Spend()
     for run in runs:
         rows = usage_by_run.get(run.id, [])
+        run_spend = spend_module.Spend()
+        for row in rows:
+            run_spend.add_usage(row)
+        story_spend.merge(run_spend)
         # A Copilot turn reports AI credits and no dollar estimate (`a-copilot-run-shows-its-credits`
         # D1): its cost is unknown, never $0.00, and its credits are shown in their own unit.
         priced = any(row.api_equivalent_usd_micros is not None for row in rows)
@@ -241,6 +247,7 @@ async def story_for(session: AsyncSession, task: Task) -> Dict[str, Any]:
                 "tokens": tokens if rows else None,
                 "premium_requests": requests or None,
                 "ai_nano_aiu": nano or None,
+                "spend": run_spend.view(),
                 "conversation_id": run.conversation_id,
                 "error": run.error,
             }
@@ -408,6 +415,7 @@ async def story_for(session: AsyncSession, task: Task) -> Dict[str, Any]:
             "tokens": total_tokens if usage_by_run else None,
             "premium_requests": premium or None,
             "ai_nano_aiu": total_nano or None,
+            "spend": story_spend.view(),
             "evidence": counts,
             "merged": merged,
             "overrides": sum(1 for row in transitions if row.override_reason),
