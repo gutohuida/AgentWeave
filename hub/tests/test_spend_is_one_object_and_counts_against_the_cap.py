@@ -311,3 +311,47 @@ def test_a_manager_firing_is_priced_when_recorded_and_served_in_its_unit():
         10_000,
     )
     assert spend["approximate"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_codex_pre_mortem_is_served_with_its_estimate_and_tokens(app):
+    """The pre-mortem route (`pre_mortem.list_for_document`): a firing on a Codex manager runner
+    is priced as `record_firing` records it, and served as `spend` in tokens with its estimate."""
+    from hub import manager, pre_mortem
+
+    async with async_session_factory() as db:
+        await manager.record_firing(
+            db,
+            P,
+            job=pre_mortem.JOB,
+            trigger="criteria_written",
+            subject={"document": "spdoc-premortem"},
+            runner_id="runner-codex",
+            cli="codex",
+            model="gpt-6.2-sol",
+            outcome="written",
+            detail="Found 1 way the change could fail.",
+            duration_ms=10,
+            usage={
+                "input_tokens": 1_500_000,
+                "cache_read_tokens": 1_200_000,
+                "output_tokens": 300_000,
+                "reasoning_tokens": 100_000,
+            },
+            extra={"findings": [], "prompt_version": "t"},
+        )
+        (row,) = await pre_mortem.list_for_document(db, P, "spdoc-premortem")
+
+    # gpt-6.2-sol: 300k fresh x $2 + 1.2M cached x $0.10 + 300k output x $10 per million.
+    assert row["cost_usd_micros"] is None
+    assert row["spend"]["usd_micros"] == 600_000 + 120_000 + 3_000_000
+    assert row["spend"]["approximate"] is True
+    (part,) = row["spend"]["parts"]
+    assert part["runner"] == "codex"
+    assert part["tokens"] == {
+        "total": 1_800_000,
+        "input": 300_000,
+        "cached_input": 1_200_000,
+        "output": 300_000,
+        "reasoning": 100_000,
+    }
