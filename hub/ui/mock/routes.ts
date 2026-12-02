@@ -59,6 +59,9 @@ export type MockRoute =
   /** A profile's pool (spec a-profile-runs-each-task-on-a-runner-and-model-chosen-from-its-pool):
    *  the Build dialog's per-task model, and the composer's pool picker. */
   | { kind: 'profile-pools'; view: 'build' | 'chat' }
+  /** Spend in each harness's own unit with a ≈ dollar estimate, and Claude's usage windows (spec
+   *  spend-shown-in-each-harness-s-own-unit-with-a-dollar-estimate). */
+  | { kind: 'spend-units' }
 
 /** Project settings, one place under one name. Replaces Environment / Configuration / Settings. */
 export type SettingsSection =

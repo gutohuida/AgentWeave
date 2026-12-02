@@ -1,0 +1,124 @@
+/* Spend figures and Claude usage windows (spec
+ * spend-shown-in-each-harness-s-own-unit-with-a-dollar-estimate). A figure never wraps (FR-13);
+ * its breakdown is a hover or focus away, in the context gauge's popover style. */
+
+.aw-spend {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+  outline: none;
+}
+.aw-spend:focus-visible { border-radius: 3px; box-shadow: 0 0 0 2px var(--ring); }
+.aw-spend-headline { overflow: hidden; text-overflow: ellipsis; }
+.aw-spend-partial {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--border-hi);
+  border-radius: 3px;
+  color: var(--amber);
+  font-size: 0.85em;
+  line-height: 1.35;
+}
+
+.aw-spend-popover {
+  position: fixed;
+  z-index: 60;
+  top: 0;
+  left: 0;
+  display: flex;
+  width: max-content;
+  min-width: 200px;
+  max-width: 280px;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid var(--border-hi);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text-2);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  font-size: 11.5px;
+  font-weight: 400;
+  white-space: normal;
+  text-align: left;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+/* Shown once placed, so it never flashes at the window's corner before it is measured. */
+.aw-spend[data-open] .aw-spend-popover[data-placed] { opacity: 1; transform: translateY(0); }
+
+.aw-spend-popover-title {
+  margin-bottom: 2px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.aw-spend-part { display: flex; flex-direction: column; gap: 2px; }
+.aw-spend-row { display: flex; justify-content: space-between; gap: 14px; }
+.aw-spend-row b { color: var(--text); font-weight: 600; white-space: nowrap; }
+.aw-spend-row em { color: var(--text-2); font-style: normal; font-weight: 400; }
+.aw-spend-split { padding-left: 10px; font-size: 11px; }
+.aw-spend-split b { font-weight: 500; color: var(--text-2); }
+.aw-spend-popover-warn { color: var(--amber); }
+.aw-spend-popover-note,
+.aw-usage-panel-note {
+  padding-top: 6px;
+  border-top: 1px solid var(--border-region);
+  color: var(--text-2);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+/* Usage windows: two labelled bars, the percentage always printed beside the fill. */
+.aw-usage-bars { display: flex; flex-direction: column; gap: 8px; }
+.aw-usage-bar { display: flex; flex-direction: column; gap: 3px; }
+.aw-usage-bar-head { display: flex; justify-content: space-between; gap: 12px; font-size: 11.5px; }
+.aw-usage-bar-head b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.aw-usage-bar-track { display: block; height: 4px; overflow: hidden; border-radius: 9999px; background: var(--surface-3); }
+.aw-usage-bar-track > span { display: block; height: 100%; border-radius: inherit; transition: width var(--dur-slow) var(--ease); }
+.aw-usage-bar-when { color: var(--text-2); font-size: 10.5px; }
+.context-usage-popover .aw-usage-bars { padding-top: 6px; border-top: 1px solid var(--border-region); }
+
+.aw-usage-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-region);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text-2);
+}
+.aw-usage-panel-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.aw-usage-panel-title { color: var(--text); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.aw-usage-panel-age { overflow: hidden; color: var(--text-2); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.aw-usage-panel-close {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  flex: none;
+  border-radius: 5px;
+  color: var(--text-2);
+  background: transparent;
+}
+.aw-usage-panel-close:hover { background: var(--row-hover); color: var(--text); }
+.aw-usage-panel-close:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.aw-usage-panel .aw-usage-bars { flex-direction: row; gap: 18px; }
+.aw-usage-panel .aw-usage-bar { flex: 1 1 0; min-width: 0; }
+@media (max-width: 720px) { .aw-usage-panel .aw-usage-bars { flex-direction: column; gap: 8px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .aw-spend-popover, .aw-usage-bar-track > span { transition: none; }
+}

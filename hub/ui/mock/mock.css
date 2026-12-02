@@ -125,3 +125,31 @@
 .mock-ts-card figcaption { font-size: 11.5px; color: var(--text-3); }
 .mock-ts-frame { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); container-type: inline-size; padding: 4px 0; }
 @media (max-width: 760px) { .mock-ts-key { grid-template-columns: minmax(0, 1fr); } }
+/* Spend in native units (spend-shown-in-each-harness-s-own-unit-with-a-dollar-estimate) */
+.mock-spend { display: flex; flex-direction: column; gap: 28px; max-width: 1100px; margin: 0 auto; padding: 24px 24px 240px; color: var(--text-2); font-size: 13px; }
+.mock-spend h2 { margin: 0 0 10px; color: var(--text); font-size: 14px; font-weight: 600; }
+.mock-spend button[data-slot^='mock-spend'] { padding: 4px 10px; border: 1px solid var(--border-hi); border-radius: 6px; background: var(--surface-2); color: var(--text); font-size: 12px; }
+.mock-spend-table { width: 100%; border-collapse: collapse; }
+.mock-spend-table th { padding: 6px 10px; border-bottom: 1px solid var(--border-region); color: var(--text-3); font-size: 11px; font-weight: 600; text-align: left; }
+.mock-spend-table td { padding: 8px 10px; border-bottom: 1px solid var(--border-region); vertical-align: top; }
+.mock-spend-ref { display: block; color: var(--text-3); font-size: 11px; }
+.mock-spend-today { color: var(--text-3); text-decoration: line-through; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mock-spend-cell { color: var(--text); }
+.mock-spend-empty { color: var(--text-3); }
+.mock-spend-gauges, .mock-spend-narrow { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+.mock-spend figure { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.mock-spend figcaption { color: var(--text-3); font-size: 11.5px; }
+.mock-spend-gauge { position: relative; display: flex; justify-content: flex-end; align-items: flex-start; width: 260px; min-height: 290px; }
+.mock-spend-open .context-usage-popover,
+.mock-spend-open .mock-spend-table .aw-spend-popover { opacity: 1; transform: none; }
+.mock-spend-open .mock-spend-table .aw-spend { flex-wrap: wrap; align-items: baseline; width: 300px; }
+.mock-spend-open .mock-spend-table .aw-spend-popover { position: static; margin-top: 6px; flex-basis: 100%; }
+.mock-spend-controls { display: flex; gap: 8px; margin-bottom: 10px; }
+.mock-spend-overview { max-width: 640px; }
+.mock-spend-hint { margin: -4px 0 10px; color: var(--text-3); font-size: 12px; }
+.mock-spend-row { display: flex; align-items: center; gap: 8px; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--border-region); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12.5px; }
+.mock-spend-row + .mock-spend-row { margin-top: -1px; }
+.mock-spend-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mock-spend-row .aw-spend { flex: none; margin-left: auto; }
+.mock-spend-strip { color: var(--text-2); font-size: 12px; }
+.mock-spend-strip .aw-spend { margin-left: 0; color: var(--text); }

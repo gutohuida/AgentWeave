@@ -1,13 +1,21 @@
+import { UsageWindowBars } from '@/components/accounting/UsageWindowBars'
+import type { UsageWindowsReading } from '@/components/accounting/usageWindows'
 import { presentContextUsage } from './contextPresentation'
 
 interface ContextUsageIndicatorProps {
   value: unknown
   compact?: boolean
+  /** The Hub's newest Claude subscription reading, passed only for a conversation running Claude
+   *  on a subscription; anything else passes nothing and shows no bars (FR-16). */
+  usageWindows?: UsageWindowsReading | null
+  now?: Date
 }
 
 export function ContextUsageIndicator({
   value,
   compact = false,
+  usageWindows = null,
+  now,
 }: ContextUsageIndicatorProps) {
   const context = presentContextUsage(value)
   if (!context) return null
@@ -47,6 +55,7 @@ export function ContextUsageIndicator({
               <span style={{ width: `${context.percent}%`, background: context.color }} />
             </span>
           )}
+          {usageWindows ? <UsageWindowBars reading={usageWindows} now={now ?? new Date()} /> : null}
           <span className="context-usage-popover-note">{context.detail}</span>
         </span>
       </div>
