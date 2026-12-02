@@ -19,7 +19,7 @@ from hub import dashboard_query, data_notes, vault
 from hub.api.v1 import agents as agent_routes
 from hub.api.v1.dashboards import drawing_warning
 from hub.db.engine import async_session_factory
-from hub.db.models import Run, Task
+from hub.db.models import Run, Task, TurnUsage
 from hub.mcp_server import mcp
 
 #: Each kind of question, and the phrase in the guidance naming the kind that suits it.
@@ -133,6 +133,23 @@ async def _seed_tasks_and_runs(project_id: str) -> None:
                     status=status,
                     started_at=started,
                     ended_at=None if status == "running" else started + timedelta(minutes=5),
+                )
+            )
+        await db.flush()
+        for n in range(6):  # one reported (Claude) and one estimated (Codex) model
+            reported = n % 2 == 0
+            db.add(
+                TurnUsage(
+                    id=f"use-guide{n:04d}",
+                    run_id=f"run-guide{n:04d}",
+                    project_id=project_id,
+                    agent="Builder",
+                    status="measured",
+                    runner="claude" if reported else "codex",
+                    model="claude-opus-5-5" if reported else "gpt-5.1-codex",
+                    total_tokens=10,
+                    api_equivalent_usd_micros=1_500_000 if reported else None,
+                    estimated_usd_micros=None if reported else 800_000,
                 )
             )
         await db.commit()

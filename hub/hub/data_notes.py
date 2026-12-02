@@ -121,6 +121,22 @@ runs (`group by` the task), then average those per-task totals over the tasks of
 finished, so leave it out.""",
     ),
     (
+        "Subscription Claude is reported but approximate",
+        """A turn's dollars come from one of two columns of `turn_usage`: `api_equivalent_usd_micros`, the
+figure the harness reported (Claude), and `estimated_usd_micros`, the Hub's estimate priced from
+the turn's tokens when it was recorded (Codex, Copilot), with `price_ref` naming the price table
+it used. Take `coalesce(api_equivalent_usd_micros, estimated_usd_micros)`; a turn with neither is
+unpriced, which is not zero. `worker_invocations` has the same pair (`cost_usd_micros` is its
+reported figure) and names its harness in `cli`, where a turn names it in `runner`.
+
+A reported figure is not always money spent. A Claude turn run on a subscription reports what the
+same tokens would cost at API prices, so it is exact as a measure of use and approximate as a
+bill; `turn_usage.billing` says how it was billed, and NULL (older rows, and Claude worker calls,
+which report no init event) is also approximate. Report the dollars as an estimate unless
+`billing` says the turn was billed by the API, and never add a subscription turn's dollars to
+what was actually paid.""",
+    ),
+    (
         "Spans, test results, agent output and event logs include archived rows",
         """`trace_spans`, `test_history`, `agent_outputs` and `event_logs` include the project's archived
 rows: rows its history settings moved out of the live database after their window are read from
@@ -145,15 +161,6 @@ from runs
 where started_at >= date('now', '-6 days')""",
     ),
     (
-        "bar",
-        'A comparison, "X per Y" (cost per spec, tasks per agent): tasks per agent, the top 15',
-        """select coalesce(assignee, '(unassigned)') as "Agent", count(*) as "Tasks"
-from tasks
-group by 1
-order by 2 desc
-limit 15""",
-    ),
-    (
         "stacked_bar",
         "A breakdown by two labels: runs per agent by status, one column per status",
         """select agent as "Agent",
@@ -172,6 +179,23 @@ limit 15""",
 from runs
 group by 1
 order by 1""",
+    ),
+    (
+        "bar",
+        'A comparison, "X per Y" (cost per task by model, tasks per agent): the cost per task of each model, reported or estimated',
+        """with per_task as (  -- sum each task's runs first, then average over tasks
+  select r.task_id, u.model,
+         sum(coalesce(u.api_equivalent_usd_micros, u.estimated_usd_micros)) as micros
+  from turn_usage u join runs r on r.id = u.run_id
+  where r.task_id is not null
+    and coalesce(u.api_equivalent_usd_micros, u.estimated_usd_micros) is not null
+  group by r.task_id, u.model)
+select coalesce(model, '(unknown)') as "Model",
+       round(avg(micros) / 1e6, 2) as "Cost per task (USD)"
+from per_task
+group by model
+order by 2 desc
+limit 15""",
     ),
     (
         "table",
