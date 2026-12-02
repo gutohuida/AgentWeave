@@ -128,7 +128,8 @@
       "session_nano_aiu_total": null,
       "session_premium_requests_total": null,
       "session_totals": null,
-      "credit_session_new": null
+      "credit_session_new": null,
+      "api_key_source": null
     },
     "session_id": "39ad524c-b7f7-4ae6-a480-2c57ee1180e2"
   },
@@ -202,7 +203,8 @@
         "cache_write_tokens": 0,
         "reasoning_tokens": 0
       },
-      "credit_session_new": null
+      "credit_session_new": null,
+      "api_key_source": null
     },
     "session_id": "sess-usage"
   },
@@ -326,7 +328,8 @@
       "session_nano_aiu_total": null,
       "session_premium_requests_total": null,
       "session_totals": null,
-      "credit_session_new": null
+      "credit_session_new": null,
+      "api_key_source": null
     },
     "session_id": null
   },
