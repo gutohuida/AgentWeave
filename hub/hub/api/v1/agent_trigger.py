@@ -5718,6 +5718,11 @@ async def _execute_rpc_run(
                     run.error = binding_conflict
                 elif outcome.error:
                     run.error = run_secrets.scrub(run_id, outcome.error)
+                # The CLI version the transport read before the turn (the SDK's version gate,
+                # FR-3); an outcome without one (Codex, ACP) leaves the column as it was.
+                outcome_version = getattr(outcome, "runner_version", None)
+                if isinstance(outcome_version, str) and outcome_version:
+                    run.runner_version = outcome_version[:64]
                 run.ended_at = datetime.now(timezone.utc)
                 # NULL when the turn changed nothing — see `_execute_run`.
                 run.snapshot_commit_sha = snapshot_sha
