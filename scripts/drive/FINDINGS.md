@@ -42243,3 +42243,13 @@ Two defects. (1) `GeneralSettings.tsx:589-592` shows the list joined with `", "`
 **Tier:** 1
 
 1.0.118's `copilot help config` says it: `defaultPermissionMode` `"manual"` means "write and command requests are prompted; read-only requests are auto-approved", and it classes `echo` and `Start-Sleep` as read-only. The Hub's Ask me posture promises the operator decides each action, and its judge is never asked about these. It is not the SDK's doing: ACP gets it too as soon as the CLI is updated, and the SDK acceptance drive needs the CLI updated. Two consequences now: the drive's step "(1) runs a shell command the posture sends to the operator" must use a command Copilot treats as a write (`New-Item`, `Set-Content`), or it will see no card; and the operator should decide whether Ask me may accept Copilot's read-only class or whether the Hub must find a setting that makes every request reach it (none was found in 1.0.118's help or the SDK 2.0.5 session options).
+
+## F1220 — `test_hook_rejection_waits_without_retry` failed on CI with three pushes where it expects one
+
+**Status:** open
+**Source:** found by CI: build-d9fb3d24075a's PR #27 at 34bd05c, run 46759744628, `hub-test-shard (4)` (job 143044879039), gw3. `tests/test_main_sync_landing.py:365` asserts one push, but the network log held three identical `git push --force-with-lease=refs/heads/main:...` calls (the first push, then one per `_timed_tick`). Re-running the failed jobs on the same commit passed (job 143052146886), and the test passed 3/3 locally. The branch (the Copilot SDK transport) does not touch `main_sync.py`, `landing_queue.py` or the test. master's CI was green.
+**Theme:** Tests (flaky)
+**Ready:** no (needs a repro)
+**Tier:** 0
+
+The timed sync retries a push only when its landing reads `unreachable`, `credentials` or `remote_keeps_moving` (`landing_queue.PUSH_RETRIED`). The extra pushes therefore mean the hook's refusal was not classified `rejected` on that run. `main_sync.classify` (`hub/hub/main_sync.py:228`) checks git's words for `timed out` / `connection reset` / `unable to access` before it falls back to `rejected`. A loaded runner whose push stderr carried one of those words (or lost the hook's line) would read `unreachable` and be retried. To confirm: log the stderr `classify` was given when the landing's reason is not `rejected`, and run the file under `-n 4` in a loop.
