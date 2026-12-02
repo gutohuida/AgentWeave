@@ -17,6 +17,7 @@ from typing import Any, Dict, Optional
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from . import spend as spend_module
 from . import work_tally
 from .db.models import EventLog, Message, RunDivergence, Task, TaskIntegration
 
@@ -99,6 +100,8 @@ async def ledger(session: AsyncSession, project_id: str) -> Dict[str, Any]:
         "total_tokens": project_row["tokens"] or 0,
         "worker_usd": _usd(whole["workers"]["cost_micros"]["total"]) or 0.0,
         "unpriced": project_row["unpriced"],
+        # The project's `spend` object (spend-units D4): turns and worker calls, by harness.
+        "spend": project_row["spend"],
         "by_day": work_tally.spend_by_day(whole),
         "by_agent": sorted(
             (
@@ -108,6 +111,7 @@ async def ledger(session: AsyncSession, project_id: str) -> Dict[str, Any]:
                     "tokens": group["row"]["tokens"] or 0,
                     "turns": group["row"]["turns"],
                     "unpriced": group["row"]["unpriced"],
+                    "spend": group["row"]["spend"],
                 }
                 for group in whole["groups"]["agent"]
                 if group["key"] is not None and group["row"]["turns"]
@@ -122,6 +126,7 @@ async def ledger(session: AsyncSession, project_id: str) -> Dict[str, Any]:
                     "usd": _usd(figures.get("usd")),
                     "tokens": figures.get("tokens", 0),
                     "turns": figures.get("turns", 0),
+                    "spend": spend_module.Spend.from_flat(figures).view(),
                 }
                 for task_id, figures in whole["spend"]["by_task"].items()
             ),

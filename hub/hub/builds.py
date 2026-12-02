@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import spec_rigor
 from .db.models import AIJob, Build, InboundQueueEntry, Loop, Run, SpecDocument, Task, TurnUsage
+from .spend import Spend, grouped_columns
 from .sse import defer_broadcast
 from .task_transitions import CLAIMABLE_STATUSES, TERMINAL_STATUSES
 from .utils import short_id
@@ -390,7 +391,8 @@ async def project_rows(
     for build in builds:
         pair = loops.get(build.loop_id or "")
         asked = questions.get(build.id, [])
-        spent, unpriced = spent_by[build.id]
+        tally = spent_by[build.id]
+        spent, unpriced = tally.usd_micros or 0, tally.unpriced_turns
         progress = counts.get(build.id, {"total": 0, "done": 0, "landing": 0})
         rows.append(
             {
@@ -421,6 +423,7 @@ async def project_rows(
                 "landings": on_the_way.get(build.id, []),
                 "spent_usd": usd(spent),
                 "unpriced_turns": unpriced,
+                "spend": tally.view(),
                 "stop_reason": build.stop_reason,
                 "created_at": _iso(build.created_at),
                 "stopped_at": _iso(build.stopped_at),
@@ -568,16 +571,25 @@ async def build_of_task(session: AsyncSession, task: Task) -> Optional[Build]:
 
 
 async def spend(session: AsyncSession, build: Build) -> Tuple[int, int]:
-    """`(micros, unpriced)`: the API-equivalent cost of the build's runs, and how many of its turns
-    carry no figure (counted as zero, design D7). Runs bound to the build's tasks, and runs in the
-    lead's build conversation."""
+    """`(micros, unpriced)`: what the build's runs cost, reported plus estimated (D6 of
+    `spend-shown-in-each-harness-s-own-unit-with-a-dollar-estimate`), and how many of its turns
+    carry neither figure (counted as zero). Runs bound to the build's tasks, and runs in the lead's
+    build conversation. `spend_of` is the whole `spend` object."""
+    tally = await spend_of(session, build)
+    return tally.usd_micros or 0, tally.unpriced_turns
+
+
+async def spend_of(session: AsyncSession, build: Build) -> Spend:
+    """The build's spend by harness (`spend.Spend`), as `spend` sums it."""
     return (await spends(session, [build]))[build.id]
 
 
-async def spends(session: AsyncSession, builds: List[Build]) -> Dict[str, Tuple[int, int]]:
-    """`{build id: (micros, unpriced)}` for every build in *builds*, from two grouped reads however
-    many builds there are (`spend`'s figures, batched)."""
-    result: Dict[str, Tuple[int, int]] = {b.id: (0, 0) for b in builds}
+async def spends(session: AsyncSession, builds: List[Build]) -> Dict[str, Spend]:
+    """`{build id: Spend}` for every build in *builds*, from two grouped reads however many builds
+    there are (`spend`'s figures, batched)."""
+    from sqlalchemy import or_
+
+    result: Dict[str, Spend] = {b.id: Spend() for b in builds}
     if not builds:
         return result
     task_owner = dict(
@@ -595,28 +607,37 @@ async def spends(session: AsyncSession, builds: List[Build]) -> Dict[str, Tuple[
         where.append(Run.conversation_id.in_(list(lead_owner)))
     if not where:
         return result
-    from sqlalchemy import or_
-
-    totals: Dict[str, List[int]] = {b.id: [0, 0] for b in builds}
-    for task_id, conversation_id, micros, unpriced in (
+    for row in (
         await session.execute(
             select(
-                Run.task_id,
-                Run.conversation_id,
-                func.coalesce(func.sum(TurnUsage.api_equivalent_usd_micros), 0),
-                func.count(TurnUsage.id) - func.count(TurnUsage.api_equivalent_usd_micros),
+                *grouped_columns(TurnUsage),
+                Run.task_id.label("task_id"),
+                Run.conversation_id.label("conversation_id"),
             )
             .select_from(TurnUsage)
             .join(Run, Run.id == TurnUsage.run_id)
             .where(Run.project_id.in_({b.project_id for b in builds}), or_(*where))
-            .group_by(Run.task_id, Run.conversation_id)
+            .group_by(TurnUsage.runner, Run.task_id, Run.conversation_id)
         )
     ).all():
-        owners = {task_owner.get(task_id), lead_owner.get(conversation_id)} - {None}
+        owners = {task_owner.get(row.task_id), lead_owner.get(row.conversation_id)} - {None}
         for owner in owners:
-            totals[owner][0] += int(micros or 0)
-            totals[owner][1] += int(unpriced or 0)
-    return {build_id: (pair[0], pair[1]) for build_id, pair in totals.items()}
+            result[owner].add_group(row)
+    return result
+
+
+def cap_stop_reason(tally: Spend, cap_micros: int) -> str:
+    """D6's wording: the spend, how much of it is estimated, and the unpriced turns counted as $0."""
+    spent = tally.usd_micros or 0
+    estimated = tally.estimated_micros
+    mark = "≈" if tally.approximate else ""
+    text = f"the build has spent {mark}${spent / MICROS:.2f}"
+    if estimated:
+        text += f" (≈${estimated / MICROS:.2f} of it estimated)"
+    text += f" of its ${cap_micros / MICROS:.2f} cap; raise the cap to resume"
+    if tally.unpriced_turns:
+        text += f" ({tally.unpriced_turns} unpriced turns counted as $0)"
+    return text
 
 
 def _iso(value: Optional[datetime]) -> Optional[str]:
@@ -631,7 +652,8 @@ async def view(session: AsyncSession, build: Build) -> Dict[str, Any]:
     """The build as the document read and the app show it."""
     from .build_caught import caught_during
 
-    spent, unpriced = await spend(session, build)
+    tally = await spend_of(session, build)
+    spent, unpriced = tally.usd_micros or 0, tally.unpriced_turns
     people = await people_of(session, build)
     caught = await caught_during(session, build)
     verdict = await may_hand_out(session, build) if build.state == FINISHED else None
@@ -656,6 +678,7 @@ async def view(session: AsyncSession, build: Build) -> Dict[str, Any]:
         "budget_cap_usd": usd(build.budget_cap_usd_micros),
         "spent_usd": usd(spent),
         "unpriced_turns": unpriced,
+        "spend": tally.view(),
         "window_start": _iso(build.window_start),
         "window_end": _iso(build.window_end),
         "landing": build.landing,
@@ -1488,15 +1511,11 @@ async def may_hand_out(
             stop_reason=f"the build's window closed at {end.isoformat()}; extend it to resume",
         )
     if build.budget_cap_usd_micros is not None:
-        spent, unpriced = await spend(session, build)
-        if spent >= build.budget_cap_usd_micros:
-            unpriced_note = f" ({unpriced} unpriced turns counted as $0)" if unpriced else ""
+        tally = await spend_of(session, build)
+        if (tally.usd_micros or 0) >= build.budget_cap_usd_micros:
             return HandOut(
                 allowed=False,
-                stop_reason=(
-                    f"the build has spent ${spent / MICROS:.2f} of its ${usd(build.budget_cap_usd_micros):.2f} "
-                    f"cap{unpriced_note}; raise the cap to resume"
-                ),
+                stop_reason=cap_stop_reason(tally, build.budget_cap_usd_micros),
             )
     return HandOut(allowed=True)
 
@@ -1753,7 +1772,9 @@ async def compose_brief(session: AsyncSession, build: Build, title: str) -> str:
     free = set(await _agents_that_are_free(session, build.project_id))
     builders = list(build.builders or [])
     reviewers = list(build.reviewers or [])
-    spent, unpriced = await spend(session, build)
+    tally = await spend_of(session, build)
+    spent, unpriced = tally.usd_micros or 0, tally.unpriced_turns
+    estimated = tally.estimated_micros
     cap = usd(build.budget_cap_usd_micros)
     lines = [
         f'You lead the build {build.id} of "{title}", at level {build.level}.',
@@ -1787,7 +1808,8 @@ async def compose_brief(session: AsyncSession, build: Build, title: str) -> str:
         f"Builders: {', '.join(builders) or 'any agent'}; free now: "
         f"{', '.join(name for name in pool if name in free) or 'none'}.",
         f"Reviewers: {', '.join(reviewers) or 'any agent but the builder'}.",
-        f"Spend: ${spent / MICROS:.2f}"
+        f"Spend: {'≈' if tally.approximate else ''}${spent / MICROS:.2f}"
+        + (f" (≈${estimated / MICROS:.2f} of it estimated)" if estimated else "")
         + (f" of ${cap:.2f}" if cap is not None else " (no cap)")
         + (f", {unpriced} unpriced turns" if unpriced else "")
         + ".",

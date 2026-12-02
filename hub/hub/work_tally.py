@@ -26,6 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from . import spend as spend_module
 from .db.models import (
     Agent,
     Build,
@@ -110,6 +111,8 @@ class _Acc:
             "tokens": g("tokens"),
             "ai_nano_aiu": g("aiu"),
             "premium_requests": g("premium"),
+            # The row's `spend` object (spend-units D4), from its flattened figures.
+            "spend": spend_module.Spend.from_flat(self.v).view(),
             "wall": {p: g(f"wall.{p}", 0) for p in (*WALL_PARTS, "total")},
             "checks": {
                 "runs": g("checks.runs", 0),
@@ -394,6 +397,13 @@ async def tally(
             TurnUsage.ai_nano_aiu,
             TurnUsage.premium_requests,
             TurnUsage.observed_at,
+            TurnUsage.runner,
+            TurnUsage.estimated_usd_micros,
+            TurnUsage.billing,
+            TurnUsage.input_tokens,
+            TurnUsage.cache_read_tokens,
+            TurnUsage.output_tokens,
+            TurnUsage.reasoning_tokens,
             where=usage_where,
         )
     }
@@ -501,8 +511,13 @@ async def tally(
             values["turns"] = 1
             cost = usage.api_equivalent_usd_micros
             if cost is None:
-                # A run that reported Copilot credits is priced in that unit, not unpriced.
-                if usage.ai_nano_aiu is None and usage.premium_requests is None:
+                # A run that reported Copilot credits is priced in that unit, and one with an
+                # estimate is priced by it (spend-units FR-5): neither is unpriced.
+                if (
+                    usage.ai_nano_aiu is None
+                    and usage.premium_requests is None
+                    and usage.estimated_usd_micros is None
+                ):
                     values["unpriced"] = 1
             else:
                 values["cost.total"] = cost
@@ -511,12 +526,18 @@ async def tally(
                 values["tokens"] = usage.total_tokens
             values["aiu"] = usage.ai_nano_aiu
             values["premium"] = usage.premium_requests
+            turn_spend = spend_module.Spend().add_usage(usage).flat()
+            values.update(turn_spend)
         book.book(values, scope, run.agent, model)
         if scope[1] is not None:
             build_runs.setdefault(scope[1], []).append(run.id)
         if usage is not None:
             day = usage.observed_at.date().isoformat() if usage.observed_at else "unknown"
-            spend = {"usd": usage.api_equivalent_usd_micros, "tokens": usage.total_tokens}
+            spend = {
+                "usd": usage.api_equivalent_usd_micros,
+                "tokens": usage.total_tokens,
+                **turn_spend,
+            }
             _spend(book.by_day, day, spend)
             if run.task_id:
                 _spend(book.by_task, run.task_id, spend, turn=True)
@@ -736,20 +757,23 @@ async def tally(
         []
         if focus is not None
         else (
-            await session.execute(
-                select(
-                    WorkerInvocation.created_at,
-                    WorkerInvocation.cost_usd_micros,
-                    WorkerInvocation.total_tokens,
-                ).where(WorkerInvocation.project_id == project_id)
+            (
+                await session.execute(
+                    select(WorkerInvocation).where(WorkerInvocation.project_id == project_id)
+                )
             )
-        ).all()
+            .scalars()
+            .all()
+        )
     )
-    for created_at, cost, tokens in worker_rows:
+    for call in worker_rows:
+        created_at, cost, tokens = call.created_at, call.cost_usd_micros, call.total_tokens
         if since is not None and (created_at is None or _aware(created_at) < since):
             continue
+        call_spend = spend_module.Spend().add_invocation(call).flat()
+        workers_acc.add_all(call_spend)
         day = created_at.date().isoformat() if created_at else "unknown"
-        _spend(book.by_day, day, {"usd": cost, "tokens": tokens}, worker_usd=cost)
+        _spend(book.by_day, day, {"usd": cost, "tokens": tokens, **call_spend}, worker_usd=cost)
     project = _Acc().merge(book.total).merge(workers_acc)
 
     # ------------------------------------------------------------------------------------------
@@ -865,6 +889,7 @@ def _spend(
     acc.add("usd", figures.get("usd"))
     acc.add("tokens", figures.get("tokens"))
     acc.add("worker_usd", worker_usd)
+    acc.add_all({k: v for k, v in figures.items() if k.startswith(spend_module.FLAT_PREFIX)})
     if turn:
         acc.add("turns", 1)
 
@@ -1023,6 +1048,7 @@ def spend_by_day(whole: Dict[str, Any]) -> List[Dict[str, Any]]:
             "usd": _usd(figures.get("usd")),
             "worker_usd": _usd(figures.get("worker_usd")) or 0.0,
             "tokens": figures.get("tokens", 0),
+            "spend": spend_module.Spend.from_flat(figures).view(),
         }
         for day, figures in whole["spend"]["by_day"].items()
     ]
