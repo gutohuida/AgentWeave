@@ -51,6 +51,7 @@ from .terminal import agent_router as terminal_agent_router
 from .terminal import router as terminal_router
 from .thread import router as thread_router
 from .traces import router as traces_router
+from .usage_windows import router as usage_windows_router
 from .vault import router as vault_router
 from .workspace import router as workspace_router
 from .worktrees import router as worktrees_router
@@ -66,6 +67,7 @@ v1_router.include_router(hub_settings_router)
 v1_router.include_router(instance_conversations_router)
 v1_router.include_router(instance_builds_router)
 v1_router.include_router(instance_work_router)
+v1_router.include_router(usage_windows_router)
 
 project_resources_router = APIRouter(prefix="/projects/{project_id}")
 project_resources_router.include_router(accounting_router)

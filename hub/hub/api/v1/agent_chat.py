@@ -58,6 +58,7 @@ from ...runner_provider import has_provider
 from ...schemas.agents import RunFacts, fit_run_error
 from ...schemas.common import RequestModel
 from ...sse import sse_manager
+from ...usage_windows import claude_billing_by_conversation
 from ...worker import model_is_declared
 
 router = APIRouter(prefix="/agent", tags=["agent-chat"])
@@ -168,6 +169,10 @@ class ConversationResponse(BaseModel):
     # (`a-profile-runs-each-task-on-a-runner-and-model-chosen-from-its-pool`, FR-9): a started chat
     # chooses only among its pool's entries on that CLI, and the composer greys out the rest.
     started_cli: Optional[str] = None
+    # How this conversation's latest Claude turn was billed: "subscription", "api_key", "overage",
+    # or null when it has no Claude turn or none recorded it (spend-units). The context gauge
+    # shows usage-window bars only for subscription and overage.
+    claude_billing: Optional[str] = None
     # The task this thread is about, if it is about one. Every turn here binds to it and is checked
     # at its end — which is what the composer has to be able to show, and what the operator has to
     # be able to let go of.
@@ -446,6 +451,7 @@ async def _to_response(
     )
     runners = await _runners_by_agent(session, conversations)
     started = await _started_clis(session, conversation_ids)
+    billing = await claude_billing_by_conversation(session, conversation_ids)
     responses = []
     for row in conversations:
         response = ConversationResponse.model_validate(row, from_attributes=True)
@@ -454,6 +460,7 @@ async def _to_response(
         response.loop = loops.get(row.id)
         response.context_usage = context.get(row.id)
         response.started_cli = started.get(row.id)
+        response.claude_billing = billing.get(row.id)
         response.operator_thread = row.id in operator_threads
         response.last_activity_at = activity.get(row.id)
         responses.append(response)
