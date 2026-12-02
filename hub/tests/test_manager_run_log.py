@@ -107,7 +107,10 @@ async def test_log_by_job(app, auth_headers) -> None:
         "mrun-check0",
     ]
     assert narrowed["has_more"] is False
-    assert narrowed["totals"][manager.SPEC_VAULT_CHECK] == {
+    totals = dict(narrowed["totals"][manager.SPEC_VAULT_CHECK])
+    # The job's `spend` object (spend-units D4) beside the reported dollars it always had.
+    assert totals.pop("spend")["usd_micros"] == 175
+    assert totals == {
         "runs": 3,
         "failed": 1,
         "cost_usd_micros": 175,
@@ -260,7 +263,10 @@ async def test_mender_in_log(app, auth_headers) -> None:
     assert run["duration_ms"] == 90_000 and run["outcome"] == "answered"
     assert run["usage"]["cost_usd_micros"] == 100_000 and run["no_cost_reason"] is None
     assert run["conversation_id"] == "conv-mending"
-    assert log["totals"][stalls.MENDER] == {"runs": 1, "failed": 0, "cost_usd_micros": 100_000}
+    totals = dict(log["totals"][stalls.MENDER])
+    assert totals.pop("spend")["usd_micros"] == 100_000
+    assert run["spend"]["usd_micros"] == 100_000
+    assert totals == {"runs": 1, "failed": 0, "cost_usd_micros": 100_000}
     assert (await app.get(f"{RUNS}/run-mending", headers=auth_headers)).status_code == 200
 
 

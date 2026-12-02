@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import builds as builds_module
 from . import spec_reading
+from . import spend as spend_module
 from . import stalls as stalls_module
 from .db.models import (
     Conversation,
@@ -721,18 +722,33 @@ async def running(session: AsyncSession, project_id: str) -> List[Dict[str, Any]
 def _cost_columns() -> Tuple[Any, ...]:
     measured = TurnUsage.status == "measured"
     return (
-        func.sum(TurnUsage.api_equivalent_usd_micros),
-        func.sum(case((measured, TurnUsage.total_tokens), else_=None)),
-        func.sum(TurnUsage.premium_requests),
+        func.sum(TurnUsage.api_equivalent_usd_micros).label("cost_reported"),
+        func.sum(case((measured, TurnUsage.total_tokens), else_=None)).label("cost_tokens"),
+        func.sum(TurnUsage.premium_requests).label("cost_premium"),
+        *spend_module.grouped_columns(TurnUsage),
     )
 
 
-def _cost(row: Optional[Tuple[Any, Any, Any]]) -> Dict[str, Any]:
-    micros, tokens, credits = row or (None, None, None)
+def _cost(rows: Optional[List[Any]]) -> Dict[str, Any]:
+    """An item's cost from its rows of `_cost_columns` (one per runner). `usd` is the reported
+    dollars as before; `premium_requests` is Copilot's request count, which the Overview once
+    labelled credits (FR-11); `spend` carries AI credits and the estimates."""
+    rows = rows or []
+    tally = spend_module.Spend()
+    micros = tokens = premium = None
+    for row in rows:
+        tally.add_group(row)
+        if row.cost_reported is not None:
+            micros = (micros or 0) + row.cost_reported
+        if row.cost_tokens is not None:
+            tokens = (tokens or 0) + row.cost_tokens
+        if row.cost_premium is not None:
+            premium = (premium or 0) + row.cost_premium
     return {
         "usd": round(micros / builds_module.MICROS, 4) if micros is not None else None,
         "tokens": int(tokens) if tokens is not None else None,
-        "credits": float(credits) if credits is not None else None,
+        "premium_requests": float(premium) if premium is not None else None,
+        "spend": tally.view(),
     }
 
 
@@ -805,26 +821,26 @@ async def finished(
 
     task_ids = {i["task_id"] for i in chosen if i["task_id"] and not i["run_id"]}
     run_ids = {i["run_id"] for i in chosen if i["run_id"]}
-    by_task: Dict[str, Dict[str, Any]] = {}
-    by_run: Dict[str, Dict[str, Any]] = {}
+    by_task: Dict[str, List[Any]] = {}
+    by_run: Dict[str, List[Any]] = {}
     if task_ids:
-        for task_id, *figures in await session.execute(
-            select(Run.task_id, *_cost_columns())
+        for row in await session.execute(
+            select(Run.task_id.label("owner"), *_cost_columns())
             .join(Run, Run.id == TurnUsage.run_id)
             .where(TurnUsage.project_id == project_id, Run.task_id.in_(task_ids))
-            .group_by(Run.task_id)
+            .group_by(Run.task_id, TurnUsage.runner)
         ):
-            by_task[task_id] = _cost(tuple(figures))  # type: ignore[arg-type]
+            by_task.setdefault(row.owner, []).append(row)
     if run_ids:
-        for run_id, *figures in await session.execute(
-            select(TurnUsage.run_id, *_cost_columns())
+        for row in await session.execute(
+            select(TurnUsage.run_id.label("owner"), *_cost_columns())
             .where(TurnUsage.project_id == project_id, TurnUsage.run_id.in_(run_ids))
-            .group_by(TurnUsage.run_id)
+            .group_by(TurnUsage.run_id, TurnUsage.runner)
         ):
-            by_run[run_id] = _cost(tuple(figures))  # type: ignore[arg-type]
+            by_run.setdefault(row.owner, []).append(row)
     for item in chosen:
         figures = by_run.get(item["run_id"]) if item["run_id"] else by_task.get(item["task_id"])
-        item.update(figures or _cost(None))
+        item.update(_cost(figures))
     return chosen
 
 
@@ -847,8 +863,9 @@ async def spend(
     session: AsyncSession, project: Optional[Project], *, day_start: datetime, days: int
 ) -> Dict[str, Any]:
     """Spend per local day, oldest first, in three units (FR-5, D6): `usd` null where no turn that
-    day was priced, `credits` (Copilot's premium requests) null where none reported one, `tokens`
-    the measured turns' tokens, and `unpriced_turns` the turns with neither a price nor credits --
+    day was priced, `premium_requests` (Copilot's, once mislabelled credits: FR-11) null where none
+    reported one, `tokens` the measured turns' tokens, `spend` the day's `spend` object (AI credits
+    and estimates included), and `unpriced_turns` the turns with neither a price nor credits --
     a day with only those is unknown, never $0. With a token budget, its limit and what is used."""
     from . import usage_accounting
 
@@ -863,22 +880,25 @@ async def spend(
             "tokens": 0,
             "_credits": None,
             "unpriced_turns": 0,
+            "_spend": spend_module.Spend(),
         }
         for i in range(days)
     ]
-    for observed_at, micros, status, tokens, credits in await session.execute(
-        select(
-            TurnUsage.observed_at,
-            TurnUsage.api_equivalent_usd_micros,
-            TurnUsage.status,
-            TurnUsage.total_tokens,
-            TurnUsage.premium_requests,
-        ).where(
-            TurnUsage.project_id == project.id,
-            TurnUsage.observed_at >= _utc(first),
-            TurnUsage.observed_at < _utc(end),
+    for usage in (
+        await session.execute(
+            select(TurnUsage).where(
+                TurnUsage.project_id == project.id,
+                TurnUsage.observed_at >= _utc(first),
+                TurnUsage.observed_at < _utc(end),
+            )
         )
-    ):
+    ).scalars():
+        observed_at, micros, status = (
+            usage.observed_at,
+            usage.api_equivalent_usd_micros,
+            usage.status,
+        )
+        tokens, credits = usage.total_tokens, usage.premium_requests
         at = _aware(observed_at)
         if at is None:
             continue
@@ -886,21 +906,23 @@ async def spend(
         if not 0 <= index < days:
             continue
         bucket = buckets[index]
+        bucket["_spend"].add_usage(usage)
         if micros is not None:
             bucket["_usd"] = (bucket["_usd"] or 0) + micros
         if credits is not None:
             bucket["_credits"] = (bucket["_credits"] or 0.0) + credits
         if status == "measured" and tokens is not None:
             bucket["tokens"] += tokens
-        if micros is None and credits is None:
+        if micros is None and credits is None and usage.estimated_usd_micros is None:
             bucket["unpriced_turns"] += 1
     out_days = [
         {
             "day": b["day"],
             "usd": round(b["_usd"] / builds_module.MICROS, 4) if b["_usd"] is not None else None,
             "tokens": b["tokens"],
-            "credits": round(b["_credits"], 4) if b["_credits"] is not None else None,
+            "premium_requests": (round(b["_credits"], 4) if b["_credits"] is not None else None),
             "unpriced_turns": b["unpriced_turns"],
+            "spend": b["_spend"].view(),
         }
         for b in buckets
     ]
