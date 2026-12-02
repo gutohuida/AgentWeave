@@ -2287,7 +2287,9 @@ def _precedence_rule_lines(ask_user: str) -> List[str]:
         "",
         "When the operator's record and the code disagree, follow the record and continue. Call "
         f"`{ask_user}` with `blocking=False`, naming both sides (what the record says and what the "
-        "code does), so the operator sees the conflict afterwards. Do not block or wait on your "
+        "code does), so the operator sees the conflict afterwards. Pass `blocking=False` "
+        "explicitly: the tool blocks by default, and a conflict you have already resolved by "
+        "following the record needs no answer before you finish. Do not block or wait on your "
         "task for the answer.",
         "",
     ]

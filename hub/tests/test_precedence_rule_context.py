@@ -114,6 +114,7 @@ async def test_rule_says_flag_and_continue(app, auth_headers, add_agent):
         assert "follow the record and continue" in context, runner
         assert f"Call {tool} with `blocking=False`" in context, runner
         assert "naming both sides" in context, runner
+        assert "Pass `blocking=False` explicitly: the tool blocks by default" in context, runner
         assert "Do not block or wait on your task" in context, runner
 
 
