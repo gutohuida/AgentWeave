@@ -9,7 +9,7 @@ commit; failing there too sends nothing back, no result there sends the latest t
 saying so.
 
 Real git against a local bare repository standing in for GitHub's remote, as slice 1's push tests
-do; the GitHub CLI is a fake (`pull_requests._run_gh`) that also answers the `gh api` reads of a
+do; the GitHub CLI is a fake (`pr_hosts.github._run_gh`) that also answers the `gh api` reads of a
 branch, its rules and one commit's check runs and status. The clock of the interval asks is the
 test's (`pull_requests._now`, `pull_requests._sleep`).
 """
@@ -28,6 +28,7 @@ import pytest
 from hub import landing_queue, pull_requests
 from hub.db.engine import async_session_factory
 from hub.db.models import Build, Task
+from hub.pr_hosts import github as github_host
 
 from .test_a_build_has_a_driver_a_level_and_its_people import (
     _tasks_by_key,
@@ -126,8 +127,8 @@ async def _ci_build(app, auth_headers, run_headers, bind_project_workspace, tmp_
         pr_ci_cutoff_minutes=30,
     )
     github = CIGitHub()
-    mp.setattr(pull_requests, "_run_gh", github)
-    mp.setattr(pull_requests, "github_repo", lambda root: "example/example")
+    mp.setattr(github_host, "_run_gh", github)
+    mp.setattr(github_host, "github_repo", lambda root, remote: "example/example")
     tasks = await _tasks_by_key()
     return repo, github, build_id, tasks
 
@@ -163,8 +164,8 @@ async def _push(repo, task, name, n):
 def _reading(monkeypatch, required, runs):
     github = CIGitHub()
     github.required, github.runs = required, {"abc": runs}
-    monkeypatch.setattr(pull_requests, "_run_gh", github)
-    monkeypatch.setattr(pull_requests, "github_repo", lambda root: "example/example")
+    monkeypatch.setattr(github_host, "_run_gh", github)
+    monkeypatch.setattr(github_host, "github_repo", lambda root, remote: "example/example")
     return github
 
 
@@ -203,7 +204,7 @@ def test_every_page_of_check_runs_is_read(monkeypatch):
     calls = []
 
     def answer(root, args):
-        pull_requests.check_gh_call(args)
+        github_host.check_gh_call(args)
         calls.append(args[1])
         path = args[1]
         if "/branches/" in path:
@@ -214,8 +215,8 @@ def test_every_page_of_check_runs_is_read(monkeypatch):
             return CIGitHub._json({"total_count": len(runs), "check_runs": rows})
         return CIGitHub._json({"total_count": 0, "statuses": []})
 
-    monkeypatch.setattr(pull_requests, "_run_gh", answer)
-    monkeypatch.setattr(pull_requests, "github_repo", lambda root: "example/example")
+    monkeypatch.setattr(github_host, "_run_gh", answer)
+    monkeypatch.setattr(github_host, "github_repo", lambda root, remote: "example/example")
 
     read = pull_requests.read_ci(Path("."), "main", "abc", [CHECK])
 
@@ -277,9 +278,9 @@ def test_with_neither_the_read_names_both_and_decides_nothing(monkeypatch):
 
 
 def test_the_commit_reads_are_allowed_and_nothing_else_is():
-    pull_requests.check_gh_call(["api", "repos/o/r/commits/abc123/check-runs?per_page=100"])
-    pull_requests.check_gh_call(["api", "repos/o/r/commits/main/status?per_page=100"])
-    pull_requests.check_gh_call(["api", "repos/o/r/commits/abc/check-runs?per_page=100&page=2"])
+    github_host.check_gh_call(["api", "repos/o/r/commits/abc123/check-runs?per_page=100"])
+    github_host.check_gh_call(["api", "repos/o/r/commits/main/status?per_page=100"])
+    github_host.check_gh_call(["api", "repos/o/r/commits/abc/check-runs?per_page=100&page=2"])
     for refused in (
         ["api", "repos/o/r/commits/abc/check-runs"],
         ["api", "repos/o/r/commits/abc/check-runs?per_page=100", "-X", "POST"],
@@ -288,8 +289,8 @@ def test_the_commit_reads_are_allowed_and_nothing_else_is():
         ["api", "repos/o/r/commits/abc/check-runs?per_page=100&page=0"],
         ["api", "repos/o/r/commits/abc/check-runs?per_page=100&page=2&filter=all"],
     ):
-        with pytest.raises(pull_requests.RefusedGitHubCallError):
-            pull_requests.check_gh_call(refused)
+        with pytest.raises(github_host.RefusedGitHubCallError):
+            github_host.check_gh_call(refused)
 
 
 # --- ac-head (FR-4) ------------------------------------------------------------------------------

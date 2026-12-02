@@ -542,6 +542,24 @@ function PullRequestRows({ settings, onChange }: RowsProps) {
           }
         />
         <SettingsRow
+          label="Pull-request host"
+          description="Where this project's pull requests are opened. Auto reads the remote's address and picks the host that recognises it; GitHub opens them on GitHub whatever the remote's address looks like, for a GitHub Enterprise or a remote reached by an ssh alias. It cannot change while a pull request build is open."
+          changed={(settings.pr_host ?? 'auto') !== PROJECT_DEFAULTS.pr_host}
+          origin={{ kind: 'changed', other: 'Auto' }}
+          onReset={() => onChange({ pr_host: 'auto' }, 'Pull-request host: Auto')}
+          control={
+            <MenuSelect
+              label="Pull-request host"
+              value={settings.pr_host ?? 'auto'}
+              onChange={(v) => onChange({ pr_host: v }, `Pull-request host: ${v === 'github' ? 'GitHub' : 'Auto'}`)}
+              options={[
+                { value: 'auto', label: 'Auto', detail: 'Pick the host that recognises the remote.' },
+                { value: 'github', label: 'GitHub', detail: 'Always GitHub, at the hostname the remote really reaches.' },
+              ]}
+            />
+          }
+        />
+        <SettingsRow
           label="Keep main in sync with the remote"
           description="The Hub fetches the remote's main, brings its commits in, and pushes yours, so the two stay one main. When both have moved it merges them if that is clean; otherwise it changes nothing and shows the split. It never force-pushes. Follows pull request landing until you set it here."
           changed={(settings.main_sync ?? false) !== PROJECT_DEFAULTS.main_sync}

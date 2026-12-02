@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
-from hub import main_sync, main_watch, project_checks, pull_requests, traces, worktrees
+from hub import main_sync, main_watch, pr_hosts, project_checks, traces, worktrees
 from hub.db.engine import async_session_factory
 from hub.db.models import Project, TaskCheckRun
 
@@ -226,9 +226,10 @@ async def test_both_moved_conflict_shown(app, auth_headers, bind_project_workspa
     assert shown["conflicting_files"] == ["README.md"]
     assert (shown["local_only"], shown["remote_only"]) == (1, 1)
     assert "README.md" in shown["reason"]
-    # The old name answers the same body.
-    alias = (await app.get(f"{PROJECT}/main/github", headers=auth_headers)).json()["main"]
-    assert alias["state"] == "split" and alias["conflicting_files"] == ["README.md"]
+    # The body carries no host-named key, and the old names answer 404.
+    assert "github" not in shown
+    assert (await app.get(f"{PROJECT}/main/github", headers=auth_headers)).status_code == 404
+    assert (await app.post(f"{PROJECT}/main/update", headers=auth_headers)).status_code == 404
     # A later look on the same tips keeps the verdict.
     await _timed_tick()
     again = (await app.get(f"{PROJECT}/main/sync", headers=auth_headers)).json()["sync"]
@@ -294,8 +295,7 @@ async def test_dirty_checkout_not_moved(app, auth_headers, bind_project_workspac
     for body in (synced, shown):
         assert body["state"] == "behind" and body["remote_tip"] == theirs
         assert "uncommitted" in body["reason"]
-    alias = (await app.get(f"{PROJECT}/main/github", headers=auth_headers)).json()["main"]
-    assert alias["behind"] is True and alias["can_update"] is False
+    assert shown["behind"] is True and shown["can_update"] is False
 
 
 # --- FR-12: no remote, or the sync off, is as before ---------------------------------------------
@@ -316,8 +316,6 @@ async def test_no_remote_no_sync(
 
     assert (checkout / "operator.py").is_file() and _tip(repo) == mine
     assert shown.json() == {"sync": None} and now.json() == {"sync": None}
-    assert (await app.get(f"{PROJECT}/main/github", headers=auth_headers)).json() == {"main": None}
-    assert (await app.post(f"{PROJECT}/main/update", headers=auth_headers)).status_code == 409
     assert net.calls == []
     async with async_session_factory() as db:
         from hub.db.models import MainSyncState
@@ -343,7 +341,7 @@ async def test_sync_default_follows_pr_landing(
     assert net.calls == [] and _remote(bare) == before
     assert (await app.get(f"{PROJECT}/main/sync", headers=auth_headers)).json() == {"sync": None}
 
-    monkeypatch.setattr(pull_requests, "readiness_problem", lambda root: None)
+    monkeypatch.setattr(pr_hosts, "readiness", lambda root, setting="auto": None)
 
     async def save(**body):
         saved = await app.put(f"{PROJECT}/settings", json=body, headers=auth_headers)
@@ -376,6 +374,29 @@ def test_a_refused_push_is_classified():
     assert main_sync.classify("! [remote rejected] main -> main (pre-receive hook declined)") == (
         "rejected"
     )
+    assert (
+        main_sync.classify(
+            "fatal: unable to access 'https://x/': The requested URL returned error: 403"
+        )
+        == "credentials"
+    )
+
+
+@pytest.mark.parametrize(
+    "sha", ["715b120f441c22eaa5e04ac177a848aed5e85a42", "a403b120f441c22eaa5e04ac177a848aed401e42"]
+)
+def test_a_hook_rejection_is_rejected_whatever_digits_its_sha_or_path_hold(sha):
+    """A `--porcelain` push echoes the pushed commit's sha, and the remote's path, in its refusal:
+    a sha or path that happens to hold `401` or `403` is not an HTTP status, so a server hook's
+    refusal stays `rejected` (waits for Sync now) rather than `credentials` (retried at every
+    timed sync). Seen as a flaky `test_hook_rejection_waits_without_retry` on CI, 2026-12-01."""
+    said = (
+        "remote: denied by the server policy\n"
+        "error: failed to push some refs to '/tmp/pytest-401/remote403/remote.git'\n"
+        "To /tmp/pytest-401/remote403/remote.git\n"
+        f"!\t{sha}:refs/heads/main\t[remote rejected] (pre-receive hook declined)\nDone"
+    )
+    assert main_sync.classify(said) == "rejected"
 
 
 @pytest.mark.asyncio
@@ -393,3 +414,21 @@ async def test_an_unreachable_remote_is_shown_and_moves_nothing(
     git(repo, "remote", "set-url", "origin", str(bare))
     await _timed_tick()
     assert _remote(bare) == mine
+
+
+# --- the-pull-request-host-is-one-interface FR-11: no host-named alias --------------------------
+
+
+@pytest.mark.asyncio
+async def test_host_named_aliases_are_gone(app, auth_headers):
+    assert (await app.get(f"{PROJECT}/main/github", headers=auth_headers)).status_code == 404
+    assert (await app.post(f"{PROJECT}/main/update", headers=auth_headers)).status_code == 404
+
+
+def test_pull_request_view_names_the_selected_host():
+    from hub import builds
+    from hub.db.models import Build
+
+    build = Build(landing=builds.LANDING_PULL_REQUEST)
+    assert builds.pull_request_view(build)["host"] == {"key": "github", "name": "GitHub"}
+    assert builds.pull_request_view(build, "github")["host"] == {"key": "github", "name": "GitHub"}

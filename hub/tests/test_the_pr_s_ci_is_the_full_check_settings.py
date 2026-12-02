@@ -21,6 +21,7 @@ import pytest
 from hub import pull_requests
 from hub.db.engine import async_session_factory
 from hub.db.models import Build, Project
+from hub.pr_hosts import github as github_host
 
 from .test_a_build_has_a_driver_a_level_and_its_people import (
     _approved,
@@ -78,7 +79,7 @@ def _fake_github(monkeypatch, answers):
             return subprocess.CompletedProcess(args, answer or 1, "", "HTTP 404: Not Found")
         return subprocess.CompletedProcess(args, 0, json.dumps(answer), "")
 
-    monkeypatch.setattr(pull_requests, "_run_gh", run)
+    monkeypatch.setattr(github_host, "_run_gh", run)
     return calls
 
 
@@ -222,7 +223,7 @@ def test_required_checks_are_read_from_the_branch_and_its_rules(tmp_path, monkey
     ],
 )
 def test_the_only_gh_api_calls_are_reads_of_a_branch_and_its_rules(call):
-    pull_requests.check_gh_call(call)
+    github_host.check_gh_call(call)
 
 
 @pytest.mark.parametrize(
@@ -241,8 +242,8 @@ def test_the_only_gh_api_calls_are_reads_of_a_branch_and_its_rules(call):
     ],
 )
 def test_any_other_gh_api_call_is_refused(call):
-    with pytest.raises(pull_requests.RefusedGitHubCallError):
-        pull_requests.check_gh_call(call)
+    with pytest.raises(github_host.RefusedGitHubCallError):
+        github_host.check_gh_call(call)
 
 
 @pytest.mark.asyncio

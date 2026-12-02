@@ -31,12 +31,12 @@ export function BuildStatusStrip({ build }: { build: SpecBuild }) {
   const capValue = Number(cap)
   const capValid = cap.trim() !== '' && Number.isFinite(capValue) && capValue > 0
   const busy = stop.isPending || update.isPending
-  const askGitHub = useCheckBuildPullRequest().mutate
+  const askHost = useCheckBuildPullRequest().mutate
   const pullRequestBuild = build.landing === 'pull_request' && build.state !== 'finished'
-  // The operator opening the build asks GitHub in the background; the answer arrives with the next read (FR-9).
+  // The operator opening the build asks the host in the background; the answer arrives with the next read (FR-9).
   useEffect(() => {
-    if (pullRequestBuild) askGitHub({ buildId: build.id, wait: false })
-  }, [pullRequestBuild, build.id, askGitHub])
+    if (pullRequestBuild) askHost({ buildId: build.id, wait: false })
+  }, [pullRequestBuild, build.id, askHost])
 
   const spend =
     build.budget_cap_usd != null
