@@ -8,6 +8,7 @@ import { accountingDisplayLabel, formatAiCredits } from '@/components/accounting
 import { formatCount, formatMoney, formatPercent, formatTokens, formatTokensExact } from '@/lib/format'
 import { CommittedInput } from './CommittedInput'
 import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend, type Spend } from '@/components/accounting/spend'
 
 /** Project settings → Budgets: what the project has used, and the one limit on it.
  *
@@ -48,6 +49,13 @@ function extras(line: { ai_nano_aiu?: number | null; premium_requests?: number |
   ]
     .filter(Boolean)
     .join(' · ')
+}
+
+/** A line whose spend figure already leads with its tokens (Codex alone), so the tokens column
+ *  beside it would repeat them. */
+function leadsWithTokens(spend: Spend | null | undefined): boolean {
+  const view = presentSpend(spend)
+  return view?.rows.length === 1 && view.rows[0]!.runner === 'codex'
 }
 
 function workerTokens(line: WorkerUsageLine): number {
@@ -95,7 +103,7 @@ export function BudgetsSettings({
           <div className="aw-usage-tile">
             <span className="aw-usage-label">Spent</span>
             <span className="aw-usage-value tabular">
-              {project.spend ? <SpendFigure spend={project.spend} align="start" empty="Unavailable" /> : spent != null ? formatMoney(spent / 1_000_000) : 'Unavailable'}
+              {project.spend ? <SpendFigure spend={project.spend} align="start" empty="Unavailable" partialMark="none" /> : spent != null ? formatMoney(spent / 1_000_000) : 'Unavailable'}
             </span>
             <span className="aw-usage-sub">{unpricedTurns > 0 ? `${formatCount(unpricedTurns)} ${unpricedTurns === 1 ? 'turn' : 'turns'} could not be priced` : 'Every turn priced'}</span>
           </div>
@@ -139,9 +147,9 @@ export function BudgetsSettings({
                 <span className="aw-usage-track">
                   <span className="aw-usage-fill" style={{ width: `${(tokens / max) * 100}%`, background: color.accent }} />
                 </span>
-                <span className="aw-usage-num tabular">{a.total_tokens != null ? formatTokens(tokens) : 'Unavailable'}</span>
+                <span className="aw-usage-num tabular">{leadsWithTokens(a.spend) ? null : a.total_tokens != null ? formatTokens(tokens) : 'Unavailable'}</span>
                 <span className="aw-usage-num aw-usage-money tabular">
-                  {a.spend ? <SpendFigure spend={a.spend} empty="—" /> : a.api_equivalent_usd_micros != null ? formatMoney(a.api_equivalent_usd_micros / 1_000_000) : '—'}
+                  {a.spend ? <SpendFigure spend={a.spend} empty="—" partialMark="compact" /> : a.api_equivalent_usd_micros != null ? formatMoney(a.api_equivalent_usd_micros / 1_000_000) : '—'}
                 </span>
               </li>
             )
@@ -164,9 +172,11 @@ export function BudgetsSettings({
                   <span className="aw-usage-track">
                     <span className="aw-usage-fill" style={{ width: `${(tokens / max) * 100}%`, background: 'var(--text-3)' }} />
                   </span>
-                  <span className="aw-usage-num tabular">{w.total_tokens != null ? formatTokens(tokens) : formatAiCredits(w.ai_nano_aiu ?? null) ?? 'Unavailable'}</span>
+                  <span className="aw-usage-num tabular">
+                    {leadsWithTokens(w.spend) ? null : w.total_tokens != null ? formatTokens(tokens) : formatAiCredits(w.ai_nano_aiu ?? null) ?? 'Unavailable'}
+                  </span>
                   <span className="aw-usage-num aw-usage-money tabular">
-                    {w.spend ? <SpendFigure spend={w.spend} empty="—" /> : w.api_equivalent_usd_micros != null ? formatMoney(w.api_equivalent_usd_micros / 1_000_000) : '—'}
+                    {w.spend ? <SpendFigure spend={w.spend} empty="—" partialMark="compact" /> : w.api_equivalent_usd_micros != null ? formatMoney(w.api_equivalent_usd_micros / 1_000_000) : '—'}
                   </span>
                 </li>
               )

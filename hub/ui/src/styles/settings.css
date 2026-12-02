@@ -223,13 +223,14 @@ button.aw-history-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px
 .aw-usage-value { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
 .aw-usage-sub { font-size: 12px; color: var(--text-3); }
 .aw-usage-bars { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; }
-.aw-usage-bar-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) 92px 64px; align-items: center; gap: 12px; font-size: 12.5px; }
+/* The money column fits a native figure with its estimate, "2.2M tokens (≈ $2.05)" (spend-units FR-13). */
+.aw-usage-bar-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) 64px 150px; align-items: center; gap: 12px; font-size: 12.5px; }
 .aw-usage-bar-name { display: inline-flex; align-items: center; gap: 7px; color: var(--text); min-width: 0; }
 .aw-usage-dot { width: 7px; height: 7px; border-radius: 999px; flex: none; }
 .aw-usage-track { height: 6px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
 .aw-usage-fill { display: block; height: 100%; border-radius: 999px; opacity: .85; transition: width var(--dur-base) var(--ease-out); }
 .aw-usage-num { text-align: right; color: var(--text-2); white-space: nowrap; }
-.aw-usage-money { color: var(--text-3); }
+.aw-usage-money { min-width: 0; color: var(--text-3); }
 
 /* Instructions */
 .aw-unsaved { font-size: 12px; color: var(--amber); margin-right: 4px; }

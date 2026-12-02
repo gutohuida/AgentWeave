@@ -57,11 +57,22 @@ function unpricedOf(totals: TraceTotals): number {
 
 /** A cost: the `spend` figure in its harness's own unit, its estimate and the breakdown on hover
  *  (spend-units FR-1, FR-2, FR-7); "unpriced"; or a dash. */
-function CostText({ cost, spend, testId = 'trace-cost' }: { cost: CostCell; spend?: Spend | null; testId?: string }) {
+function CostText({
+  cost,
+  spend,
+  testId = 'trace-cost',
+  partialMark = 'compact',
+}: {
+  cost: CostCell
+  spend?: Spend | null
+  testId?: string
+  /** A tile says what is left out on its own line, so its figure carries no mark. */
+  partialMark?: 'compact' | 'none'
+}) {
   if (cost.kind !== 'none' && presentSpend(spend)) {
     return (
       <span data-testid={testId} data-value={spend?.usd_micros != null ? spend.usd_micros / 1_000_000 : undefined}>
-        <SpendFigure spend={spend} />
+        <SpendFigure spend={spend} partialMark={partialMark} />
       </span>
     )
   }
@@ -198,7 +209,7 @@ function Headline({ totals, isRuns }: { totals: TraceTotals; isRuns: boolean }) 
     <section className="aw-traces-stats" aria-label="Totals" data-testid="traces-totals">
       <div className="aw-traces-tile" data-testid="traces-stat-cost">
         <span className="aw-traces-tile-label">Cost</span>
-        <strong>{isRuns ? <CostText cost={cost} spend={totals.spend} testId="traces-total-cost" /> : '—'}</strong>
+        <strong>{isRuns ? <CostText cost={cost} spend={totals.spend} testId="traces-total-cost" partialMark="none" /> : '—'}</strong>
         <small data-testid="traces-unpriced-note">
           {!isRuns
             ? 'The Hub’s own work is not billed'

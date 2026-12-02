@@ -12,6 +12,10 @@ interface SpendFigureProps {
   /** False inside a row that is itself a button: the hover still opens on the pointer, but the
    *  figure is no tab stop of its own, so the row stays one control. */
   focusable?: boolean
+  /** How a partial total is marked on its line: the "partial" badge; `compact`, one amber mark for
+   *  a narrow table cell; or `none` where the line under the figure already says so (a tile). The
+   *  hover says it in full either way. */
+  partialMark?: 'badge' | 'compact' | 'none'
 }
 
 function unpricedSentence(n: number): string | null {
@@ -34,7 +38,7 @@ function placeHover(anchor: DOMRect, width: number, height: number, align: 'star
   return { top, left }
 }
 
-export function SpendFigure({ spend, align = 'end', empty = null, className, focusable = true }: SpendFigureProps) {
+export function SpendFigure({ spend, align = 'end', empty = null, className, focusable = true, partialMark = 'badge' }: SpendFigureProps) {
   const anchor = useRef<HTMLSpanElement>(null)
   const hover = useRef<HTMLSpanElement>(null)
   const [open, setOpen] = useState(false)
@@ -65,7 +69,8 @@ export function SpendFigure({ spend, align = 'end', empty = null, className, foc
       title={exactSpend(spend)}
     >
       <span className="aw-spend-headline">{view.headline}</span>
-      {view.unpriced > 0 ? <span className="aw-spend-partial">partial</span> : null}
+      {view.unpriced > 0 && partialMark === 'badge' ? <span className="aw-spend-partial">partial</span> : null}
+      {view.unpriced > 0 && partialMark === 'compact' ? <span className="aw-spend-partial-mark" aria-hidden="true">*</span> : null}
       {plain ? null : <span ref={hover} className="aw-spend-popover" role="tooltip" style={place ?? undefined} data-placed={place ? true : undefined}>
         <span className="aw-spend-popover-title">{view.rows.length > 1 ? 'Spend by harness' : 'Spend'}</span>
         {view.rows.map((row) => (

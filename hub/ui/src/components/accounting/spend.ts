@@ -151,7 +151,8 @@ function splitOf(tokens: SpendTokens | null): SpendRow['split'] {
     ['Output', tokens.output],
     ['Reasoning, within output', tokens.reasoning],
   ]
-  return rows.filter(([, v]) => v != null).map(([label, v]) => ({ label, value: formatWhole(v as number) }))
+  // A category recorded as 0 (no reasoning on this turn) is no part to show (FR-9).
+  return rows.filter(([, v]) => v != null && v > 0).map(([label, v]) => ({ label, value: formatWhole(v as number) }))
 }
 
 function rowOf(part: SpendPart): SpendRow {

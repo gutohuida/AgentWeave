@@ -71,6 +71,27 @@ describe('the shared spend display', () => {
     expect(hover).toHaveTextContent('Reasoning, within output100,000')
   })
 
+  it('no-zero-part: a Codex split category recorded as 0 is no row of the hover', () => {
+    render(<SpendFigure spend={spendOf(codexPart({ ...CODEX_TOKENS, reasoning: 0 }, 2.05))} />)
+    const figure = screen.getByTestId('spend-figure')
+    fireEvent.pointerEnter(figure)
+    const hover = within(figure).getByRole('tooltip')
+    expect(hover).toHaveTextContent('Output300,000')
+    expect(hover).not.toHaveTextContent('Reasoning')
+  })
+
+  it('layout-narrow: a partial figure in a table cell carries one mark, and in a tile none', () => {
+    const partial = { ...spendOf(codexPart(CODEX_TOKENS, 2.05)), unpriced_turns: 2 }
+    const cell = render(<SpendFigure spend={partial} partialMark="compact" />)
+    expect(cell.container.querySelector('.aw-spend-partial')).toBeNull()
+    expect(cell.container.querySelector('.aw-spend-partial-mark')?.textContent).toBe('*')
+    expect(cell.getByTestId('spend-figure')).toHaveAccessibleName(/2 turns could not be priced/)
+    cell.unmount()
+    const tile = render(<SpendFigure spend={partial} partialMark="none" />)
+    expect(tile.container.querySelector('.aw-spend-partial, .aw-spend-partial-mark')).toBeNull()
+    expect(tile.getByTestId('spend-figure')).toHaveAccessibleName(/2 turns could not be priced/)
+  })
+
   it('no-zero-part: a part that is zero or not recorded is never printed, and nothing at all shows no amount', () => {
     const { container } = render(<SpendFigure spend={spendOf(claudePart(3.8), copilotPart(0, { priced: false }))} />)
     expect(container).not.toHaveTextContent('0 AI credits')
