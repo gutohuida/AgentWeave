@@ -20,7 +20,8 @@ profile on it (default window left at long), then:
      CLI's version.
   2. follow-up turn: a command printing a line every 60 s for 65 min. Must complete with no quiet
      notice at any 60-second sample.
-  3. follow-up turn: a command silent for 65 min. One quiet notice must appear after 60 min; the
+  3. follow-up turn: a command silent for 65 min, in one synchronous shell call the agent must not
+     poll (checked: `silent-turn-stayed-silent`). One quiet notice must appear after 60 min; the
      drive presses Stop; the turn ends and the notice clears.
 
 It samples every 60 s during the long turns and prints each observed value. It prints one line per
@@ -215,9 +216,26 @@ def tool_calls(run_id):
 
 
 def reported_windows(run_id):
-    """Every window figure Copilot reported on the run: `tokenLimit` (SDK usage_info) or `size`
-    (ACP usage_update) in the run's events and outputs."""
+    """Every window figure Copilot reported on the run, from what the Hub persisted.
+
+    The SDK's raw `session.usage_info {tokenLimit}` is not stored; what is stored is the context
+    sample built from it, a `context_warning` event per reading (and on the run's trace span),
+    whose `source` 'copilot_sdk' with `basis` 'provider_context' says `limit_tokens` is Copilot's
+    `tokenLimit` as it came (`copilot_sdk.usage_sample`). Those rows, written while the run ran,
+    are read here; a raw `tokenLimit` (SDK) or `size` (ACP usage_update) in the run's outputs or
+    events is still taken where one was stored."""
     found = set()
+    run = ro("select agent, started_at, ended_at from runs where id=?", (run_id,))
+    if run:
+        start = run[0]["started_at"]
+        end = run[0]["ended_at"] or "9999"
+        for row in ro("select data from event_logs where event_type='context_warning' and agent=? "
+                      "and timestamp >= ? and timestamp <= ?", (run[0]["agent"], start, end)):
+            data = json.loads(row["data"]) if isinstance(row["data"], str) else (row["data"] or {})
+            limit = data.get("limit_tokens")
+            if (data.get("source") == "copilot_sdk" and data.get("basis") == "provider_context"
+                    and data.get("status") == "measured" and isinstance(limit, int)):
+                found.add(limit)
     for sql in ("select payload d from agent_outputs where run_id=?",
                 "select data d from event_logs where data like ?"):
         arg = run_id if "outputs" in sql else f"%{run_id}%"
@@ -229,6 +247,28 @@ def reported_windows(run_id):
             except ValueError:
                 pass
     return sorted(found)
+
+
+def silent_shell_calls(run_id):
+    """The run's tool calls as (title, rawInput), and the longest stretch in seconds with no
+    output row stored, so the silent turn can say whether the agent kept the SDK silent."""
+    calls, stamps = [], []
+    for row in ro("select kind, payload, timestamp from agent_outputs where run_id=? "
+                  "order by sequence", (run_id,)):
+        stamps.append(row["timestamp"])
+        if row["kind"] != "tool_use":
+            continue
+        payload = json.loads(row["payload"]) if isinstance(row["payload"], str) else (row["payload"] or {})
+        try:
+            raw = json.loads(payload.get("input") or "{}").get("rawInput") or {}
+        except (ValueError, AttributeError):
+            raw = {}
+        calls.append((payload.get("summary"), raw))
+    gap = 0.0
+    parsed = [time.mktime(time.strptime(str(t)[:19], "%Y-%m-%d %H:%M:%S")) for t in stamps if t]
+    for a, b in zip(parsed, parsed[1:]):
+        gap = max(gap, b - a)
+    return calls, gap
 
 
 def run_status(run_id):
@@ -371,7 +411,9 @@ def drive(args):
     record("meter-window-equals-the-window-copilot-reported",
            bool(reported) and size == max(reported) and usage.get("source") == "copilot_sdk",
            f"meter window={size} source={usage.get('source')!r}; Copilot reported {reported} "
-           f"(needs equal, from source 'copilot_sdk')")
+           f"(read from the run's persisted context_warning samples with source 'copilot_sdk', "
+           f"basis 'provider_context': copilot_sdk.usage_sample stores session.usage_info's "
+           f"tokenLimit there as it came, the raw event is not stored; needs equal)")
     have = installed_cli_version()
     record("session-reports-installed-cli-version", bool(have) and have.split()[-1].rstrip(".")
            in str(row.get("runner_version") or ""),
@@ -397,8 +439,19 @@ def drive(args):
         record("printing-turn-no-quiet-notice", False, "the turn never started (no run)")
     # Follow-up 2: silent; a quiet notice is due after 60 min; the operator presses Stop at the
     # notice, or at the end of a shortened turn (--long-minutes below 60), where no notice can come.
-    code, run, rid = follow_up(base, f"Run this PowerShell command and wait for it: "
-                                     f"Start-Sleep -Seconds {minutes * 60}", conv)
+    # The SDK must send nothing for 60 minutes, so the command runs in ONE synchronous shell
+    # call that waits for it (2026-12-02: told only to "wait", the agent ran it async and read the
+    # shell every 600 s, and each read is activity under FR-11, so no notice was due).
+    seconds = minutes * 60
+    code, run, rid = follow_up(
+        base,
+        "Call your shell tool exactly once, with mode \"sync\" and initial_wait "
+        f"{seconds + 300}, to run this PowerShell command: Start-Sleep -Seconds {seconds}. "
+        "Do not use mode \"async\", do not detach it, and call no other tool while it runs: "
+        "in particular never read, poll or wait on the shell's output. When the command "
+        "returns, reply with the single word done.",
+        conv,
+    )
     sdk, why = over_sdk(conv)
     record("silent-turn-starts", bool(rid) and sdk, f"{code} run={rid} {why}")
     if rid:
@@ -409,6 +462,15 @@ def drive(args):
             time.sleep(5)
         _, agents = api("GET", f"{base}/agents")
         cleared = not [q for q in find_key(agents, "quiet") if q]
+        calls, gap = silent_shell_calls(rid)
+        stayed_silent = (len(calls) == 1 and calls[0][1].get("mode") != "async"
+                         and "Start-Sleep" in str(calls[0][1].get("command")))
+        print(f"  silent turn tool calls={calls}; longest stretch with no output stored="
+              f"{gap / 60:.1f} min", flush=True)
+        record("silent-turn-stayed-silent", stayed_silent and (minutes < 60 or gap >= 60 * MINUTE),
+               f"tool calls={calls} longest silent stretch={gap / 60:.1f} min (needs one sync "
+               "Start-Sleep call and, at full length, 60 min with nothing stored; a failure here "
+               "is the drive's prompt not holding, not the product)")
         record("silent-turn-quiet-notice-then-stop",
                bool(quiet) and quiet[0] >= 60 and final in ("stopped", "cancelled", "interrupted")
                and cleared and sdk,

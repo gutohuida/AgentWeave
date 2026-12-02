@@ -930,6 +930,7 @@ async def run_turn(req: "RpcTurnRequest", cb: "RpcCallbacks") -> TurnOutcome:
             retryable=False if error_kind in UNRETRYABLE_ERROR_KINDS else None,
             error_kind=error_kind,
             stop_reason="cancelled" if status == "interrupted" else "end_turn",
+            runner_version=version,
         )
         if cb.on_accounting is not None:
             try:

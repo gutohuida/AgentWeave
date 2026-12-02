@@ -334,6 +334,60 @@ async def test_an_old_cli_is_refused_before_any_session(sdk, tmp_path):
     assert errors and errors[0].payload["code"] == "copilot_cli_too_old"
 
 
+async def test_a_completed_sdk_run_records_the_installed_cli_version(app, sdk, tmp_path):
+    """The version the gate read reaches `runs.runner_version` through the RPC executor (FR-3,
+    the session reports the installed CLI's version); the drive of 2026-12-02 found it NULL."""
+    from hub.api.v1 import agent_trigger
+    from hub.db.engine import async_session_factory
+    from hub.db.models import Conversation, Run
+
+    async with async_session_factory() as db:
+        db.add(
+            Conversation(id="conv-sdk-v", project_id="proj-test", agent="sdkv", lifecycle="open")
+        )
+        db.add(
+            Run(id="run-sdk-v", project_id="proj-test", agent="sdkv", conversation_id="conv-sdk-v")
+        )
+        await db.commit()
+    req = make_req(tmp_path)
+
+    async def start_turn(cb):
+        return await copilot_sdk.run_turn(
+            req,
+            RpcCallbacks(
+                on_event=cb.on_event,
+                on_usage=cb.on_usage,
+                on_accounting=cb.on_accounting,
+                on_session=cb.on_session,
+                on_session_missing=cb.on_session_missing,
+                should_interrupt=cb.should_interrupt,
+                on_refusal=cb.on_refusal,
+                request_approval=lambda method, subject: asyncio.sleep(0, result=False),
+                quiet=cb.quiet,
+            ),
+        )
+
+    await asyncio.wait_for(
+        agent_trigger._execute_rpc_run(
+            runner="copilot",
+            session_cli=copilot_sdk.SDK_SESSION_CLI,
+            start_turn=start_turn,
+            refusal_label=CopilotSdkTransport().refusal_label,
+            project_id="proj-test",
+            agent="sdkv",
+            run_id="run-sdk-v",
+            conversation_id="conv-sdk-v",
+            model="claude-sonnet-5.5",
+            work_dir=None,
+        ),
+        30,
+    )
+    async with async_session_factory() as db:
+        run_row = await db.get(Run, "run-sdk-v")
+    assert run_row.status == "completed"
+    assert run_row.runner_version == "1.0.118"
+
+
 async def test_a_cli_the_sdk_handshake_refuses_is_reported_too_old(sdk, tmp_path):
     async def refuse():
         raise RuntimeError(

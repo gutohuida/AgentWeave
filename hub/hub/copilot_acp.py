@@ -2139,6 +2139,9 @@ class TurnOutcome:
     #: Follow-up prompts sent after a refusal ended a prompt (F660 D3; at most
     #: `REFUSAL_CONTINUATIONS_PER_TURN`).
     refusal_continuations: int = 0
+    #: The installed CLI's version, as `copilot --no-auto-update --version` printed it before the
+    #: turn (the SDK transport's version gate, FR-3); `Run.runner_version` is written from it.
+    runner_version: Optional[str] = None
 
 
 def _options_of(response: Mapping[str, Any]) -> Optional[List[Dict[str, Any]]]:
