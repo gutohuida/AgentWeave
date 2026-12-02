@@ -9,6 +9,9 @@ interface SpendFigureProps {
   /** What a figure with nothing to show renders; nothing by default, never "$0.00" (FR-9). */
   empty?: ReactNode
   className?: string
+  /** False inside a row that is itself a button: the hover still opens on the pointer, but the
+   *  figure is no tab stop of its own, so the row stays one control. */
+  focusable?: boolean
 }
 
 function unpricedSentence(n: number): string | null {
@@ -31,7 +34,7 @@ function placeHover(anchor: DOMRect, width: number, height: number, align: 'star
   return { top, left }
 }
 
-export function SpendFigure({ spend, align = 'end', empty = null, className }: SpendFigureProps) {
+export function SpendFigure({ spend, align = 'end', empty = null, className, focusable = true }: SpendFigureProps) {
   const anchor = useRef<HTMLSpanElement>(null)
   const hover = useRef<HTMLSpanElement>(null)
   const [open, setOpen] = useState(false)
@@ -52,7 +55,7 @@ export function SpendFigure({ spend, align = 'end', empty = null, className }: S
       data-testid="spend-figure"
       data-align={align}
       ref={anchor}
-      tabIndex={plain ? undefined : 0}
+      tabIndex={plain || !focusable ? undefined : 0}
       data-open={open || undefined}
       onPointerEnter={plain ? undefined : () => setOpen(true)}
       onPointerLeave={() => { setOpen(false); setPlace(null) }}

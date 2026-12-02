@@ -13,7 +13,9 @@ import {
   type RunSelection,
 } from '@/components/traces/conversationTraceModel'
 import { formatDuration, operationLabel, spanHint, spanToken } from '@/components/traces/traceModel'
-import { formatCount, formatDateTime, formatMoney } from '@/lib/format'
+import { formatCount, formatDateTime } from '@/lib/format'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend } from '@/components/accounting/spend'
 import { hubDate } from '@/lib/hubTime'
 import { tint } from '@/lib/colorTint'
 import '@/styles/conversation-trace.css'
@@ -226,7 +228,7 @@ export function ConversationTrace({
         </div>
         <div>
           <span>Cost</span>
-          <strong>{stats.priced ? formatMoney(stats.costUsdMicros / 1_000_000) : '—'}</strong>
+          <strong><SpendFigure spend={stats.spend} align="start" empty="—" /></strong>
           <small>{stats.unpriced ? `${plural(stats.unpriced, 'unpriced turn')} left out` : 'Every turn priced'}</small>
         </div>
         <div data-bad={stats.failedRuns || stats.toolErrors ? 'true' : undefined}>
@@ -338,7 +340,7 @@ export function ConversationTrace({
                           <small>
                             {hhmm(hubDate(r.run.start_time).getTime())}
                             {who ? <span data-testid="conversation-turn-from-you">{` · from ${who}`}</span> : null}
-                            {r.run.cost_usd_micros != null ? ` · ${formatMoney(r.run.cost_usd_micros / 1_000_000)}` : ''}
+                            {presentSpend(r.run.spend) ? <> · <SpendFigure spend={r.run.spend} focusable={false} /></> : null}
                           </small>
                         </>
                       ) : (

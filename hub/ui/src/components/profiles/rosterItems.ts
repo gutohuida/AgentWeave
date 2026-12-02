@@ -7,6 +7,7 @@ import type { ModelCatalogResponse } from '@/api/modelCatalog'
 import type { Task } from '@/api/tasks'
 import { cliLabel, entryLabel } from '@/components/agents/pool/poolModel'
 import type { ProfileListItem, ProfileStatus } from './profilesModel'
+import type { Spend } from '@/components/accounting/spend'
 
 /** The run a profile is on now, if any: the first of its running runs that names a task, else its first. */
 export function currentRun(agent: AgentSummary) {
@@ -45,12 +46,15 @@ export function profileItem(
     catalog,
     charterName,
     spend,
+    spendFigure,
     taskOf,
     heldReason = null,
   }: {
     catalog: ModelCatalogResponse | undefined
     charterName: string | null
     spend: number | null | undefined
+    /** Its spend by harness, where the ledger serves it (spend-units Contract). */
+    spendFigure?: Spend | null
     taskOf: (id: string) => Task | undefined
     /** The queue's reason its waiting work has not started, if any. */
     heldReason?: string | null
@@ -69,6 +73,7 @@ export function profileItem(
     moreModels: Math.max(0, pool.length - 1),
     status: profileStatus(agent, taskOf, heldReason),
     spendUsd: spend,
+    spend: spendFigure ?? null,
     lastActiveAt: agent.last_seen ?? null,
     archived: agent.lifecycle === 'archived',
   }

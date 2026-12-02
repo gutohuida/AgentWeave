@@ -349,6 +349,7 @@ export function OverviewClassicScreen({
     }))
 
   const usdByTask = new Map((ledger?.spend.by_task ?? []).map((t) => [t.task_id, t.usd]))
+  const spendByTask = new Map((ledger?.spend.by_task ?? []).map((t) => [t.task_id, t.spend ?? null]))
   const finished: FinishedItem[] = (ledger?.merges ?? [])
     .filter((m) => m.outcome === 'merged' && m.at)
     .slice(0, 5)
@@ -359,6 +360,7 @@ export function OverviewClassicScreen({
       detail: `Merged into ${m.target_branch ?? 'the main branch'} · approved by ${m.actor_kind === 'operator' ? 'you' : (m.actor ?? 'a profile')}`,
       at: m.at!,
       usd: usdByTask.get(m.task_id) ?? null,
+      spend: spendByTask.get(m.task_id) ?? null,
       onOpen: () => openTask(m.task_id),
     }))
 
@@ -368,6 +370,11 @@ export function OverviewClassicScreen({
     accounting?.agents
       ? accounting.agents.map((a) => [a.agent, a.api_equivalent_usd_micros != null ? a.api_equivalent_usd_micros / 1_000_000 : null])
       : (ledger?.spend.by_agent ?? []).map((a) => [a.agent, a.usd]),
+  )
+  const spendByAgent = new Map(
+    accounting?.agents
+      ? accounting.agents.map((a) => [a.agent, a.spend ?? null])
+      : (ledger?.spend.by_agent ?? []).map((a) => [a.agent, a.spend ?? null]),
   )
   const strip: AgentStripItem[] = agents.map((a) => {
     const mine = conversations.filter((c) => c.agent === a.name).sort((x, y) => y.updated_at.localeCompare(x.updated_at))
@@ -399,7 +406,9 @@ export function OverviewClassicScreen({
               : state === 'no-runner'
                 ? 'No runner yet, so it cannot start a turn'
                 : `Last active ${a.last_seen ? formatAgoLong(a.last_seen, now) : 'never'}`,
-      usd: usdByAgent.get(a.name) ?? (accounting?.agents ? null : 0),
+      // An agent with no turns has no figure: a dash, never $0.00 (spend-units FR-9).
+      usd: usdByAgent.get(a.name) ?? null,
+      spend: spendByAgent.get(a.name) ?? null,
       quiet: quietOfRuns(a.running_runs, now),
       extra: <AgentPostureChips agent={a} onNavigate={onNavigate} />,
       // The name and the settings control both lead to the profile's page (FR-15).
@@ -424,6 +433,7 @@ export function OverviewClassicScreen({
       unpriced > 0 && project?.api_equivalent_usd_micros != null ? `${unpriced} ${unpriced === 1 ? 'turn' : 'turns'} unpriced` : null,
       display?.kind === 'allowance' ? accountingDisplayLabel(display) : null,
     ].filter((note): note is string => !!note),
+    figure: project ? (project.spend ?? null) : (ledger?.spend.spend ?? null),
   }
 
   // Questions whose asker has gone (or never waited): the section declines them in one go. A

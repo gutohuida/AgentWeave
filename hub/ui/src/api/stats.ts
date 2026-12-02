@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { getJson } from './client'
 import { useConfigStore } from '@/store/configStore'
+import type { Spend } from '@/components/accounting/spend'
 
 /** The work tally (`GET /projects/{id}/stats`, `project-stats-come-from-the-same-records`): where the
  *  project's work went. Every figure is a *row* of the same shape, whether it is a build, a spec, an
@@ -20,6 +21,8 @@ export interface WorkRow {
   tokens: number | null
   ai_nano_aiu: number | null
   premium_requests: number | null
+  /** The row's spend by harness, with any estimate (spend-units Contract); absent from an older Hub. */
+  spend?: Spend | null
   wall: Record<WallPart | 'total', number>
   checks: { runs: number; passed: number; failed: number; seconds: number }
   send_backs: { made: number; received: number }

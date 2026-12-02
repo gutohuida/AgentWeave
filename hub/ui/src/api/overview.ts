@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ApiError, getJson, postJson, readableApiError } from './client'
 import { useConfigStore } from '@/store/configStore'
 import type { CheckState } from '@/lib/checkState'
+import type { Spend } from '@/components/accounting/spend'
 
 /** The one Overview read (`GET /api/v1/projects/{id}/overview`, design D1 and its contract): every
  *  figure both tabs show, assembled and ranked by the Hub, so the two tabs cannot drift. */
@@ -70,7 +71,10 @@ export interface OverviewFinished {
   at: string
   usd: number | null
   tokens: number | null
-  credits: number | null
+  /** Copilot premium requests (a count of requests, not AI credits); null when none. */
+  premium_requests: number | null
+  /** Its spend by harness: Copilot as AI credits, with the estimates (spend-units FR-11). */
+  spend?: Spend | null
 }
 
 export interface OverviewSpendDay {
@@ -79,9 +83,11 @@ export interface OverviewSpendDay {
   /** Null when the day's turns could not be priced. */
   usd: number | null
   tokens: number
-  /** Copilot premium requests; null when none. */
-  credits: number | null
+  /** Copilot premium requests (a count of requests, not AI credits); null when none. */
+  premium_requests: number | null
   unpriced_turns: number
+  /** The day's spend by harness: Copilot as AI credits, with the estimates (spend-units FR-11). */
+  spend?: Spend | null
 }
 
 export interface OverviewSpend {

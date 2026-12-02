@@ -37,6 +37,8 @@ import type { TracesRequest } from '@/store/tracesRequestStore'
 import { Segmented } from '@/components/ui/segmented'
 import { formatCost, formatCostExact, formatCount, formatTokens, formatTokensExact, UNPRICED_TITLE } from '@/lib/format'
 import { hubDate } from '@/lib/hubTime'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend, type Spend } from '@/components/accounting/spend'
 import '@/styles/traces.css'
 import '@/styles/activity.css'
 
@@ -45,10 +47,24 @@ function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 function Cost({ trace }: { trace: TraceSummary }) {
-  return <CostText cost={costOf(trace)} />
+  return <CostText cost={costOf(trace)} spend={trace.spend} />
 }
 
-function CostText({ cost, testId = 'trace-cost' }: { cost: CostCell; testId?: string }) {
+/** Turns left out of a total: the ones with neither a reported nor an estimated figure. */
+function unpricedOf(totals: TraceTotals): number {
+  return totals.spend ? totals.spend.unpriced_turns : totals.unpriced
+}
+
+/** A cost: the `spend` figure in its harness's own unit, its estimate and the breakdown on hover
+ *  (spend-units FR-1, FR-2, FR-7); "unpriced"; or a dash. */
+function CostText({ cost, spend, testId = 'trace-cost' }: { cost: CostCell; spend?: Spend | null; testId?: string }) {
+  if (cost.kind !== 'none' && presentSpend(spend)) {
+    return (
+      <span data-testid={testId} data-value={spend?.usd_micros != null ? spend.usd_micros / 1_000_000 : undefined}>
+        <SpendFigure spend={spend} />
+      </span>
+    )
+  }
   if (cost.kind === 'cost') {
     return (
       <span data-testid={testId} data-value={cost.usd} title={formatCostExact(cost.usd)}>
@@ -182,12 +198,12 @@ function Headline({ totals, isRuns }: { totals: TraceTotals; isRuns: boolean }) 
     <section className="aw-traces-stats" aria-label="Totals" data-testid="traces-totals">
       <div className="aw-traces-tile" data-testid="traces-stat-cost">
         <span className="aw-traces-tile-label">Cost</span>
-        <strong>{isRuns ? <CostText cost={cost} testId="traces-total-cost" /> : '—'}</strong>
+        <strong>{isRuns ? <CostText cost={cost} spend={totals.spend} testId="traces-total-cost" /> : '—'}</strong>
         <small data-testid="traces-unpriced-note">
           {!isRuns
             ? 'The Hub’s own work is not billed'
-            : totals.unpriced
-              ? `${plural(totals.unpriced, 'unpriced run')} left out`
+            : unpricedOf(totals)
+              ? `${plural(unpricedOf(totals), 'unpriced run')} left out`
               : totals.priced
                 ? 'Every finished run priced'
                 : 'No finished run yet'}
@@ -272,9 +288,9 @@ function Groups({
               {formatCount(t.count)}
             </span>
             <span className="aw-traces-group-num">
-              {isRuns ? <CostText cost={cost} testId="traces-group-cost" /> : <span data-testid="traces-group-cost">—</span>}
-              {isRuns && t.unpriced && cost.kind === 'cost' ? (
-                <small data-testid="traces-group-unpriced">+{t.unpriced} unpriced</small>
+              {isRuns ? <CostText cost={cost} spend={t.spend} testId="traces-group-cost" /> : <span data-testid="traces-group-cost">—</span>}
+              {isRuns && unpricedOf(t) && cost.kind === 'cost' && !presentSpend(t.spend) ? (
+                <small data-testid="traces-group-unpriced">+{unpricedOf(t)} unpriced</small>
               ) : null}
               {share !== null ? (
                 <span className="aw-traces-share" style={{ ['--share' as string]: `${Math.max(2, share * 100)}%` }} />

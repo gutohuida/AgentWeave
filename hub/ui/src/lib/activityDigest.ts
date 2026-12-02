@@ -10,6 +10,7 @@
 import type { EventLogEntry } from '@/api/logs'
 import type { TurnUsage } from '@/api/accounting'
 import { hubDate } from '@/lib/hubTime'
+import type { Spend } from '@/components/accounting/spend'
 
 export type DigestKind = 'turn' | 'task' | 'message' | 'merge' | 'loop' | 'warning' | 'checkout' | 'background'
 
@@ -27,6 +28,8 @@ export interface DigestRow {
   durationSeconds?: number | null
   tokens?: number | null
   usd?: number | null
+  /** The turn's spend in its harness's own unit (spend-units Contract), shown in place of `usd`. */
+  spend?: Spend | null
   severity: 'info' | 'warn' | 'error'
   /** The events this row stands for, oldest first: what "Show events" reveals. */
   events: EventLogEntry[]
@@ -189,6 +192,7 @@ export function buildDigest(events: EventLogEntry[], ctx: DigestContext = {}): D
       durationSeconds: seconds,
       tokens: usage?.total_tokens ?? null,
       usd: usage?.api_equivalent_usd_micros != null ? usage.api_equivalent_usd_micros / 1e6 : null,
+      spend: usage?.spend ?? null,
       severity: failed ? 'error' : stopped ? 'warn' : 'info',
       events: evs,
       conversationId,

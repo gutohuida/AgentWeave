@@ -4,6 +4,8 @@ import { LoadingThread } from '@/components/common/LoadingThread'
 import { Segmented } from '@/components/ui/segmented'
 import { formatDuration, formatMoney } from '@/lib/format'
 import { useConfigStore } from '@/store/configStore'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { formatCreditCount } from '@/components/accounting/spend'
 import { openTraces, type TracesRequest } from '@/store/tracesRequestStore'
 
 /**
@@ -37,9 +39,12 @@ function money(micros: number | null, ran: number): string {
   return formatMoney(micros / MICROS)
 }
 
+/** What the cost figure does not already say: AI credits only when no `spend` carries them (it
+ *  leads with them for Copilot, spend-units FR-1), and Copilot's premium requests, a count. */
 function credits(row: WorkRow): string | null {
   const parts: string[] = []
-  if (row.ai_nano_aiu !== null) parts.push(`${(row.ai_nano_aiu / 1e9).toFixed(2)} AIU`)
+  const aiCredits = row.spend ? null : formatCreditCount(row.ai_nano_aiu)
+  if (aiCredits) parts.push(`${aiCredits} AI credits`)
   if (row.premium_requests !== null) parts.push(`${row.premium_requests} premium requests`)
   return parts.length ? parts.join(' · ') : null
 }
@@ -75,10 +80,12 @@ function RunCount({ count, request }: { count: number; request?: TracesRequest }
 }
 
 function CostCell({ row, request }: { row: WorkRow; request?: TracesRequest }) {
-  const extra = [row.unpriced ? `${row.unpriced} unpriced` : null, credits(row)].filter(Boolean)
+  const extra = [row.unpriced && !row.spend ? `${row.unpriced} unpriced` : null, credits(row)].filter(Boolean)
   return (
     <td className="aw-work-num" data-testid="work-cost">
-      <strong>{money(row.cost_micros.total, row.runs.total)}</strong>
+      <strong>
+        {row.spend ? <SpendFigure spend={row.spend} empty={money(null, row.runs.total)} /> : money(row.cost_micros.total, row.runs.total)}
+      </strong>
       <small>
         <RunCount count={row.runs.total} request={request} />
         {extra.length ? ` · ${extra.join(' · ')}` : ''}
