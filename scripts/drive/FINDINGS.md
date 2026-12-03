@@ -42273,3 +42273,19 @@ The timed sync retries a push only when its landing reads `unreachable`, `creden
 **Tier:** 0
 
 `_FAILING_BUCKETS = {"fail", "cancel"}` (`hub/hub/pull_requests.py:125-126`) reads every cancelled check as a failure of the work. A check that GitHub cancelled before any step ran, because no runner acquired it, says nothing about the commit. The seam: a cancelled check with no steps, or one whose annotation says it was not acquired by a runner, is the host's outage. It should be re-run, or shown as a CI error, rather than sending the task back. Test: `judge` or `read_ci` given a cancelled check with zero steps answers an error or pending, not `failed`, and `_apply_ci` sends nothing back.
+
+## F1223 — Agents' hand-made checkouts delete main's `hub/ui/node_modules/.bin` through a junction, and the hub-ui check fails with "'eslint' is not recognized"
+
+**Status:** open (main's `node_modules` restored 2026-12-03 with `npm install --no-save`; the cause is not fixed)
+**Source:** found by driving, 2026-12-03: SSEHS-6 (task-b0c48e99c203), check run chk-05a0c97ae7d2 on `:8000`. Since 2026-11-12 the same `hub-ui` failure appears in about 80 task check runs and 9 main check runs (`task_check_runs` / `main_check_runs` results, read with `mode=ro`), in bursts on 11-12, 11-13, 11-14→11-16, 11-20, 11-28 and 12-02.
+**Theme:** Worktrees / environment
+**Ready:** yes
+**Tier:** 1
+
+The Hub's own removals are safe: `remove_worktree` and `_remove_checkout` call `remove_links_in` first (F1038). The damage comes from checkouts agents make by hand, usually a reviewer's baseline or probe. The agent runs `git worktree add`, junctions `hub/ui/node_modules` in (by hand, or through `worktrees.ensure_review_checkout`), and then runs `git worktree remove --force`. Git 2.49.0.windows.1 deletes through the junction (reproduced 2026-12-03 in a throwaway repo: the target was emptied). The "unlink it first" step agents write is `cmd //c rmdir "…"` from Git Bash. Git Bash mangles the path ("Invalid switch"), and the error goes to `2>/dev/null`, so the junction stays.
+
+Why it is always eslint: the delete walks entries in sorted order and stops at the first file it cannot delete. That file is `@esbuild/win32-x64/esbuild.exe`, held open by any running vite or vitest. So `.bin`, `.package-lock.json` and the `@a…`–`@c…` scopes go, and everything from `@esbuild` on survives. `npm run lint` is the first check that needs `.bin`.
+
+The 2026-12-02 instance: AFCOS-4's reviewer (QA run-06fe1ff53a56) created `.agentweave/reviews/QAprobe.run-qaafcos4foreign` at 21:17:50 with `ensure_review_checkout`, which links `node_modules`. At 21:18:14 it ran `git worktree remove --force` on it, and git answered "failed to delete … Invalid argument". At 21:18:42, SSEHS-6's reviewer found eslint missing. At 21:16 the same reviewer had also run `thread_cleanup.sweep_project` from main's unpatched `hub/` against a trial DB copy. That removed three *live* review checkouts on `:8000`, SSEHS-6's among them.
+
+Test: an agent-facing way to remove a checkout leaves a junction's target intact. Only the Hub's removals are covered today (test_worktree_removal_links).
