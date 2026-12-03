@@ -133,6 +133,14 @@ def probe_agent(name: str, config: Dict[str, Any]) -> Dict[str, Any]:
     if adapter is not None:
         return adapter.launchability(name, config)
     if runner in _RUNNERS_AWAITING_ADAPTER:
+        # OpenCode's own verdict first (`opencode-is-a-fourth-runner` FR-2): not installed, too old,
+        # or no provider signed in for the model, each naming what to do. The adapter's
+        # `launchability` reads the same function once it lands.
+        from .opencode_home import launch_verdict
+
+        verdict = launch_verdict(config)
+        if not verdict["runnable"]:
+            return verdict
         cli, present, _ = probe_binary(runner, cli_override, name)
         return {
             "runner": runner,

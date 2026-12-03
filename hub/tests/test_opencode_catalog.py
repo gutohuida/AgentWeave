@@ -110,7 +110,7 @@ def test_a_signed_in_source_offers_its_paid_models_with_its_detail(opencode_cach
     monkeypatch.setattr(
         model_catalog,
         "opencode_sources",
-        lambda: (
+        lambda hub_set=(): (
             OpenCodeSource("opencode", "OpenCode's free models", free_only=True),
             OpenCodeSource("anthropic", "Anthropic · signed in with OpenCode"),
         ),

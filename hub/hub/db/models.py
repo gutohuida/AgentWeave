@@ -144,6 +144,11 @@ class Project(Base):
         server_default="ignored",
         nullable=False,
     )
+    # The OpenCode providers set up through the Hub for this project (`opencode-is-a-fourth-runner`
+    # D6, migration 0204): `[{provider, api_key_var}]`, an OpenCode provider id and the *name* of
+    # the variable in the Hub's environment holding its key. The key itself is stored nowhere.
+    # NULL is none. Written only by `opencode_signin`'s add and remove.
+    opencode_providers: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     # Whether the Hub keeps the local main and the remote's main at one commit (`local-and-github-
     # main-stay-in-sync`, D9, migration 0199): fetch, bring in, send out (`main_sync`). Migrated to
     # `pr_landing`'s value; turning PR landing on later turns it on too, unless the operator set it

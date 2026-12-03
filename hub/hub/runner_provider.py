@@ -251,6 +251,16 @@ def _opencode_provider_config_problem(raw: Any) -> Optional[str]:
     return None
 
 
+def opencode_hub_provider_problem(provider: Any, api_key_var: Any) -> Optional[str]:
+    """Why a provider set up through the Hub for a project cannot be stored, or None (D6): the
+    same rules as an OpenCode runner's `provider_config`, as the project's OpenCode sign-ins route
+    takes them."""
+    problem = _opencode_provider_config_problem(
+        {"type": OPENCODE_PROVIDER_TYPE, "provider": provider, "api_key_var": api_key_var}
+    )
+    return problem.replace("provider_config's ", "") if problem else None
+
+
 def normalised_provider_config(raw: Mapping[str, Any]) -> dict:
     """The stored form of a `provider_config` that passed `provider_config_problem`."""
     if raw.get("type") == OPENCODE_PROVIDER_TYPE:
