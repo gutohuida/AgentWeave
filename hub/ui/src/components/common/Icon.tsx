@@ -1,5 +1,5 @@
 import React from 'react'
-import { siGithubcopilot } from 'simple-icons'
+import { siGithubcopilot, siOpencode } from 'simple-icons'
 import { BRAND_MARKS, BRAND_PREFIX } from './brandMarks'
 import {
   Activity,
@@ -345,6 +345,12 @@ const PROVIDER_MARKS: Record<string, React.FC<{ size: number }>> = {
   copilot: ({ size }) => (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
       <path d={siGithubcopilot.path} />
+    </svg>
+  ),
+  // OpenCode's published mark, from `simple-icons` as Copilot's is (`opencode-is-a-fourth-runner`).
+  opencode: ({ size }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+      <path d={siOpencode.path} />
     </svg>
   ),
   codex: ({ size }) => (
