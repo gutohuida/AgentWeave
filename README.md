@@ -63,7 +63,8 @@ three agents, one specification, one merged change.
 4. **Someone else reviews.** An agent can never approve its own work. The reviewer runs the checks,
    decides the evidence, and approves or sends the task back.
 5. **Approval merges.** The evidenced commit is merged into your main branch, locally. Nothing is
-   pushed.
+   pushed unless you choose to: a build can land as one pull request, and main can be kept in
+   sync with your remote.
 
 Every step is attributed, so for any line in your repository you can open the task's story, the
 requirement's history, the run's transcript and trace, and the reviewer's reasoning.
@@ -78,7 +79,8 @@ requirement's history, the run's transcript and trace, and the reviewer's reason
 - **Dashboards by asking**: any agent turns a question about your project's data into a saved dashboard, and changes it in place when you ask.
 - **Jobs, loops and flows**: scheduled work with a purpose and a stop condition. Flows build an approved specification task by task, each reviewed by a different agent.
 - **Knowledge vault**: transcripts, rules, decisions and documents your agents read, with facts that cite their sources.
-- **Traceability**: task stories, requirement stories, per-turn traces (exportable over OTLP), and a spend ledger.
+- **Traceability**: task stories, requirement stories, per-turn traces (exportable over OTLP), and a spend ledger in each harness's own unit with a dollar estimate.
+- **History that stays bounded**: per-project retention for traces, test results, output and events, archived to a file your dashboards still read.
 
 ## The CLI
 

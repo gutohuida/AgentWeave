@@ -116,7 +116,8 @@ The gear in the top bar opens the project's settings:
 | **Project** | The project's name and folder. |
 | **Collaboration** | Hop budget, deliveries per turn, whether agents may start jobs, flows and loops, and **Profiles run in parallel**. |
 | **Permissions** | Default permissions and granted reach. |
-| **Checks** and **Landing** | **Main branch** and **Checks** (the quality gate on approval), and how approved work lands. |
+| **Checks** and **Landing** | **Main branch** and **Checks** (the quality gate on approval), and how approved work lands: pull requests, the pull-request host, and keeping main in sync with the remote. See [Tasks and review](tasks-and-review.md#pull-request-landing). |
+| **History** | How long traces, test results, agent output and the event log stay in the live database, whether older rows are archived or deleted, and the archive folder. See [Traceability](traceability.md#history-retention). |
 | **Checkpoints**, **Spec steps** | Checkpointing and custom spec steps. |
 | **Manager** | Background jobs the Hub runs with a model: conversation titles, vault distillation, vault reports, the spec vault check, thread chapters, the build retrospective, the pre-mortem, the Overview note and the mender. Each is off until you turn it on and pick a runner. Its **run log** lists what they did. |
 | **Jobs** | The project's scheduled jobs, loops and flows. See [Jobs, loops and flows](jobs-loops-flows.md). |

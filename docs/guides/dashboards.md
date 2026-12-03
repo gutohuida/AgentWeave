@@ -45,6 +45,11 @@ A query is limited, whatever it says:
   queryable.
 - **Bounded.** A query is stopped after 10 seconds, and a result is cut at 10,000 rows.
 
+Traces, test results, agent output and the event log read as one table each, holding the
+project's live rows and its [archived](traceability.md#history-retention) ones, so a panel keeps
+its answer after old rows are archived. Each turn's cost is queryable with its harness, its model,
+and whether the figure was reported or estimated.
+
 Agents read a reference of every table and column, generated from the running Hub, and a vault
 note on what the data means and where a plain count gives the wrong answer. When an agent learns a
 new trap, it adds it to that note.

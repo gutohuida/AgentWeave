@@ -42,6 +42,22 @@ created) and an optional model. Flags that would override the model or the permi
 such as `--model`, `--permission-mode` or `--dangerously-skip-permissions`, are refused. Those are
 set per profile, per thread and per run instead.
 
+A run is never ended for how long it has taken. A Codex or Copilot turn that shows no activity for
+60 minutes raises a notice naming the agent and how long it has been quiet; time spent waiting on
+your answer or permission does not count, and the notice clears as soon as the turn moves or ends.
+
+### Copilot over ACP or the SDK
+
+A Copilot entry in a profile's pool has a **Transport**: **ACP** (the default) or **SDK**. Both
+produce the same timeline, approval cards and usage, and both run the Copilot CLI installed on the
+machine. Changing it starts a new Copilot session on each thread's next turn; the thread and its
+history are kept.
+
+A profile on the SDK has a **Default context window**: **Long** (the default, so Copilot compacts
+less often) or **Standard**. Every flow and task run uses it; a thread starts with it and may
+choose its own before its first turn. The context meter measures against the window the turn ran
+with.
+
 ### Bring your own key (Copilot)
 
 A Copilot runner can send its runs to an Anthropic-compatible provider: a base URL plus the
@@ -197,13 +213,19 @@ the branch conventions, what never to touch. A change applies when a run starts 
 
 Before every run, the Hub assembles its context from its own records, in this order:
 
-1. **The project and the run.** The workspace and branch, the task and its specification (if the
+1. **The precedence rule.** Where the repository's documentation (instruction files, an
+   `AGENTS.md`, READMEs, comments) and its code disagree, the agent follows the code and names each
+   inconsistency in its reply. What you recorded in the Hub (an approved specification, your
+   messages and answers, the project instructions typed here, its charter) wins over the code; on
+   such a conflict the agent follows your record and raises it with a non-blocking question.
+   Instructions taken from a project's `AGENTS.md` are marked as documentation.
+2. **The project and the run.** The workspace and branch, the task and its specification (if the
    run is bound to one), the team (the other profiles, their CLI and model), the quality checks,
    and which capabilities this profile holds or lacks.
-2. **The project instructions.**
-3. **How to reach the Hub.** The [tools](../reference/agent-tools.md), as MCP tools or through the
+3. **The project instructions.**
+4. **How to reach the Hub.** The [tools](../reference/agent-tools.md), as MCP tools or through the
    `aw-tool` command.
-4. **Its charter.**
+5. **Its charter.**
 
 When the project has a [knowledge vault](knowledge-vault.md), every run is also told how many
 entries it holds and how to read them.

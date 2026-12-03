@@ -101,13 +101,19 @@ Estimated percentages remain visible and explicitly labeled, but do not trigger 
 |---|---|---|---|
 | Claude Code | Latest assistant-message usage; `latest_request_input` | `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` | Resolved model metadata, otherwise absent |
 | Codex | App-server token usage; `provider_context` | The thread's reported context tokens | The model's reported context window |
-| GitHub Copilot | ACP session usage; `provider_context` | The session's reported context tokens | Resolved model metadata, otherwise absent |
+| GitHub Copilot | ACP or SDK session usage; `provider_context` | The session's reported context tokens | ACP: resolved model metadata, otherwise absent. SDK: the window the turn ran with, as Copilot reports it |
 
 Codex `cached_input_tokens` is already a subset of input and is not added. Codex runs over its
 app-server protocol by default. A runner flag `--no-app-server` opts back into `codex exec`.
 
-Copilot usage is recorded in Copilot's own units, **AI credits** and premium requests. These are
-never converted to money and never counted against the token budget.
+Copilot usage is recorded in Copilot's own units, **AI credits** (from nano-AIU) and premium
+requests, and never counted against the token budget. A Copilot turn's dollar estimate is its AI
+credits times $0.01; a Codex turn's is priced from its token breakdown. Each estimate is recorded
+with the turn and marked as estimated, beside the dollars Claude reports.
+
+A Copilot entry runs over **ACP** unless its transport is set to **SDK**. Both produce the same
+timeline, approval cards and usage. An SDK turn runs the Copilot CLI installed on the machine, with
+Copilot's automatic compaction on.
 
 ## Compatibility
 

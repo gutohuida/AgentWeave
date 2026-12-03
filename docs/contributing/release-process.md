@@ -3,6 +3,9 @@
 AgentWeave is **one product with one version**. A single `v*` tag releases everything: both PyPI
 distributions and the Docker image.
 
+In a Claude Code session on this repository, the `/release` skill (`.claude/skills/release/`) runs
+every step below, from choosing the version to verifying a clean install.
+
 The `hub-v*` tag scheme used before 1.0.0 is retired. Images and releases already published under
 it are untouched and keep working; nothing new is published there.
 
