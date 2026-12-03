@@ -32,7 +32,8 @@ const API_SOURCES = import.meta.glob('../api/*.ts', {
 // fsBrowse.ts (composer/chrome refinement §7/§8) — it backs the same directory-choice
 // flow, just through the host's own dialog instead of the in-app browser. hubVersion.ts: reads
 // `/health` of the Hub this window is connected to, which is about the instance, not a project;
-// its key is ['app', 'hub-version', hubUrl].
+// its key is ['app', 'hub-version', hubUrl]. usageWindows.ts: the Claude subscription's windows belong to
+// the account, shared by every project, so the reading is the newest across all of them (spend-units D5).
 const INSTANCE_LEVEL_FILES = new Set([
   'client.ts',
   'setup.ts',
@@ -41,6 +42,7 @@ const INSTANCE_LEVEL_FILES = new Set([
   'fsBrowse.ts',
   'nativeDialog.ts',
   'hubVersion.ts',
+  'usageWindows.ts',
 ])
 
 function apiFiles(): Array<[name: string, source: string]> {
