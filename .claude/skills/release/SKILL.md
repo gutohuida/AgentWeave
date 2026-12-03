@@ -110,12 +110,18 @@ git fetch origin && git log --oneline -1 origin/master       # the commit you wi
 git tag -a vNEW -m "AgentWeave NEW" <merge commit>
 git push origin vNEW
 # notes = the CHANGELOG section's body, without its heading
-py -3.11 - <<'EOF' > /tmp/aw-notes.md
-import re; s = open("CHANGELOG.md", encoding="utf-8").read()
-m = re.search(r"## \[NEW\][^\n]*\n(.*?)\n---\n", s, re.S); print(m.group(1).strip())
+py -3.11 - <<'EOF'
+import os, re; s = open("CHANGELOG.md", encoding="utf-8").read()
+m = re.search(r"## \[NEW\][^\n]*\n(.*?)\n---\n", s, re.S)
+open(os.path.join(os.environ["TEMP"], "aw-notes.md"), "w", encoding="utf-8").write(m.group(1).strip() + "\n")
 EOF
-gh release create vNEW --title "AgentWeave vNEW" --notes-file /tmp/aw-notes.md --verify-tag
+test -s "$TEMP/aw-notes.md" && gh release create vNEW --title "AgentWeave vNEW" --notes-file "$TEMP/aw-notes.md" --verify-tag
 ```
+
+Write the notes file from Python with `encoding="utf-8"`. Printing to a redirected stdout on
+Windows uses cp1252, which dies on the first arrow or ellipsis, and `gh release create` then
+publishes an **empty** body (it happened on 2.5.0). A body that went up wrong is fixed with
+`gh release edit vNEW --notes-file ...`, which re-fires no workflow.
 
 Creating the release fires `publish.yml` (`publish-hub` first, then `publish`, which needs it).
 The tag push fires `hub-image.yml`. The merge fired `docs.yml`.
