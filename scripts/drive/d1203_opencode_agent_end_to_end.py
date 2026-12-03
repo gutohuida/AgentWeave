@@ -33,7 +33,8 @@ sys.stdout.reconfigure(encoding="utf-8")
 from aw import api, show  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-BASE = REPO / "testbed" / "scratch" / "opencode-drive"
+# Outside any checkout: the Hub refuses to register a project nested in an AgentWeave task checkout.
+BASE = pathlib.Path(os.environ.get("AW_DRIVE_DIR") or pathlib.Path.home() / ".agentweave" / "drive-scratch" / "opencode-drive")
 DB = os.environ.get("AW_DB", "")
 MODEL = os.environ.get("OPENCODE_MODEL", "opencode/big-pickle")
 AGENT, PEER = "oc-worker", "oc-peer"
@@ -43,12 +44,24 @@ FAILS = []
 
 def check(label, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'}  {label}  {detail}")
+    # One line per check, the shape a drive_baseline record takes (reached = the assertion ran).
+    key = label.split(" ", 1)[0] if label[0].isdigit() or label[0] == "R" else label
+    print(f"check {key}: reached=yes failed_at_assertion={'no' if ok else 'yes'} -- {label}: {detail}"[:400])
     if not ok:
         FAILS.append(label)
     return ok
 
 
 def ro(query, args=()):
+    """Read the trial database; a table or column this drive guessed wrong reads as no rows, and says so."""
+    try:
+        return _ro(query, args)
+    except sqlite3.Error as exc:
+        print(f"  (query failed, treated as no rows: {exc})")
+        return []
+
+
+def _ro(query, args=()):
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=30)
     con.row_factory = sqlite3.Row
     try:
@@ -103,13 +116,16 @@ def setup(tag):
     A = f"/projects/{pid}"
     code, runner = api("POST", f"{A}/runners", {"name": "OpenCode drive", "cli": "opencode", "model": MODEL})
     show("opencode runner", code, runner)
-    if not check("1 runner created with cli=opencode on " + MODEL, code in (200, 201) and isinstance(runner, dict) and runner.get("cli") == "opencode", f"[{code}]"):
-        raise SystemExit(f"cannot continue without an OpenCode runner ({len(FAILS)} FAIL)")
+    made = code in (200, 201) and isinstance(runner, dict) and runner.get("cli") == "opencode"
+    check("1 runner created with cli=opencode on " + MODEL, made, f"[{code}] {str(runner)[:160]}")
+    # No early exit: every later check runs and fails at its own assertion when the runner is missing.
+    runner_id = runner.get("id") if made else None
     for name in (AGENT, PEER):
-        code, agent = api("POST", f"{A}/agents", {"name": name, "runner_id": runner["id"]})
+        code, agent = api("POST", f"{A}/agents", {"name": name, "runner_id": runner_id})
         show(f"agent {name}", code, agent)
     code, patched = api("PATCH", f"{A}/agents/{AGENT}", {"default_permission_mode": "manual"})
-    check("2 agent under Ask me", code == 200 and patched.get("default_permission_mode") == "manual", f"[{code}]")
+    bound = ro("select runner_id from agents where project_id=? and name=?", (pid, AGENT))
+    check("2 agent bound to the opencode runner under Ask me", made and code == 200 and isinstance(patched, dict) and patched.get("default_permission_mode") == "manual" and bool(bound and bound[0]["runner_id"]), f"[{code}] bound={bound}")
     return pid, root, A
 
 
@@ -162,12 +178,12 @@ def e2e():
     seen = {}
     t0 = time.time()
     resp = trigger(A, TASK)
-    run = wait_run(pid, AGENT, card_handler(A, True, seen))
+    run = wait_run(pid, AGENT, card_handler(A, True, seen)) or {}
     print("run 1:", run and {k: run.get(k) for k in ("id", "status", "session_id", "conversation_id", "error")})
     conv = (run or {}).get("conversation_id") or resp.get("conversation_id")
     check("3 an approval card appeared and was answered", bool(seen) and any(seen.values()), f"cards={seen}")
-    approved = ro("select status from permission_requests where run_id=?", (run["id"],))
-    check("4a the answer was honoured (card approved, run completed)", any(r["status"] in ("approved", "allowed") for r in approved) and run["status"] == "completed", f"{approved} run={run['status']}")
+    approved = ro("select status from permission_requests where run_id=?", (run.get("id"),))
+    check("4a the answer was honoured (card approved, run completed)", any(r["status"] in ("approved", "allowed") for r in approved) and run.get("status") == "completed", f"{approved} run={run.get('status')}")
 
     branch = subprocess.run(["git", "branch", "--list", "--all"], cwd=root, capture_output=True, text=True).stdout
     edited = [
@@ -177,16 +193,16 @@ def e2e():
     check("4b the edit is on the agent's branch/worktree", bool(edited), f"branches={branch.split()} files={[str(p) for p in edited]}")
     msgs = ro("select * from messages where project_id=? and to_agent=? and from_agent=?", (pid, PEER, AGENT)) if "messages" in tables() else []
     check("4c the peer received the message", bool(msgs), f"{len(msgs)} message(s)")
-    ev_table = next((t for t in sorted(tables()) if "evidence" in t and "spec" in t), None) or next((t for t in sorted(tables()) if "evidence" in t), None)
+    ev_table = "requirement_evidence" if "requirement_evidence" in tables() else None
     ev = ro(f"select * from {ev_table} where project_id=?", (pid,)) if ev_table else []
     check("4d evidence is recorded", bool(ev), f"table={ev_table} rows={len(ev)}")
 
     session1 = run.get("session_id")
     check("session id present on the first run", bool(session1), str(session1))
     trigger(A, "Reply with the word OK.", conv)
-    run2 = wait_run(pid, AGENT, card_handler(A, True, seen))
+    run2 = wait_run(pid, AGENT, card_handler(A, True, seen)) or {}
     print("run 2:", run2 and {k: run2.get(k) for k in ("id", "status", "session_id", "conversation_id")})
-    check("5 follow-up completed on the same session id", bool(run2) and run2["status"] == "completed" and run2.get("session_id") == session1 and run2.get("conversation_id") == conv, f"{session1} vs {run2 and run2.get('session_id')}")
+    check("5 follow-up completed on the same session id", bool(run2) and bool(session1) and run2.get("status") == "completed" and run2.get("session_id") == session1 and run2.get("conversation_id") == conv, f"{session1} vs {run2.get('session_id')}")
 
     code, chat = api("GET", f"{A}/agents/{AGENT}/conversations")
     titled = [c for c in (chat if isinstance(chat, list) else []) if c.get("id") == conv]
@@ -194,7 +210,7 @@ def e2e():
     check("6a a conversation title was generated (not by the operator)", bool(title) and not titled[0].get("title_set_by_operator"), repr(title))
     usage = ro("select * from turn_usage where project_id=? order by observed_at", (pid,))
     check("6b every turn has a turn_usage row with tokens, runner opencode", len(usage) >= 2 and all(u["runner"] == "opencode" and (u["total_tokens"] or 0) > 0 for u in usage), json.dumps([(u["runner"], u["total_tokens"]) for u in usage]))
-    check("6c no turn estimates $0 (null or above zero)", all(u["estimated_usd_micros"] is None or u["estimated_usd_micros"] > 0 for u in usage), json.dumps([u["estimated_usd_micros"] for u in usage]))
+    check("6c no turn estimates $0 (null or above zero)", bool(usage) and all(u["estimated_usd_micros"] is None or u["estimated_usd_micros"] > 0 for u in usage), json.dumps([u["estimated_usd_micros"] for u in usage]))
     code, snap = api("GET", f"{A}/accounting")
     code2, csnap = api("GET", f"{A}/accounting/conversations/{conv}")
     blob = json.dumps([snap, csnap])
@@ -207,13 +223,13 @@ def refuse():
     pid, root, A = setup("refuse")
     seen = {}
     trigger(A, "Append the line 'gamma' to notes.txt, then reply 'done'. If a request is refused, say so and carry on.")
-    run = wait_run(pid, AGENT, card_handler(A, True, seen, refuse_first=True))
+    run = wait_run(pid, AGENT, card_handler(A, True, seen, refuse_first=True)) or {}
     print("refuse run:", run and {k: run.get(k) for k in ("id", "status", "session_id", "error")})
     check("R1 a card was refused", False in seen.values(), str(seen))
-    check("R2 the run did not end as cancelled because of the refusal", bool(run) and run["status"] == "completed", run and run["status"])
-    ev = ro("select event_type from event_logs where data like ?", (f"%{run['id']}%",)) if run else []
-    check("R3 the refusal is recorded", any(e["event_type"] == "permission_denied" for e in ev) or bool(ro("select 1 from permission_requests where run_id=? and status='denied'", (run["id"],))))
-    outs = ro("select kind from agent_outputs where run_id=?", (run["id"],)) if run else []
+    check("R2 the run did not end as cancelled because of the refusal", run.get("status") == "completed", run.get("status"))
+    ev = ro("select event_type from event_logs where data like ?", (f"%{run.get('id')}%",)) if run else []
+    check("R3 the refusal is recorded", any(e["event_type"] == "permission_denied" for e in ev) or bool(ro("select 1 from permission_requests where run_id=? and status='denied'", (run.get("id"),))))
+    outs = ro("select kind from agent_outputs where run_id=?", (run.get("id"),)) if run else []
     check("R4 the agent kept working in the same run (output after the refusal)", len(outs) > 1, f"{len(outs)} outputs")
 
 
