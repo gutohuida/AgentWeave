@@ -488,7 +488,9 @@ export function AgentOutputPanel({
   const { data: accounting } = useAccounting()
   const { data: conversationUsage } = useConversationAccounting(currentConversationId ?? null)
   const { data: queueStatus } = useQueueStatus(agent.name)
-  const usageWindows = useUsageWindows().data ?? null
+  // A failed read shows no bars rather than a stale or invented figure.
+  const { data: usageReading, error: usageError } = useUsageWindows()
+  const usageWindows = usageError ? null : (usageReading ?? null)
   const usageNow = useMinuteClock()
   /** Undelivered entries addressed to the conversation on screen. A checkpoint handed to a
    *  successor is exactly this, which is why the Continue control keys on it rather than on

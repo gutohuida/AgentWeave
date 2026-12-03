@@ -118,7 +118,8 @@ function LiveOverview({
       live = false;
     };
   }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const usageWindows = useUsageWindows().data ?? null;
+  const { data: usageReading, error: usageError, refetch: refetchUsage } = useUsageWindows();
+  const usageWindows = usageReading ?? null;
   const usageNow = useMinuteClock();
   const usagePanel = useUsagePanelDismissal(usageWindows);
   const choose = (tab: OverviewTabId) => {
@@ -133,6 +134,9 @@ function LiveOverview({
         <MainSyncNotice />
         {usageWindows && !usagePanel.closed ? (
           <UsageWindowsPanel reading={usageWindows} now={usageNow} onClose={usagePanel.close} />
+        ) : null}
+        {usageError ? (
+          <QueryErrorNotice failures={[["the Claude usage windows", usageError, refetchUsage]]} />
         ) : null}
         <OverviewTabs projectId={projectId} active={active} onOpen={choose} />
       </div>
