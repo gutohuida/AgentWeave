@@ -2,7 +2,6 @@ import * as React from 'react'
 import { Icon } from '@/components/common/Icon'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { MenuSelect, type SelectOption } from '@/components/ui/menu'
 import { SettingsGroup, SettingsNotice, SettingsRow } from '@/components/ui/settings'
 import '@/styles/settings.css'
 import '@/styles/profile-pool.css'
@@ -28,6 +27,13 @@ export interface OpenCodeSource {
   envVarSet?: boolean
 }
 
+/** One provider OpenCode can reach, from its own catalogue, with the variable its key usually sits in. */
+export interface OpenCodeProviderChoice {
+  id: string
+  label: string
+  envVar: string
+}
+
 /** A pool entry whose model's provider is not signed in, so it cannot run (FR-2). */
 export interface OpenCodeNeed {
   model: string
@@ -35,44 +41,14 @@ export interface OpenCodeNeed {
 }
 
 const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+const SHOWN_MATCHES = 8
 
-/**
- * Where an OpenCode profile's models come from, on its Running page under its pool (spec
- * `opencode-is-a-fourth-runner`, FR-2 and FR-3). Presentational: the Hub computes every source
- * fresh when the page opens (D6) and may refuse an addition; `error` is its refusal.
- */
-export function OpenCodeAccess({
-  install,
-  sources,
-  needs = [],
-  providerChoices,
-  error = null,
-  pending = false,
-  onAddProvider,
-  onRemoveProvider,
-}: {
-  install: OpenCodeInstall
-  sources: OpenCodeSource[]
-  needs?: OpenCodeNeed[]
-  /** Providers OpenCode can reach that are not signed in yet. */
-  providerChoices: SelectOption<string>[]
-  error?: string | null
-  pending?: boolean
-  onAddProvider: (provider: string, envVar: string) => void
-  onRemoveProvider: (source: OpenCodeSource) => void
-}) {
-  const [provider, setProvider] = React.useState('')
-  const [envVar, setEnvVar] = React.useState('')
-  const varName = envVar.trim()
-  const varValid = VAR_NAME.test(varName)
-  const envVarId = React.useId()
-  const refresh = 'Sign in or out with OpenCode itself; AgentWeave sees it the next time this page opens or an agent starts.'
-
+/** What stops OpenCode agents running: OpenCode missing or too old, or a model whose provider is not
+ *  signed in. Shown on a profile's Running page under its pool, and above the project's sources. */
+export function OpenCodeNotices({ install, needs = [], onOpenSources }: { install: OpenCodeInstall; needs?: OpenCodeNeed[]; onOpenSources?: () => void }) {
+  const open = onOpenSources ? { label: 'Open OpenCode sign-ins', onClick: onOpenSources } : undefined
   return (
-    <SettingsGroup
-      title="Where OpenCode's models come from"
-      description="AgentWeave runs its own copy of OpenCode for agents. Only your sign-ins carry over from yours: none of your OpenCode settings, plugins or tools do."
-    >
+    <>
       {install.state === 'missing' ? (
         <SettingsNotice tone="warning" title="OpenCode isn't installed on this computer" testId="opencode-missing">
           OpenCode agents can't run until it is. Install OpenCode from opencode.ai, then open this page again.
@@ -83,10 +59,61 @@ export function OpenCodeAccess({
         </SettingsNotice>
       ) : null}
       {needs.map((need) => (
-        <SettingsNotice key={need.model} tone="warning" title={`${need.model} can't run: ${need.provider} isn't signed in`}>
-          Sign in to {need.provider} with OpenCode, or add it below.
+        <SettingsNotice key={need.model} tone="warning" title={`${need.model} can't run: ${need.provider} isn't signed in`} action={open}>
+          Sign in to {need.provider} with OpenCode, or set it up in the project's OpenCode sign-ins.
         </SettingsNotice>
       ))}
+    </>
+  )
+}
+
+/**
+ * Where the project's OpenCode models come from, in project settings (spec
+ * `opencode-is-a-fourth-runner`, FR-2 and FR-3; one place, operator 2026-12-03). Presentational: the
+ * Hub computes every source fresh when the page opens (D6) and may refuse an addition; `error` is its
+ * refusal.
+ */
+export function OpenCodeAccess({
+  install,
+  sources,
+  needs = [],
+  providers,
+  error = null,
+  pending = false,
+  onAddProvider,
+  onRemoveProvider,
+}: {
+  install: OpenCodeInstall
+  sources: OpenCodeSource[]
+  needs?: OpenCodeNeed[]
+  /** Every provider OpenCode's catalogue knows; those already listed in `sources` are left out. */
+  providers: OpenCodeProviderChoice[]
+  error?: string | null
+  pending?: boolean
+  onAddProvider: (provider: OpenCodeProviderChoice, envVar: string) => void
+  onRemoveProvider: (source: OpenCodeSource) => void
+}) {
+  const [provider, setProvider] = React.useState<OpenCodeProviderChoice | null>(null)
+  const [envVar, setEnvVar] = React.useState('')
+  const varName = envVar.trim()
+  const varValid = VAR_NAME.test(varName)
+  const envVarId = React.useId()
+  const listed = new Set(sources.map((s) => s.id))
+  const choosable = providers.filter((p) => !listed.has(p.id))
+  const refresh = 'Sign in or out with OpenCode itself; AgentWeave sees it the next time this page opens or an agent starts.'
+
+  function choose(next: OpenCodeProviderChoice | null) {
+    // The provider's usual variable is suggested, unless the operator already typed their own.
+    if (next && (!envVar || envVar === provider?.envVar)) setEnvVar(next.envVar)
+    setProvider(next)
+  }
+
+  return (
+    <SettingsGroup
+      title="OpenCode sign-ins"
+      description="Where this project's OpenCode models come from. AgentWeave runs its own copy of OpenCode for agents, and only your sign-ins carry over from yours: none of your OpenCode settings, plugins or tools do."
+    >
+      <OpenCodeNotices install={install} needs={needs} />
 
       <SettingsRow
         label="Signed in"
@@ -135,7 +162,7 @@ export function OpenCodeAccess({
         control={
           <div className="aw-pool-block">
             <div className="aw-pool-add-controls">
-              <MenuSelect<string> label="Provider" value={provider} onChange={setProvider} options={providerChoices} placeholder="Choose a provider" maxWidth={220} />
+              <ProviderSearch providers={choosable} value={provider} onChange={choose} />
               <label className="sr-only" htmlFor={envVarId}>
                 Variable holding the key
               </label>
@@ -153,8 +180,9 @@ export function OpenCodeAccess({
                 size="sm"
                 disabled={!provider || !varValid || pending}
                 onClick={() => {
+                  if (!provider) return
                   onAddProvider(provider, varName)
-                  setProvider('')
+                  setProvider(null)
                   setEnvVar('')
                 }}
               >
@@ -171,6 +199,106 @@ export function OpenCodeAccess({
         }
       />
     </SettingsGroup>
+  )
+}
+
+/** A type-to-search choice over OpenCode's whole provider list (several hundred; P26): the first
+ *  matches by name, arrow keys to move, Enter to choose, Escape to close. */
+function ProviderSearch({
+  providers,
+  value,
+  onChange,
+}: {
+  providers: OpenCodeProviderChoice[]
+  value: OpenCodeProviderChoice | null
+  onChange: (next: OpenCodeProviderChoice | null) => void
+}) {
+  const [query, setQuery] = React.useState('')
+  const [open, setOpen] = React.useState(false)
+  const [active, setActive] = React.useState(0)
+  const listId = React.useId()
+  const q = query.trim().toLowerCase()
+  const all = q ? providers.filter((p) => p.label.toLowerCase().includes(q) || p.id.includes(q)) : providers
+  const shown = all.slice(0, SHOWN_MATCHES)
+
+  function pick(p: OpenCodeProviderChoice) {
+    onChange(p)
+    setQuery('')
+    setOpen(false)
+  }
+
+  return (
+    <div className="aw-oc-search">
+      <Input
+        role="combobox"
+        aria-label="Provider to set up"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={open && shown[active] ? `${listId}-${active}` : undefined}
+        placeholder={`Search ${providers.length} providers`}
+        value={open ? query : value?.label ?? ''}
+        onFocus={() => {
+          setOpen(true)
+          setActive(0)
+        }}
+        onBlur={() => setOpen(false)}
+        onChange={(e) => {
+          setQuery(e.target.value)
+          setActive(0)
+          setOpen(true)
+          if (value) onChange(null)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            setOpen(true)
+            setActive((i) => Math.min(i + 1, shown.length - 1))
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            setActive((i) => Math.max(i - 1, 0))
+          } else if (e.key === 'Enter' && open && shown[active]) {
+            e.preventDefault()
+            pick(shown[active]!)
+          } else if (e.key === 'Escape') {
+            setOpen(false)
+          }
+        }}
+      />
+      {open ? (
+        <ul id={listId} role="listbox" aria-label="Providers" className="aw-oc-search-list">
+          {shown.length === 0 ? (
+            <li className="aw-oc-search-none" role="presentation">
+              No provider matches “{query.trim()}”.
+            </li>
+          ) : (
+            shown.map((p, i) => (
+              <li
+                key={p.id}
+                id={`${listId}-${i}`}
+                role="option"
+                aria-selected={i === active}
+                className="aw-oc-search-option"
+                data-active={i === active ? 'true' : undefined}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  pick(p)
+                }}
+                onMouseEnter={() => setActive(i)}
+              >
+                <span>{p.label}</span>
+                <span className="aw-oc-search-var">{p.envVar}</span>
+              </li>
+            ))
+          )}
+          {all.length > shown.length ? (
+            <li className="aw-oc-search-none" role="presentation">
+              {all.length - shown.length} more. Keep typing to narrow.
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+    </div>
   )
 }
 

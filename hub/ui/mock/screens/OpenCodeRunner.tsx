@@ -1,17 +1,17 @@
 import * as React from 'react'
 import { PoolEditor } from '@/components/agents/pool/PoolEditor'
-import { OpenCodeAccess, type OpenCodeInstall, type OpenCodeNeed, type OpenCodeSource } from '@/components/agents/pool/OpenCodeAccess'
+import { OpenCodeAccess, OpenCodeNotices, type OpenCodeInstall, type OpenCodeNeed, type OpenCodeSource } from '@/components/agents/pool/OpenCodeAccess'
 import { OpenCodeRepoConfigRow, type OpenCodeRepoConfig } from '@/components/settings/OpenCodeRepoConfigRow'
 import { SpendFigure } from '@/components/accounting/SpendFigure'
 import type { Spend, SpendPart } from '@/components/accounting/spend'
 import { Segmented } from '@/components/ui/segmented'
 import { SettingsGroup } from '@/components/ui/settings'
-import { ProviderMark } from '@/components/common/Icon'
 import { toast } from '@/lib/toast'
 import type { AgentPoolEntry } from '@/api/agentPool'
 import type { ModelCatalogResponse } from '@/api/modelCatalog'
 import type { ScreenProps } from '../routes'
 import { POOL_CATALOG } from '../poolMock'
+import { OPENCODE_PROVIDERS } from '../opencodeProviders'
 
 /** Spec opencode-is-a-fourth-runner: OpenCode in a profile's pool, where its models come from, the
  *  project's switch for a repository's own OpenCode setup, and its spend led by tokens. The Hub
@@ -76,14 +76,6 @@ const POOL: AgentPoolEntry[] = [
   entry('pool-oc-3', 'claude-sonnet', 'claude', 'claude-sonnet-5-5'),
 ]
 
-const PROVIDER_CHOICES = [
-  { value: 'anthropic', label: 'Anthropic' },
-  { value: 'openai', label: 'OpenAI' },
-  { value: 'google', label: 'Google' },
-  { value: 'groq', label: 'Groq' },
-  { value: 'mistral', label: 'Mistral' },
-].map((p) => ({ ...p, icon: <ProviderMark provider={p.value} label={p.label} /> }))
-
 function installFor(state: State): OpenCodeInstall {
   if (state === 'missing') return { state: 'missing' }
   if (state === 'old') return { state: 'old', version: '2.3.1', required: '2.4.4' }
@@ -142,7 +134,7 @@ export default function OpenCodeRunner({ route, go }: ScreenProps) {
 
       <section className="mock-oc-section" aria-label="A profile's Running page">
         <h2>Developer · Running</h2>
-        <p className="mock-pool-lede">OpenCode is a fourth provider in the pool. Its models say where they come from.</p>
+        <p className="mock-pool-lede">OpenCode is a fourth provider in the pool. Each model says where it comes from; only what stops one running is said here.</p>
         <PoolEditor
           agentName="Developer"
           pool={POOL}
@@ -151,17 +143,21 @@ export default function OpenCodeRunner({ route, go }: ScreenProps) {
           onRemove={(e) => toast({ title: 'Model removed', description: e.model ?? '' })}
           onMakeDefault={(e) => toast({ title: 'Default changed', description: e.model ?? '' })}
         />
+        <OpenCodeNotices install={installFor(state)} needs={needs} onOpenSources={() => document.getElementById('mock-oc-signins')?.scrollIntoView({ behavior: 'smooth' })} />
+      </section>
+
+      <section className="mock-oc-section" id="mock-oc-signins" aria-label="Project settings, General">
+        <h2>Project settings · General</h2>
         <OpenCodeAccess
           install={installFor(state)}
           sources={sourcesFor(state, extra)}
           needs={needs}
-          providerChoices={PROVIDER_CHOICES}
+          providers={OPENCODE_PROVIDERS}
           onAddProvider={(provider, envVar) => {
-            const label = PROVIDER_CHOICES.find((p) => p.value === provider)?.label ?? provider
-            setExtra((xs) => [...xs, { id: provider, label, via: 'agentweave', models: 4, envVar, envVarSet: false }])
-            toast({ title: `${label} set up`, description: `AgentWeave reads its key from ${envVar}.`, tone: 'success' })
+            setExtra((xs) => [...xs, { id: provider.id, label: provider.label, via: 'agentweave', models: 4, envVar, envVarSet: false }])
+            toast({ title: `${provider.label} set up`, description: `AgentWeave reads its key from ${envVar}.`, tone: 'success' })
           }}
-          onRemoveProvider={(s) => setExtra((xs) => xs.filter((x) => x.id !== s.id))}
+          onRemoveProvider={(src) => setExtra((xs) => xs.filter((x) => x.id !== src.id))}
         />
       </section>
 

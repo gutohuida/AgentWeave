@@ -374,8 +374,10 @@ http://localhost:5199/mock.html#spec-process/page?at=FR-1                      #
 Spec `spec/changes/opencode-is-a-fourth-runner`. The components are the real ones:
 
 - `src/components/agents/pool/PoolEditor.tsx`: OpenCode is a fourth provider. Each entry's second line names where its model comes from (`poolModel.entryDetail`, from the catalog model's new optional `detail`).
-- `src/components/agents/pool/OpenCodeAccess.tsx`: where OpenCode's models come from (its free models, a provider signed in with OpenCode, one set up here by the name of the variable holding its key), and the install and signed-out notices. It goes on a profile's Running page, under its pool.
-- `src/components/settings/OpenCodeRepoConfigRow.tsx`: the project Permissions page's switch for a repository's own OpenCode setup (`opencode_repo_config`, ignored by default).
+- `src/components/agents/pool/OpenCodeAccess.tsx`: `OpenCodeAccess`, the project's OpenCode sign-ins on its General settings page (its free models, a provider signed in with OpenCode, one set up here by the name of the variable holding its key, chosen by searching OpenCode's whole provider list with the provider's usual variable suggested); and `OpenCodeNotices`, the install and signed-out warnings, which a profile's Running page shows under its pool.
+- `src/components/settings/OpenCodeRepoConfigRow.tsx`: the project Permissions page's switch for a repository's own OpenCode setup, Ignored or Honoured (`opencode_repo_config`, ignored by default).
+
+Decided by the operator on 2026-12-03: sign-ins are listed once, in project settings, with only the warnings on a profile's page; the switch reads Ignored / Honoured; the provider list is OpenCode's whole catalogue (`mock/opencodeProviders.ts`, 326 providers, generated from the models.dev cache OpenCode keeps).
 - `src/components/accounting/spend.ts`: OpenCode leads with tokens, hovering its split, as Codex does.
 
 Every payload is hand-written (`// mock state`) from the spec's Contract and the free models the 2026-12-03 probe listed.

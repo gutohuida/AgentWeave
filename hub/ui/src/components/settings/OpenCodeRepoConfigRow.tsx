@@ -6,8 +6,8 @@ import { Segmented } from '@/components/ui/segmented'
 export type OpenCodeRepoConfig = 'ignored' | 'honoured'
 
 const OPTIONS = [
-  { value: 'ignored', label: 'Ignore it' },
-  { value: 'honoured', label: 'Use it' },
+  { value: 'ignored', label: 'Ignored' },
+  { value: 'honoured', label: 'Honoured' },
 ] as const
 
 /**
