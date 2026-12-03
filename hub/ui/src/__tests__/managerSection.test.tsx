@@ -419,6 +419,41 @@ describe('Project settings → Manager', () => {
     await waitFor(() => expect(patches).toContainEqual({ url: 'http://hub/api/v1/projects/proj-a/manager/jobs/build-retrospective', body: { mode: 'button' } }))
   })
 
+  // backfill-button (ESBSW-8): the classifier's Label past send-backs, on its own entry. The 409
+  // bodies are what `POST /manager/jobs/send-back-classifier/run` answers (`hub/tests/test_send_back_backfill.py`).
+  it('draws Label past send-backs on the classifier’s entry only, and says the refusal’s reason, not its code', async () => {
+    const user = userEvent.setup()
+    const posts: string[] = []
+    let answer: { status: number; body: unknown } = {
+      status: 409, body: { detail: { code: 'no_runner', reason: 'The send-back classifier has no runner. Choose one under Project settings → Manager.' } },
+    }
+    manager = (url, init) => {
+      if (init?.method === 'POST' && url.includes('/manager/jobs/send-back-classifier/run')) {
+        posts.push(url)
+        return answer
+      }
+      if (url.includes('/manager/jobs')) return { status: 200, body: managerJobsRoute }
+      if (url.includes('/manager/runs')) return runLog([], url)
+      return undefined
+    }
+    render(<ManagerSection />, { wrapper })
+    const entry = await screen.findByTestId('manager-job-send-back-classifier')
+    expect(screen.getAllByRole('button', { name: 'Label past send-backs' })).toHaveLength(1)
+    expect(within(screen.getByTestId('manager-job-chapters')).queryByRole('button', { name: 'Weave the thread' })).toBeNull()
+
+    await user.click(within(entry).getByRole('button', { name: 'Label past send-backs' }))
+    const refusal = await within(entry).findByRole('alert')
+    expect(refusal).toHaveTextContent('The send-back classifier has no runner. Choose one under Project settings → Manager.')
+    expect(refusal).not.toHaveTextContent('no_runner')
+    expect(posts).toEqual(['http://hub/api/v1/projects/proj-a/manager/jobs/send-back-classifier/run'])
+
+    answer = { status: 202, body: { started: true } }
+    await user.click(within(entry).getByRole('button', { name: 'Label past send-backs' }))
+    expect(await within(entry).findByRole('status')).toHaveTextContent('Labelling past send-backs.')
+    expect(within(entry).queryByRole('alert')).toBeNull()
+    expect(posts).toHaveLength(2)
+  })
+
   it('counts cache tokens in a run and in the total, and breaks them down in a tooltip', async () => {
     const usage = { input_tokens: 10, output_tokens: 4486, cache_read_tokens: 0, cache_write_tokens: 7679, cost_usd_micros: 37798 }
     const chapters = {
