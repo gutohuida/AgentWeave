@@ -55,6 +55,11 @@ def _key(parts: List[str]) -> str:
     return "/".join(os.path.normcase(part) for part in parts)
 
 
+def key_of(relative: str) -> str:
+    """The fingerprint key of a path relative to the workspace, as git prints one."""
+    return _key(relative.strip().replace("\\", "/").split("/"))
+
+
 def fingerprint(root: str) -> Fingerprint:
     """`{relative path: content hash}` for every file under `root` that `RUNNER_CONFIG_PATHS`
     names. An absent path has no key. Total: anything that cannot be read is recorded as such

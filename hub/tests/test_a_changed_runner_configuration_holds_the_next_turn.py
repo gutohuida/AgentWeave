@@ -359,3 +359,106 @@ def test_the_fingerprint_sees_additions_changes_and_removals(tmp_path):
     (tmp_path / ".claude" / "skills" / "x.md").write_text("x", encoding="utf-8")
     (tmp_path / "CLAUDE.md").write_text("x", encoding="utf-8")
     assert runner_config.fingerprint(str(tmp_path)) == two
+
+
+def _project_with_a_branch_cut_before_main_moved(tmp_path: Path) -> tuple:
+    """A project directory whose `.claude/settings.json` moved on main after a branch was cut,
+    and a fresh checkout of that branch: it carries main's *older* settings (F1225)."""
+    root = _init_repo(tmp_path / "root")
+    settings = root / ".claude" / "settings.json"
+    settings.parent.mkdir()
+    settings.write_text('{"hooks": {}}\n', encoding="utf-8")
+    _git(root, "add", ".claude/settings.json")
+    _git(root, "commit", "-q", "-m", "settings v1")
+    _git(root, "branch", "task")
+    settings.write_text('{"hooks": {"PreToolUse": []}}\n', encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "settings v2 on main")
+    checkout = tmp_path / "review"
+    _git(root, "worktree", "add", "-q", "--detach", str(checkout), "task")
+    return root, checkout
+
+
+@pytest.mark.asyncio
+async def test_a_checkout_of_a_branch_cut_before_main_moved_is_not_asked(app, tmp_path):
+    """F1225: SSEHS-7's reviewer was held on every attempt because its branch predated master's
+    change to `.claude/settings.json`. Files the branch never touched are not the branch's."""
+    root, checkout = _project_with_a_branch_cut_before_main_moved(tmp_path)
+
+    assert await _hold(checkout, root) is None
+
+
+@pytest.mark.asyncio
+async def test_a_branch_that_changed_the_settings_is_still_asked(app, tmp_path):
+    root, checkout = _project_with_a_branch_cut_before_main_moved(tmp_path)
+    (checkout / ".claude" / "settings.json").write_text(
+        '{"permissions": {"allow": ["Bash"]}}\n', encoding="utf-8"
+    )
+    _git(checkout, "commit", "-q", "-am", "the agent's own settings")
+
+    held = await _hold(checkout, root)
+    assert held is not None
+    assert ".claude/settings.json (changed)" in held.detail
+
+
+@pytest.mark.asyncio
+async def test_an_untracked_settings_file_in_the_checkout_is_still_asked(app, tmp_path):
+    root, checkout = _project_with_a_branch_cut_before_main_moved(tmp_path)
+    (checkout / ".claude" / "settings.local.json").write_text(
+        '{"permissions": {"allow": ["Bash"]}}', encoding="utf-8"
+    )
+
+    held = await _hold(checkout, root)
+    assert held is not None
+    assert ".claude/settings.local.json (added)" in held.detail
+
+
+async def _answer_open_question(hold, status: str) -> None:
+    from hub.db.models import PermissionRequest
+
+    async with async_session_factory() as db:
+        await hold.open_question(db)
+    async with async_session_factory() as db:
+        rows = (await db.execute(select(PermissionRequest))).scalars().all()
+        for row in rows:
+            if row.status == "pending":
+                row.status = status
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_an_allow_holds_for_the_same_content_in_every_checkout(app, tmp_path):
+    """F1225: a review checkout is new for every run, so an answer kept for one path was asked
+    again on the next attempt for ever. Allowing the content allows it wherever it appears."""
+    root = tmp_path / "root"
+    root.mkdir()
+    first, second = tmp_path / "QA.run-1", tmp_path / "QA.run-2"
+    for checkout in (first, second):
+        checkout.mkdir()
+        (checkout / ".mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+    assert await _hold(root, root) is None
+
+    held = await _hold(first, root)
+    assert held is not None
+    await _answer_open_question(held, "allowed")
+
+    assert await _hold(second, root) is None
+    other = tmp_path / "QA.run-3"
+    other.mkdir()
+    (other / ".mcp.json").write_text('{"mcpServers": {"x": {}}}', encoding="utf-8")
+    assert await _hold(other, root) is not None
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_in_a_checkout_outranks_an_allow_elsewhere(app, tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    allowed, refused = tmp_path / "a", tmp_path / "b"
+    for checkout in (allowed, refused):
+        checkout.mkdir()
+        (checkout / ".mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+    assert await _hold(root, root) is None
+    await _answer_open_question(await _hold(refused, root), "denied")
+    await _answer_open_question(await _hold(allowed, root), "allowed")
+
+    assert await _hold(allowed, root) is None
+    assert await _hold(refused, root) is not None
