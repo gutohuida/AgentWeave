@@ -13,6 +13,11 @@ class ModelDescriptorResponse(BaseModel):
     aliases: List[str]
     context_window: Optional[int]
     default: bool
+    # Where the model comes from, for OpenCode (`ModelDescriptor.detail`); null for the others.
+    detail: Optional[str] = None
+    # The effort values this model offers where they differ per model (OpenCode's); null is every
+    # value of the provider's `effort` control.
+    efforts: Optional[List[str]] = None
 
 
 class ControlValueResponse(BaseModel):
@@ -82,6 +87,8 @@ class ProviderDescriptorResponse(BaseModel):
                     aliases=list(m.aliases),
                     context_window=m.context_window,
                     default=m.default,
+                    detail=m.detail,
+                    efforts=list(m.efforts) if m.efforts is not None else None,
                 )
                 for m in descriptor.models
             ],

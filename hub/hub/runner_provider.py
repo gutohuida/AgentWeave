@@ -4,6 +4,11 @@
 `{type, base_url, api_key_var}`: the provider's address and the *name* of a variable in the Hub's
 environment that holds its key. The key itself is never submitted, stored or returned.
 
+An OpenCode runner may name a provider too (`opencode-is-a-fourth-runner`, D6): its
+`provider_config` is `{type: "opencode", provider, api_key_var}`, the id of one of OpenCode's
+providers and the *name* of the variable holding its key, and its model is one of that provider's,
+`<provider>/<model>`. OpenCode reaches the provider itself, so there is no address to store.
+
 Every check here returns a sentence or None; the routes turn a sentence into a 400 with a string
 `detail` (design D7, "Validation"). No sentence ever repeats a submitted value: the likeliest
 mistake is a pasted key, and a refusal that echoes it would put it in a response body, a log line
@@ -24,6 +29,12 @@ PROVIDER_CLI = "copilot"
 PROVIDER_TYPES = ("anthropic",)
 DEFAULT_BASE_URL = "https://api.anthropic.com"
 PROVIDER_FIELDS = ("type", "base_url", "api_key_var")
+#: An OpenCode runner's provider (D6): which of OpenCode's providers, and the key's variable.
+OPENCODE_CLI = "opencode"
+OPENCODE_PROVIDER_TYPE = "opencode"
+OPENCODE_PROVIDER_FIELDS = ("type", "provider", "api_key_var")
+#: The CLIs whose runners may name a provider.
+PROVIDER_CLIS = (PROVIDER_CLI, OPENCODE_CLI)
 
 _VARIABLE_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
 # Only a field name shaped like one is repeated back; anything else might be the key itself,
@@ -35,6 +46,19 @@ _HUB_CREDENTIAL_NAMES = frozenset(
     {"GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "DATABASE_URL"}
 )
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# An OpenCode provider id as its catalogue spells them (`anthropic`, `github-copilot`,
+# `amazon-bedrock`, `zai-coding-plan`): only an id so shaped is stored, or repeated back.
+_OPENCODE_PROVIDER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
+def _opencode_provider(provider_config: Any) -> Optional[str]:
+    """The provider id of an OpenCode `provider_config`, or None when it is not one."""
+    if not isinstance(provider_config, Mapping):
+        return None
+    if provider_config.get("type") != OPENCODE_PROVIDER_TYPE:
+        return None
+    provider = provider_config.get("provider")
+    return provider if isinstance(provider, str) and _OPENCODE_PROVIDER_RE.match(provider) else None
 
 
 def provider_model_ids() -> tuple[str, ...]:
@@ -47,13 +71,28 @@ def provider_model_ids() -> tuple[str, ...]:
     return tuple(m.id for m in CATALOG["claude"].models)
 
 
-def is_provider_model(model: Optional[str]) -> bool:
+def is_provider_model(model: Optional[str], provider_config: Any = None) -> bool:
+    """Whether *model* is one a runner with *provider_config* may name: one of that OpenCode
+    provider's models (`<provider>/<model>`) for an OpenCode provider, else a Claude API id."""
+    provider = _opencode_provider(provider_config)
+    if provider is not None:
+        return (
+            isinstance(model, str)
+            and model.startswith(f"{provider}/")
+            and len(model) > len(provider) + 1
+        )
     return model is not None and model in provider_model_ids()
 
 
-def provider_model_problem(model: Optional[str]) -> Optional[str]:
-    if is_provider_model(model):
+def provider_model_problem(model: Optional[str], provider_config: Any = None) -> Optional[str]:
+    if is_provider_model(model, provider_config):
         return None
+    provider = _opencode_provider(provider_config)
+    if provider is not None:
+        return (
+            f"An OpenCode runner set up with the provider {provider} runs one of that provider's "
+            f"models, so its model must be named {provider}/<model>, as OpenCode lists it."
+        )
     ids = ", ".join(provider_model_ids())
     if model is None:
         return (
@@ -118,11 +157,13 @@ def provider_config_problem(cli: str, raw: Any) -> Optional[str]:
     Checked by the route rather than by Pydantic (design D7, review finding 15): a schema check
     answers 422 with the offending input repeated in `detail[].input`.
     """
-    if cli != PROVIDER_CLI:
+    if cli not in PROVIDER_CLIS:
         return (
-            f"Only a {PROVIDER_CLI} runner can name a model provider; a {cli} runner runs on its "
-            "own CLI's sign-in."
+            f"Only a {PROVIDER_CLI} or {OPENCODE_CLI} runner can name a model provider; a {cli} "
+            "runner runs on its own CLI's sign-in."
         )
+    if cli == OPENCODE_CLI:
+        return _opencode_provider_config_problem(raw)
     if not isinstance(raw, Mapping):
         return (
             "provider_config must be an object with type, base_url and api_key_var. Put the key "
@@ -167,8 +208,53 @@ def provider_config_problem(cli: str, raw: Any) -> Optional[str]:
     return None
 
 
+def _opencode_provider_config_problem(raw: Any) -> Optional[str]:
+    """Why an OpenCode runner's `provider_config` cannot be stored, or None (D6)."""
+    shape = (
+        "An OpenCode runner's provider_config is an object with type 'opencode', provider (one of "
+        "OpenCode's provider ids, such as openrouter) and api_key_var. Put the key itself in the "
+        "Hub's environment and name that variable in api_key_var."
+    )
+    if not isinstance(raw, Mapping):
+        return shape
+    for field in raw:
+        if field not in OPENCODE_PROVIDER_FIELDS:
+            named = (
+                f"field '{field}'"
+                if isinstance(field, str) and _FIELD_NAME_RE.match(field)
+                else "a field"
+            )
+            return f"provider_config has an unknown {named}. {shape}"
+    for field in OPENCODE_PROVIDER_FIELDS:
+        if not isinstance(raw.get(field), str):
+            return f"provider_config's {field} must be a string. {shape}"
+    if raw["type"] != OPENCODE_PROVIDER_TYPE:
+        return f"provider_config's type must be 'opencode' on an OpenCode runner. {shape}"
+    if not _OPENCODE_PROVIDER_RE.match(raw["provider"]):
+        return (
+            "provider_config's provider must be one of OpenCode's provider ids: lower-case "
+            "letters, digits, dots, dashes and underscores, such as openrouter."
+        )
+    api_key_var = raw["api_key_var"]
+    if not _VARIABLE_NAME_RE.match(api_key_var):
+        return (
+            "api_key_var must be the name of an environment variable (capital letters, digits and "
+            "underscores, such as OPENROUTER_API_KEY), not the key itself. Put the key in the "
+            "Hub's environment and name that variable here."
+        )
+    if api_key_var in _HUB_CREDENTIAL_NAMES or api_key_var.startswith("AW_"):
+        return (
+            f"api_key_var names one of the Hub's own credentials ({api_key_var}), and an OpenCode "
+            "runner sends that variable's value to its provider. Name a variable that holds the "
+            "provider's API key."
+        )
+    return None
+
+
 def normalised_provider_config(raw: Mapping[str, Any]) -> dict:
     """The stored form of a `provider_config` that passed `provider_config_problem`."""
+    if raw.get("type") == OPENCODE_PROVIDER_TYPE:
+        return {field: raw[field] for field in OPENCODE_PROVIDER_FIELDS}
     return {
         "type": raw["type"],
         "base_url": raw.get("base_url") or DEFAULT_BASE_URL,
@@ -183,7 +269,8 @@ def stored_provider_config(value: Any) -> Optional[dict]:
     """
     if not isinstance(value, Mapping):
         return None
-    if provider_config_problem(PROVIDER_CLI, value) is not None:
+    cli = OPENCODE_CLI if value.get("type") == OPENCODE_PROVIDER_TYPE else PROVIDER_CLI
+    if provider_config_problem(cli, value) is not None:
         return None
     return normalised_provider_config(value)
 
@@ -228,9 +315,8 @@ def one_shot_model(runner_row: Any, checkpoint_model: Optional[str]) -> Optional
     that is not a Claude API id (one stored before the runner gained a provider) is ignored in
     favour of the runner's, as a run ignores a stored model override. It is left in place.
     """
-    if has_provider(getattr(runner_row, "provider_config", None)) and not is_provider_model(
-        checkpoint_model
-    ):
+    provider_config = getattr(runner_row, "provider_config", None)
+    if has_provider(provider_config) and not is_provider_model(checkpoint_model, provider_config):
         return runner_row.model
     return checkpoint_model or runner_row.model
 
@@ -263,7 +349,7 @@ def copilot_provider_env(
     """
     result = {key: value for key, value in env.items() if not _provider_or_model_name(key)}
     stored = stored_provider_config(provider_config)
-    if stored is None:
+    if stored is None or stored["type"] not in PROVIDER_TYPES:
         return result
     result["COPILOT_PROVIDER_TYPE"] = stored["type"]
     result["COPILOT_PROVIDER_BASE_URL"] = stored["base_url"]
