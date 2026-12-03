@@ -397,9 +397,9 @@ export interface RetrospectiveSendBack {
   run_id: string | null
   reason_class: string | null
   reason: string | null
-  /** `defect`, `process` or `spec`. */
+  /** From the stored side: `defect`, `process`, `spec`, `pending` or `contested`. */
   cause: string
-  cause_from: 'model' | 'reviewer'
+  cause_from: 'side'
   explanation: string
   cites: string[]
 }
