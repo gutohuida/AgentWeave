@@ -91,7 +91,12 @@ async def test_a_send_back_records_its_class_and_sentence(app, auth_headers, rev
 
     sent = await app.patch(
         f"{AGENT_TASKS}/{task}",
-        json={"status": "revision_needed", "reason_class": "merge-needed", "notes": SENTENCE},
+        json={
+            "status": "revision_needed",
+            "reason_class": "merge-needed",
+            "fault_side": "merge",
+            "notes": SENTENCE,
+        },
         headers=reviewer,
     )
     assert sent.status_code == 200, sent.text
@@ -142,7 +147,7 @@ async def test_an_unknown_class_or_a_missing_sentence_is_refused(app, auth_heade
     )
     silent = await app.patch(
         f"{AGENT_TASKS}/{task}",
-        json={"status": "revision_needed", "reason_class": "defect"},
+        json={"status": "revision_needed", "reason_class": "defect", "fault_side": "work"},
         headers=reviewer,
     )
 

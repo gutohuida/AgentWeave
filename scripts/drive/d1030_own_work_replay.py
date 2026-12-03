@@ -253,7 +253,7 @@ def drive_send_back(base, pid):
     d.check("FR-9 the task did not move", status(tid) == "under_review", status(tid))
     code, out = d.as_agent(pid, CHECKER, "PATCH", f"/tasks/{tid}",
                            {"status": "revision_needed", "notes": "It adds the wrong line.",
-                            "reason_class": "defect"})
+                            "reason_class": "defect", "fault_side": "work"})
     d.check("FR-8 a send-back with a class is accepted", code == 200, f"{code} {str(out)[:300]}")
     code, rows = d.api("GET", f"{base}/tasks/{tid}/transitions")
     rows = rows.get("transitions", rows) if isinstance(rows, dict) else rows
