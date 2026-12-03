@@ -479,10 +479,11 @@ async def run_worker(
         # No launchability check precedes a one-shot, so this is it: a damaged provider is not
         # quietly run on the GitHub subscription (slice 5 D7).
         result = WorkerResult("spawn_failed", error=DAMAGED_PROVIDER_REASON)
-    elif has_provider(provider_config) and not is_provider_model(model):
-        # A provider runner's model is a Claude API id the `copilot` catalog does not declare: the
-        # runner registry judges it by the provider rule, and so does this.
-        result = WorkerResult("unknown_model", error=provider_model_problem(model))
+    elif has_provider(provider_config) and not is_provider_model(model, provider_config):
+        # A provider runner's model is a Claude API id the `copilot` catalog does not declare, or
+        # an OpenCode provider's `<provider>/<model>`: the runner registry judges it by the
+        # provider rule, and so does this.
+        result = WorkerResult("unknown_model", error=provider_model_problem(model, provider_config))
     else:
         if not has_provider(provider_config) and not model_is_declared(cli, model):
             # Every worker model is a stored one (a job's, a checkpoint's, a runner's), each

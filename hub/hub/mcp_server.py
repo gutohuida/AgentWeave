@@ -2228,6 +2228,10 @@ _RUNNER_CONFIG_PATHS = (
     (".mcp.json",),
     (".codex",),
     (".github", "hooks"),
+    # A repository's own OpenCode configuration (`opencode-is-a-fourth-runner` FR-13).
+    ("opencode.json",),
+    ("opencode.jsonc",),
+    (".opencode",),
 )
 _RUNNER_CONFIG = (
     "configures your runner: an allow rule, hook or MCP server written there would apply to "

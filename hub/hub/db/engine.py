@@ -304,7 +304,8 @@ async def _run_alembic_upgrade() -> None:
 
 
 async def _seed_default_runners(session: AsyncSession) -> None:
-    """Seed one default runner per supported CLI for every project that has none.
+    """Seed one default runner per seeded CLI (`SEEDED_RUNNER_CLIS`) for every project that has
+    none.
 
     Runs on every `init_db()` call, not just first boot — idempotent per project (a
     project with any existing runner rows is left untouched). See
@@ -314,7 +315,7 @@ async def _seed_default_runners(session: AsyncSession) -> None:
     from sqlalchemy import func, select
 
     from ..utils import short_id
-    from .models import RUNNER_CLIS
+    from .models import SEEDED_RUNNER_CLIS
 
     projects = (await session.execute(select(Project.id))).scalars().all()
     for project_id in projects:
@@ -323,7 +324,7 @@ async def _seed_default_runners(session: AsyncSession) -> None:
         )
         if count:
             continue
-        for cli in RUNNER_CLIS:
+        for cli in SEEDED_RUNNER_CLIS:
             session.add(
                 Runner(
                     id=f"runner-{short_id()}",
