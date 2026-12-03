@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
-import { ApiError, getJson, patchJson, postJson } from './client'
+import { ApiError, getJson, patchJson, postJson, readableApiError } from './client'
 import { useConfigStore } from '@/store/configStore'
 import type { Spend } from '@/components/accounting/spend'
 
@@ -322,6 +322,32 @@ export function useWeaveThread() {
       void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'manager', 'activity'] })
     },
   })
+}
+
+/** "Label past send-backs": the send-back classifier's one backfill (`every-send-back-says-whose-fault-it-was`,
+ *  FR-10). Refused with 409 `{code, reason}` while the job is off, has no runner, or is labelling already. */
+export function useLabelPastSendBacks() {
+  const queryClient = useQueryClient()
+  const projectId = useConfigStore((state) => state.selectedProjectId)
+  return useMutation({
+    mutationFn: () => postJson<unknown>(`/api/v1/projects/${projectId}/manager/jobs/send-back-classifier/run`),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'manager', 'runs'] })
+    },
+  })
+}
+
+/** A manager job's refusal in words: the `reason` of a `{detail: {code, reason}}` 409, never its code. */
+export function managerRefusal(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    try {
+      const reason = (JSON.parse(error.message) as { detail?: { reason?: unknown } })?.detail?.reason
+      if (typeof reason === 'string' && reason.trim()) return reason
+    } catch {
+      // not JSON: fall through to the generic reading
+    }
+  }
+  return readableApiError(error, fallback)
 }
 
 /** One firing of the build retrospective, written or not, as its document lists it. `report` is
