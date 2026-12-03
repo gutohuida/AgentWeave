@@ -331,6 +331,7 @@ export function TaskDetailDrawer({ task, onClose, onOpenRequirement, initialView
   const people = task ? builderAndReviewer(task) : { builder: null, reviewer: null }
   const [refusal, setRefusal] = useState<string | null>(null)
   const [sendBackSide, setSendBackSide] = useState('')
+  useEffect(() => setSendBackSide(''), [task?.id])
   // Set when Land was refused by failing checks alone: the operator may land anyway, saying why.
   const [checksOverride, setChecksOverride] = useState(false)
   // The gate's structured refusal behind a refused landing, so each cause is shown with its remedy.

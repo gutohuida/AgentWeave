@@ -64,7 +64,11 @@ function SideLine({
             onClick={() => {
               setError(null)
               overrule.mutate(
-                { transitionId, side },
+                {
+                  transitionId,
+                  side,
+                  reason: `You set it to: ${FAULT_SIDE_OPTIONS.find((o) => o.value === side)?.label ?? side}.`,
+                },
                 {
                   onSuccess: () => setEditing(false),
                   onError: (e: unknown) => setError(readableApiError(e, 'The Hub refused this change.')),

@@ -204,7 +204,13 @@ describe('a task’s transition history', () => {
     fireEvent.click(screen.getByTestId(`task-transition-change-side-${sendBack.id}`))
     fireEvent.change(screen.getByLabelText('Whose fault'), { target: { value: 'spec' } })
     fireEvent.click(screen.getByTestId(`task-transition-side-save-${sendBack.id}`))
-    expect(overruled).toHaveBeenCalledExactlyOnceWith({ transitionId: sendBack.id, side: 'spec' })
+    expect(overruled).toHaveBeenCalledExactlyOnceWith({
+      transitionId: sendBack.id,
+      side: 'spec',
+      reason: 'You set it to: The specification.',
+    })
+    // The reason is in words, so the row never has to show a stored side name.
+    expect(overruled.mock.calls[0][0].reason).not.toContain('side to')
   })
 
   it('renders nothing for a task whose history predates the table', () => {
