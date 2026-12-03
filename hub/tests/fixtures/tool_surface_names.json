@@ -298,6 +298,7 @@
   "update_task": [
     "blocker",
     "failing_pieces",
+    "fault_side",
     "notes",
     "reason_class",
     "requirement_ids",

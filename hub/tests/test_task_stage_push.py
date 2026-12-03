@@ -79,6 +79,7 @@ async def test_an_operator_move_pushes_the_new_stage_after_its_commit(app, auth_
                 "status": "revision_needed",
                 "notes": "the ledger does not balance",
                 "reason_class": "defect",
+                "fault_side": "work",
             },
             headers=auth_headers,
         )
@@ -116,6 +117,7 @@ async def test_nothing_is_derived_while_nobody_listens(app, auth_headers, tmp_pa
             "status": "revision_needed",
             "notes": "the ledger does not balance",
             "reason_class": "defect",
+            "fault_side": "work",
         },
         headers=auth_headers,
     )
