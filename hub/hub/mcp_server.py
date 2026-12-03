@@ -104,6 +104,9 @@ SendBackClass = Literal[
     "evidence-only",
     "flaky",
 ]
+# Whose fault a send-back is: `task_transitions.FAULT_SIDES`, restated for the same reason;
+# `test_send_back_sides.py` pins the two together.
+FaultSide = Literal["work", "spec", "harness", "merge", "paperwork"]
 TaskPriority = Literal["low", "medium", "high", "critical"]
 JobSessionMode = Literal["new", "resume"]
 
@@ -477,6 +480,7 @@ def update_task(
     spec_document: Optional[str] = None,
     failing_pieces: Optional[List[Dict[str, str]]] = None,
     reason_class: Optional[SendBackClass] = None,
+    fault_side: Optional[FaultSide] = None,
     blocker: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Update a task's lifecycle status, notes, or the requirements it serves.
@@ -510,6 +514,10 @@ def update_task(
         reason_class: Required with "revision_needed": why the work goes back, one of "defect",
             "regression", "broken-check", "merge-needed", "evidence-only" or "flaky", with the
             sentence of reason in notes. A send-back without it is refused, naming the classes.
+        fault_side: Required with "revision_needed": whose fault it is, one of "work" (the
+            builder's change), "spec" (the specification it built against), "harness" (the
+            checks, tools or environment), "merge" (a conflict with other work) or "paperwork"
+            (evidence or records only). A send-back without it is refused, naming the sides.
         blocker: With "completed", by the builder of a task that was sent back: what stops it
             from proceeding without other work. A task sent back whose own changes are unchanged
             cannot be completed again (refused: commit a change, or name a blocker, or ask the
@@ -530,6 +538,8 @@ def update_task(
         body["failing_pieces"] = failing_pieces
     if reason_class is not None:
         body["reason_class"] = reason_class
+    if fault_side is not None:
+        body["fault_side"] = fault_side
     if blocker is not None:
         body["blocker"] = blocker
     if status == "completed":
