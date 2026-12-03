@@ -61,7 +61,13 @@ async def test_the_listing_offers_the_firing_choice_on_exactly_the_jobs_with_a_b
     offered = {job["key"] for job in listed if job["firing_choice"]}
     assert (
         offered
-        == {"chapters", "build-retrospective", "pre-mortem", "overview-note"}
+        == {
+            "chapters",
+            "build-retrospective",
+            "pre-mortem",
+            "overview-note",
+            "send-back-classifier",
+        }
         == set(manager.HAS_BUTTON)
     )
     retrospective = next(job for job in listed if job["key"] == "build-retrospective")
@@ -107,6 +113,7 @@ async def test_each_job_says_whether_it_can_run_without_a_runner(app, auth_heade
         manager.BUILD_RETROSPECTIVE: True,
         manager.PRE_MORTEM: True,
         manager.OVERVIEW_NOTE: True,
+        manager.SEND_BACK_CLASSIFIER: True,
         manager.MENDER: True,
     }
 

@@ -297,6 +297,7 @@
   ],
   "update_task": [
     "blocker",
+    "contest_side",
     "failing_pieces",
     "fault_side",
     "notes",
