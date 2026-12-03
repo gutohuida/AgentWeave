@@ -215,7 +215,7 @@ def e2e():
     code2, csnap = api("GET", f"{A}/accounting/conversations/{conv}")
     blob = json.dumps([snap, csnap])
     check("6d accounting surfaces show tokens and no $0.00", code == 200 and code2 == 200 and ((snap.get("budget") or {}).get("used_tokens") or 0) > 0 and "$0.00" not in blob, f"used_tokens={(snap.get('budget') or {}).get('used_tokens')}")
-    check("7 user's OpenCode config/credentials unchanged", user_state_hash() == before)
+    check("7 an OpenCode turn ran and the user's OpenCode config/credentials are unchanged", run.get("status") == "completed" and any(u["runner"] == "opencode" for u in usage) and user_state_hash() == before, f"completed={run.get('status')} opencode_turns={sum(1 for u in usage if u['runner'] == 'opencode')}")
     print(f"e2e took {time.time() - t0:.0f}s")
 
 
