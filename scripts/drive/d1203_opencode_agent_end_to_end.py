@@ -191,14 +191,14 @@ def e2e():
         if p.exists() and "beta" in p.read_text(encoding="utf-8", errors="replace")
     ]
     check("4b the edit is on the agent's branch/worktree", bool(edited), f"branches={branch.split()} files={[str(p) for p in edited]}")
-    msgs = ro("select * from messages where project_id=? and to_agent=? and from_agent=?", (pid, PEER, AGENT)) if "messages" in tables() else []
+    msgs = ro("select * from messages where project_id=? and recipient=? and sender=?", (pid, PEER, AGENT)) if "messages" in tables() else []
     check("4c the peer received the message", bool(msgs), f"{len(msgs)} message(s)")
     ev_table = "requirement_evidence" if "requirement_evidence" in tables() else None
     ev = ro(f"select * from {ev_table} where project_id=?", (pid,)) if ev_table else []
     check("4d evidence is recorded", bool(ev), f"table={ev_table} rows={len(ev)}")
 
     session1 = run.get("session_id")
-    check("session id present on the first run", bool(session1), str(session1))
+    check("5a session id present on the first run", bool(session1), str(session1))
     trigger(A, "Reply with the word OK.", conv)
     run2 = wait_run(pid, AGENT, card_handler(A, True, seen)) or {}
     print("run 2:", run2 and {k: run2.get(k) for k in ("id", "status", "session_id", "conversation_id")})
@@ -214,7 +214,7 @@ def e2e():
     code, snap = api("GET", f"{A}/accounting")
     code2, csnap = api("GET", f"{A}/accounting/conversations/{conv}")
     blob = json.dumps([snap, csnap])
-    check("6d accounting surfaces show tokens and no $0.00", code == 200 and code2 == 200 and (snap.get("budget") or {}).get("used_tokens", 0) > 0 and "$0.00" not in blob, f"used_tokens={(snap.get('budget') or {}).get('used_tokens')}")
+    check("6d accounting surfaces show tokens and no $0.00", code == 200 and code2 == 200 and ((snap.get("budget") or {}).get("used_tokens") or 0) > 0 and "$0.00" not in blob, f"used_tokens={(snap.get('budget') or {}).get('used_tokens')}")
     check("7 user's OpenCode config/credentials unchanged", user_state_hash() == before)
     print(f"e2e took {time.time() - t0:.0f}s")
 
