@@ -377,7 +377,7 @@ Spec `spec/changes/opencode-is-a-fourth-runner`. The components are the real one
 - `src/components/agents/pool/OpenCodeAccess.tsx`: `OpenCodeAccess`, the project's OpenCode sign-ins on its General settings page (its free models, a provider signed in with OpenCode, one set up here by the name of the variable holding its key, chosen by searching OpenCode's whole provider list with the provider's usual variable suggested); and `OpenCodeNotices`, the install and signed-out warnings, which a profile's Running page shows under its pool.
 - `src/components/settings/OpenCodeRepoConfigRow.tsx`: the project Permissions page's switch for a repository's own OpenCode setup, Ignored or Honoured (`opencode_repo_config`, ignored by default).
 
-Decided by the operator on 2026-12-03: sign-ins are listed once, in project settings, with only the warnings on a profile's page; the switch reads Ignored / Honoured; the provider list is OpenCode's whole catalogue (`mock/opencodeProviders.ts`, 326 providers, generated from the models.dev cache OpenCode keeps).
+Decided by the operator on 2026-12-03: sign-ins are listed once, in project settings, with only the warnings on a profile's page; the switch reads Ignored / Honoured; the provider list is OpenCode's whole catalogue (`mock/opencodeProviders.ts`, 326 providers, generated from the models.dev cache OpenCode keeps). OpenCode shows its own published mark (`siOpencode` from `simple-icons`, in `Icon.tsx`'s `PROVIDER_MARKS`), not initials. Approved by the operator on 2026-12-03 as it renders.
 - `src/components/accounting/spend.ts`: OpenCode leads with tokens, hovering its split, as Codex does.
 
 Every payload is hand-written (`// mock state`) from the spec's Contract and the free models the 2026-12-03 probe listed.
