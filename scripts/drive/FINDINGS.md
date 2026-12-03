@@ -42276,7 +42276,7 @@ The timed sync retries a push only when its landing reads `unreachable`, `creden
 
 ## F1223 — Agents' hand-made checkouts delete main's `hub/ui/node_modules/.bin` through a junction, and the hub-ui check fails with "'eslint' is not recognized"
 
-**Status:** open (main's `node_modules` restored 2026-12-03 with `npm install --no-save`; the cause is not fixed)
+**Status:** fixed 2026-12-03 for Claude agents in this repo: `.claude/hooks/worktree-remove-guard.py` refuses `git worktree remove` in Bash/PowerShell and points to `scripts/remove_worktree.py`, which unlinks links first (tests/test_worktree_remove_guard.py). Main's `node_modules` was restored with `npm install --no-save`. Codex and Copilot agents do not load Claude hooks and are not covered.
 **Source:** found by driving, 2026-12-03: SSEHS-6 (task-b0c48e99c203), check run chk-05a0c97ae7d2 on `:8000`. Since 2026-11-12 the same `hub-ui` failure appears in about 80 task check runs and 9 main check runs (`task_check_runs` / `main_check_runs` results, read with `mode=ro`), in bursts on 11-12, 11-13, 11-14→11-16, 11-20, 11-28 and 12-02.
 **Theme:** Worktrees / environment
 **Ready:** yes
@@ -42289,3 +42289,13 @@ Why it is always eslint: the delete walks entries in sorted order and stops at t
 The 2026-12-02 instance: AFCOS-4's reviewer (QA run-06fe1ff53a56) created `.agentweave/reviews/QAprobe.run-qaafcos4foreign` at 21:17:50 with `ensure_review_checkout`, which links `node_modules`. At 21:18:14 it ran `git worktree remove --force` on it, and git answered "failed to delete … Invalid argument". At 21:18:42, SSEHS-6's reviewer found eslint missing. At 21:16 the same reviewer had also run `thread_cleanup.sweep_project` from main's unpatched `hub/` against a trial DB copy. That removed three *live* review checkouts on `:8000`, SSEHS-6's among them.
 
 Test: an agent-facing way to remove a checkout leaves a junction's target intact. Only the Hub's removals are covered today (test_worktree_removal_links).
+
+## F1224 — A PR whose only failure is also failing on master waits as a draft, and nothing asks anyone to fix master
+
+**Status:** open (master's own failure fixed on thread/Architect/conv-f562a0049c9e: `usageWindows.ts` parses `resets_at` through `hubDate`)
+**Source:** found by driving, 2026-12-03: build-5b6c42ed1662 (AFCOS), PR #29 at 9e0b5e0. Its `ui-test` failed in run 46973061593 on `hubTime.test.ts > leaves no raw new Date(value)…`, naming `components/accounting/usageWindows.ts`. Master's tip 34bb4e6 ("Auto-snapshot: Architect's turn", the SSEHS spec mock, pushed straight to master) fails it the same way: CI run 46941260196, and the Hub's own main check at 18:31:53. So `read_ci` answered `failing_on_main` (`hub/hub/pull_requests.py:306`), `_apply_ci` sent nothing back (FR-11, as designed), and the PR stayed a draft. Every PR opened after it carries the same red check.
+**Theme:** PR landing / CI
+**Ready:** yes
+**Tier:** 1
+
+FR-11 is right to spare the task. The gap is that `failing_on_main` has no owner. The build view shows the check as failing on main too, but no task, notice or message asks anybody to fix master. Nothing retries the PR's CI once master is green either: `_ci_plan` polls only while the state is `pending`. The operator read it as "the Hub did not correct itself as it normally does". Seam: when a build's CI reads `failing_on_main`, the operator (or the build's lead) is told which master commit broke which check. Once master's latest commit passes that check, the PR is brought up to date with master and its CI read again.

@@ -10,6 +10,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py -3.11 \"$CLAUDE_PROJECT_DIR/.claude/hooks/worktree-remove-guard.py\"",
+            "timeout": 10
+          }
+        ]
       }
     ]
   }
