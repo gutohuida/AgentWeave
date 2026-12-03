@@ -278,3 +278,35 @@ def test_the_tool_is_registered_and_reads_the_route(monkeypatch):
     mcp_server.read_model_record()
     assert seen == [("GET", "/model-record")]
     assert "read_model_record" in mcp_server._CALLABLE_TOOLS
+
+
+@pytest.mark.asyncio
+async def test_an_estimated_turn_is_priced_and_only_a_turn_with_neither_is_unpriced(
+    app, run_headers  # noqa: F811
+):
+    """spend-units FR-15: Codex and Copilot turns with estimates report them per model, and only
+    the one Codex turn with neither figure counts as unpriced."""
+    codex, copilot = "gpt-5.1-codex", "claude-haiku-5-5"
+    rows = []
+    for run_id, task, minute, model, micros in (
+        ("e-1", "t-e1", 1, codex, 2000),
+        ("e-2", "t-e2", 2, codex, 3000),
+        ("e-3", "t-e3", 3, codex, None),
+        ("e-4", "t-e4", 4, copilot, 700),
+    ):
+        runs = _run(run_id, task, minute, model, None)
+        runs[1].estimated_usd_micros = micros
+        rows += [_task(task), *runs]
+    await _seed(*rows)
+
+    response = await app.get(ROUTE, headers=run_headers)
+    assert response.status_code == 200, response.text
+    record = {row["model"]: row for row in response.json()["models"]}
+
+    assert record[codex]["estimated_usd_micros"] == 5000
+    assert record[codex]["cost_usd_micros"] == 0
+    assert record[codex]["priced_turns"] == 2
+    assert record[codex]["unpriced_turns"] == 1
+    assert record[copilot]["estimated_usd_micros"] == 700
+    assert record[copilot]["unpriced_turns"] == 0
+    assert response.json()["sample"]["unpriced_turns"] == 1
