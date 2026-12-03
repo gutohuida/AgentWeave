@@ -38,9 +38,8 @@ from .runner_provider import runner_probe_config
 # Live equivalent: RUNNER_CLIS in hub/hub/db/models.py — the only registry that binds.
 #   `copilot` has no row here: `probe_agent` asks `CopilotProbe` before this table is read
 #   (`a-copilot-agent-runs-over-acp` D15, which deleted the row and its env-token branch).
-#   `opencode` has none either: its row named the retired OpenCode runner (F536), and the runner
-#   CLI of `opencode-is-a-fourth-runner` is judged by `_RUNNERS_AWAITING_ADAPTER` below until its
-#   adapter answers instead.
+#   `opencode` has none either: its row named the retired OpenCode runner (F536); the runner CLI
+#   of `opencode-is-a-fourth-runner` is answered by its adapter (`opencode_home.launch_verdict`).
 # Removal: "native" still backs probe_agent's default at line 63 and "manual" still arrives
 #   from legacy session.json, so neither is removable; kimi/codex_mcp/claude_proxy have no
 #   writer but a hand-made POST /session/sync (session_sync.py:46) or /agents/register payload
@@ -65,13 +64,6 @@ LEGACY_RUNNER_CLI: Dict[str, Optional[str]] = {
 #: with `runner_id IS NULL` was reported as `Runner CLI 'probe-norunner' was not found in PATH`,
 #: sending the operator to look for a binary named after their own agent.
 RUNNER_UNBOUND = "unbound"
-
-#: Runner CLIs a `Runner` row may name (`RUNNER_CLIS`) whose adapter has not landed yet: OpenCode,
-#: admitted by migration 0203 and given `OpenCodeAdapter` by the same change's `acp-transport` task
-#: (`opencode-is-a-fourth-runner`). Such a runner can be created, edited and bound, and is reported
-#: not runnable, naming why, rather than probed for a binary the Hub could not launch. Empty again
-#: once every runner CLI has an adapter.
-_RUNNERS_AWAITING_ADAPTER = {"opencode": "OpenCode"}
 
 
 def probe_agent(name: str, config: Dict[str, Any]) -> Dict[str, Any]:
@@ -132,26 +124,6 @@ def probe_agent(name: str, config: Dict[str, Any]) -> Dict[str, Any]:
     adapter = get_adapter(runner)
     if adapter is not None:
         return adapter.launchability(name, config)
-    if runner in _RUNNERS_AWAITING_ADAPTER:
-        # OpenCode's own verdict first (`opencode-is-a-fourth-runner` FR-2): not installed, too old,
-        # or no provider signed in for the model, each naming what to do. The adapter's
-        # `launchability` reads the same function once it lands.
-        from .opencode_home import launch_verdict
-
-        verdict = launch_verdict(config)
-        if not verdict["runnable"]:
-            return verdict
-        cli, present, _ = probe_binary(runner, cli_override, name)
-        return {
-            "runner": runner,
-            "cli": cli,
-            "present": present,
-            "authorized": True,
-            "runnable": False,
-            "reason": f"The Hub cannot launch {_RUNNERS_AWAITING_ADAPTER[runner]} runs yet: this "
-            "runner can be set up and bound, and runs once its turns are built.",
-        }
-
     cli, present, missing_reason = probe_binary(LEGACY_RUNNER_CLI.get(runner), cli_override, name)
 
     authorized = True
@@ -231,7 +203,7 @@ def resolve_agent_env(runner: str, config: Dict[str, Any]) -> Optional[Dict[str,
     # opting in, and that must survive. `CodexAdapter.guard_env` is the identity (design D10);
     # `CopilotAdapter.guard_env` is Copilot's one filter (`copilot_env.copilot_guard_env`), over
     # the inherited environment too. An unadapted runner (`claude_proxy`, `native`, `kimi`,
-    # `codex_mcp`, and `opencode` until its adapter lands) gets no further guard.
+    # and `codex_mcp`) gets no further guard.
     adapter = get_adapter(runner)
     if adapter is not None:
         proc_env = adapter.guard_env(proc_env, config)

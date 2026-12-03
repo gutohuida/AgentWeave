@@ -195,6 +195,7 @@ from ...usage_accounting import (
     record_turn_usage,
     settle_claude_session_totals,
     settle_copilot_credits,
+    settle_opencode_cost,
 )
 from ...utils import persist_accepted_event, persist_event, short_id
 
@@ -2450,7 +2451,24 @@ async def _trigger_agent_directly(
     runner_flags = [f for f in runner_flags if f not in _TRANSPORT_SENTINELS]
 
     copilot_turn: Optional[_CopilotTurn] = None
-    if runner == "copilot":
+    if runner == "opencode":
+        # As Copilot's below: OpenCode's RPC transport builds its own spawn, and its Hub-owned
+        # home is made current here, before the `Run` row exists (`opencode-is-a-fourth-runner`).
+        copilot_turn = await _prepare_opencode_turn(
+            project_id=project_id,
+            agent=agent,
+            config=config,
+            control_overrides=control_overrides,
+            rendered_context=rendered_context,
+            described_path=described_path,
+            runner_flags=runner_flags,
+            restrict_spec_writes=bool(spec_document),
+            repo_config=(
+                guard_project.opencode_repo_config if guard_project is not None else "ignored"
+            ),
+        )
+        cmd: List[str] = []
+    elif runner == "copilot":
         # An RPC transport builds its own argv inside its `run_turn` (`a-copilot-agent-runs-over-
         # acp` D1/D3): nothing here renders Copilot argv, so `build_command` is not asked -- it
         # would answer 501. What the turn needs instead is prepared, and every refusal is raised,
@@ -2468,7 +2486,7 @@ async def _trigger_agent_directly(
             restrict_spec_writes=bool(spec_document),
         )
         copilot_turn.surfaces = surfaces
-        cmd: List[str] = []
+        cmd = []
     elif run_transport is not None and run_transport.kind == "stream":
         try:
             cmd = build_command(
@@ -2588,7 +2606,11 @@ async def _trigger_agent_directly(
     env.pop("DATABASE_URL", None)
     env.pop("AW_BOOTSTRAP_API_KEY", None)
     env.pop("AW_TICKET_SECRET", None)
-    if copilot_turn is not None:
+    if copilot_turn is not None and copilot_turn.finish_env is not None:
+        # OpenCode's: the run's environment pointed at the agent's Hub-owned home, last, so no
+        # `env_vars` entry can move it out (FR-4); the MCP child inherits it with the rest.
+        env = copilot_turn.finish_env(env)
+    elif copilot_turn is not None:
         # Set last, after `env_vars` were merged, so no entry can move the run out of its
         # Hub-owned home (D4); the MCP child inherits it with the rest (D3).
         env["COPILOT_HOME"] = str(copilot_turn.home)
@@ -2697,7 +2719,14 @@ async def _trigger_agent_directly(
     # A provider runner's key, resolved into this run's environment, is scrubbed by its exact value
     # from everything the run records (slice 5 D7, review finding 2). Registered just before the
     # task exists and forgotten when it ends, however it ends.
-    run_secrets.register(run_id, [env.get("COPILOT_PROVIDER_API_KEY")])
+    run_secrets.register(
+        run_id,
+        [
+            env.get("COPILOT_PROVIDER_API_KEY"),
+            # An OpenCode runner's Hub-set providers' keys (`opencode-is-a-fourth-runner` D6).
+            *(env.get(var) for var in (copilot_turn.secret_vars if copilot_turn else ())),
+        ],
+    )
     # F603: where the turn started, so its commits can be carried onto a task it claims mid-turn.
     # Only an author's isolated checkout: a review turn's is not its work.
     if isolated_workspace is not None and review_context is None:
@@ -4158,6 +4187,7 @@ async def _execute_run(
             permission_mode=permission_mode,
             turn=copilot_turn,
             setup_events=setup_events,
+            runner=runner,
         )
         return
 
@@ -5060,6 +5090,11 @@ class _CopilotTurn:
     surfaces: Optional[Dict[str, Dict[str, str]]] = None
     #: `RpcTurnRequest.agent_config`: only the keys the turn reads (slice 5, finding 14).
     agent_config: Dict[str, Any] = field(default_factory=dict)
+    #: OpenCode's: the run's finished environment pointed at the agent's home (`opencode_home`).
+    #: None for Copilot, whose home is named by `COPILOT_HOME`.
+    finish_env: Optional[Callable[[Dict[str, str]], Dict[str, str]]] = None
+    #: Variables whose values are keys, scrubbed from everything the run records.
+    secret_vars: Tuple[str, ...] = ()
 
 
 async def _prepare_copilot_turn(
@@ -5163,6 +5198,91 @@ async def _prepare_copilot_turn(
     )
 
 
+async def _prepare_opencode_turn(
+    *,
+    project_id: str,
+    agent: str,
+    config: Dict[str, Any],
+    control_overrides: Dict[str, str],
+    rendered_context: Dict[str, Any],
+    described_path: str,
+    runner_flags: List[str],
+    restrict_spec_writes: bool,
+    repo_config: str,
+) -> _CopilotTurn:
+    """Make the agent's OpenCode home current for this turn, before any `Run` exists
+    (`opencode-is-a-fourth-runner` D2, D4, D6): the Hub-written config with the agent's stable
+    context as its `instructions`, and the user's sign-ins copied in. Both refusals are
+    `agent_wide`, as Copilot's: OpenCode missing, or a home that cannot be written or filled, stops
+    every turn of this agent and is repaired outside the Hub."""
+    from ... import opencode_home
+    from ...runner_events import diagnostic_event
+
+    if not opencode_home.opencode_command() and not config.get("cli"):
+        raise TriggerAgentError(
+            status.HTTP_409_CONFLICT,
+            "OpenCode isn't installed on this computer. Install OpenCode "
+            f"{opencode_home.MIN_VERSION_TEXT} or newer from opencode.ai, then try again.",
+            agent_wide=True,
+        )
+    providers = opencode_home.launch_providers(
+        config.get("opencode_providers"), config.get("provider_config")
+    )
+    try:
+        launch = await asyncio.to_thread(
+            opencode_home.prepare_agent_launch,
+            project_id,
+            agent,
+            base_env={},
+            stable_context=rendered_context.get("stable") or "",
+            repo_config=repo_config,
+            providers=providers,
+        )
+    except (OSError, ValueError, opencode_home.OpenCodeError) as exc:
+        raise TriggerAgentError(
+            status.HTTP_409_CONFLICT,
+            f"Could not prepare {agent}'s OpenCode home: {exc}",
+            agent_wide=True,
+        ) from exc
+
+    events: List[Any] = []
+    if launch.removed:
+        events.append(
+            diagnostic_event(
+                stream="opencode",
+                severity="warning",
+                summary=(
+                    "Removed from this agent's OpenCode home, because AgentWeave did not write "
+                    "them and they could decide its permissions or tools: "
+                    f"{', '.join(launch.removed)}."
+                ),
+                code="opencode.home_repaired",
+                facts={"removed": list(launch.removed)},
+            )
+        )
+
+    def _finish_env(env: Dict[str, str]) -> Dict[str, str]:
+        return opencode_home.run_env(
+            env, launch.home, config=launch.config, repo_config=repo_config, providers=providers
+        )
+
+    cli = config.get("cli")
+    return _CopilotTurn(
+        home=launch.home.path,
+        per_turn_context=rendered_context.get("per_turn") or "",
+        tool_surface_context=rendered_context.get("tool_surface") or "",
+        stable_context=rendered_context.get("stable") or "",
+        control_overrides=dict(control_overrides),
+        told_access_path=described_path,
+        restrict_spec_writes=restrict_spec_writes,
+        extra_flags=list(runner_flags),
+        cli=str(cli) if cli else None,
+        pre_turn_events=events,
+        finish_env=_finish_env,
+        secret_vars=tuple(p.api_key_var for p in providers),
+    )
+
+
 async def _execute_copilot_run(
     *,
     transport: RpcTransport,
@@ -5182,8 +5302,9 @@ async def _execute_copilot_run(
     repo_root: Optional[str] = None,
     permission_mode: Optional[str] = None,
     setup_events: Sequence[Any] = (),
+    runner: str = "copilot",
 ) -> None:
-    """A Copilot turn over ACP, through *transport* (`CopilotAdapter`'s, so
+    """A Copilot (or OpenCode, *runner*) turn over ACP, through *transport* (`CopilotAdapter`'s, so
     `copilot_acp.run_turn`) and the executor it shares with Codex. Only how the turn is started
     lives here (D18): Copilot's request carries the context `_prepare_copilot_turn` rendered, and
     its card carries the request's own input, which Codex's does not."""
@@ -5260,11 +5381,11 @@ async def _execute_copilot_run(
         )
 
     await _execute_rpc_run(
-        runner="copilot",
+        runner=runner,
         # The transport the turn started on decides what its session is stored as (D2), so a
         # runner switched mid-turn still records this turn's session as the transport's that made
         # it.
-        session_cli=transport.session_cli or "copilot",
+        session_cli=transport.session_cli or runner,
         start_turn=_start_turn,
         refusal_label=transport.refusal_label,
         project_id=project_id,
@@ -5758,6 +5879,15 @@ async def _execute_rpc_run(
                 settled = await settle_copilot_credits(
                     db,
                     accounting_sample,
+                    project_id=project_id,
+                    agent=agent,
+                    session_id=session_id,
+                )
+                # OpenCode's dollar estimate, settled the same way against the session's last
+                # recorded cost (FR-12). It acts only on an OpenCode sample, and never raises.
+                settled = await settle_opencode_cost(
+                    db,
+                    settled,
                     project_id=project_id,
                     agent=agent,
                     session_id=session_id,

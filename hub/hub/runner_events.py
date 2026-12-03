@@ -536,6 +536,10 @@ class AccountingSample:
     #: Not persisted. Set only by CopilotUsageLedger.finish (design D2); settle_copilot_credits
     #: reads it to decide whether to act on a sample at all.
     credit_session_new: Optional[bool] = None
+    #: The turn's dollar estimate as its runner priced it (OpenCode's `cost.amount`, settled by
+    #: `settle_opencode_cost`), stored as `turn_usage.estimated_usd_micros` when no Hub price
+    #: applies. Only ever above zero: a turn priced at zero has no estimate (FR-12).
+    reported_estimate_usd_micros: Optional[int] = None
 
     @classmethod
     def summed(cls, samples: List["AccountingSample"]) -> Optional["AccountingSample"]:
@@ -579,6 +583,7 @@ class AccountingSample:
             "session_totals",
             "credit_session_new",
             "api_key_source",
+            "reported_estimate_usd_micros",
         ):
             newer_value = getattr(newer, name)
             values[name] = newer_value if newer_value is not None else getattr(self, name)

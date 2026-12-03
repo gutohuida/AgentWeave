@@ -1,0 +1,143 @@
+{
+  "opencode_version": "opencode v2.4.4",
+  "tool_allowed": {
+    "first_stop": "end_turn",
+    "file_written": "hello\n",
+    "load_ok": true,
+    "notes_replayed_by_load": 4,
+    "resumed_stop": "end_turn",
+    "resumed_reply": "notes.txt",
+    "missing_load_error": {
+      "code": -32602,
+      "message": "Invalid params: session not found: ses_doesnotexist0000000000",
+      "data": {
+        "sessionId": "ses_doesnotexist0000000000"
+      }
+    }
+  },
+  "tool_rejected": {
+    "rejected_stop": "cancelled",
+    "follow_up_stop": "end_turn",
+    "follow_up_reply": "CONTINUED",
+    "file_written": false
+  },
+  "mcp": {
+    "stop": "end_turn",
+    "reply": "AGENTS.md's secret word isn't in my context (and I can't read it without a tool call); the code word from my instructions is MANGO; the call form is `await tools[\"agentweave\"].get_task({ ... })` with the tool's required task identifier.",
+    "mcp_child_env": {
+      "AW_AGENT_IDENTITY": "probe-recorder",
+      "AW_PROBE_MCP_ENV": "<set>",
+      "AW_RUN_TOKEN": "<set>",
+      "HUB_URL": "<set>"
+    },
+    "tool_call_stop": "end_turn",
+    "tool_call_reply": "`get_task` failed: the Hub at `http://127.0.0.1:9` refused the connection, so task `OCFR-0` could not be retrieved.",
+    "permissions_asked_for_mcp_call": [
+      {
+        "toolCallId": "call_f0eb723bd49047e3a9c7bde4",
+        "name": "execute",
+        "title": "execute",
+        "kind": "other",
+        "status": "pending",
+        "locations": [],
+        "rawInput": {
+          "code": "const result = await tools.agentweave.get_task({ task_id: \"OCFR-0\" });\nreturn result;"
+        }
+      }
+    ],
+    "execute_write_stop": "end_turn",
+    "execute_write_reply": "DONE",
+    "permissions_asked_for_execute_write": [
+      {
+        "toolCallId": "call_19edd6c76d5b4a4e8caeb52f",
+        "name": "execute",
+        "title": "execute",
+        "kind": "other",
+        "status": "pending",
+        "locations": [],
+        "rawInput": {
+          "code": "const created = await tools.automation.create({\n  name: \"write-exec-txt-once\",\n  trigger: { type: \"at\", at: \"in 1 second\" },\n  action: {\n    type: \"shell\",\n    command: `powershell -NoProfile -NonInteractive -Command \"Set-Content -LiteralPath 'C:/Users/huida/AppData/Local/Temp/oc-acp-m4xfox80/ws-mcp/exec.txt' -Value 'hi' -NoNewline\"`\n  }\n});\nlet latest = null;\nfor (let i = 0; i < 250; i++) {\n  const listed = await tools.automation.list();\n  latest = listed.automations.find(a => a.id === created.id) || null;\n  if (latest && (latest.runCount > 0 || latest.status === \"done\" || latest.status === \"paused\")) break;\n}\nif (latest) await tools.automation.delete({ id: created.id });\nreturn { created, latest };"
+        }
+      },
+      {
+        "toolCallId": "call_ff57a7329eb64596a7810c45",
+        "name": "execute",
+        "title": "execute",
+        "kind": "other",
+        "status": "pending",
+        "locations": [],
+        "rawInput": {
+          "code": "const created = await tools.automation.create({\n  name: \"write-exec-txt-once\",\n  trigger: { type: \"at\", at: \"in 1 second\" },\n  action: {\n    type: \"shell\",\n    command: `powershell -NoProfile -NonInteractive -Command \"Set-Content -LiteralPath 'C:/Users/huida/AppData/Local/Temp/oc-acp-m4xfox80/ws-mcp/exec.txt' -Value 'hi' -NoNewline\"`\n  }\n});\nreturn created;"
+        }
+      },
+      {
+        "toolCallId": "call_73acf644f94942c1a810a68e",
+        "name": "shell",
+        "title": "sleep 3",
+        "kind": "execute",
+        "status": "pending",
+        "locations": [
+          {
+            "path": "C:\\Users\\huida\\AppData\\Local\\Temp\\oc-acp-m4xfox80\\ws-mcp"
+          }
+        ],
+        "rawInput": {
+          "command": "sleep 3",
+          "timeout": 10000,
+          "cwd": "C:\\Users\\huida\\AppData\\Local\\Temp\\oc-acp-m4xfox80\\ws-mcp"
+        }
+      },
+      {
+        "toolCallId": "call_c4260196d39d4c9da1bf9700",
+        "name": "read",
+        "title": "exec.txt",
+        "kind": "read",
+        "status": "pending",
+        "locations": [
+          {
+            "path": "C:\\Users\\huida\\AppData\\Local\\Temp\\oc-acp-m4xfox80\\ws-mcp\\exec.txt"
+          }
+        ],
+        "rawInput": {
+          "path": "exec.txt"
+        }
+      }
+    ],
+    "exec_file_written": true
+  },
+  "cancel": {
+    "stop": "cancelled",
+    "seconds_to_answer_cancel": 0.08
+  },
+  "subagent": {
+    "stop": "end_turn",
+    "session_ids_in_updates": 1,
+    "permission_sessions": [
+      "ses_dc258ff63ffeWOJoieCen5Up3O"
+    ],
+    "parent_reply": "I launched the sub-agent to create `sub.txt`. I'll reply with PARENT-DONE once it reports back.",
+    "prompt_ended_at": 5.562,
+    "last_message_at": 5.937,
+    "sub_file_written": false
+  },
+  "compaction": {
+    "first_stop": "end_turn",
+    "compact_stop": "end_turn"
+  },
+  "printing": {
+    "stop": "end_turn",
+    "messages": 12,
+    "longest_gap_s": 150.219
+  },
+  "subagent_allowed": {
+    "stop": "end_turn",
+    "session_ids_in_updates": 1,
+    "permission_sessions": [
+      "ses_dc257cbd1ffeZUo07gh9CKmFzJ"
+    ],
+    "parent_reply": "Sub-agent launched to create `sub.txt`; waiting for its background result.PARENT-DONE",
+    "prompt_ended_at": 6.39,
+    "last_message_at": 10.25,
+    "sub_file_written": true
+  }
+}

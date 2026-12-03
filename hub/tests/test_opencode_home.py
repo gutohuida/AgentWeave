@@ -273,8 +273,8 @@ def test_the_hub_written_config_carries_exactly_the_hubs_settings():
     error, so every key is pinned here."""
     agent = opencode_home.render_config(
         worker=False,
-        mcp_command=["py", "-m", "hub.mcp_server"],
         providers=[opencode_home.HubProvider("openrouter", "OPENROUTER_API_KEY")],
+        instructions=["/home/instructions/agentweave.md"],
     )
     assert set(agent) == {
         "$schema",
@@ -282,23 +282,19 @@ def test_the_hub_written_config_carries_exactly_the_hubs_settings():
         "compaction",
         "autoupdate",
         "share",
-        "mcp",
         "provider",
+        "instructions",
     }
     assert agent["permission"] == {"*": "ask"}
     assert agent["compaction"] == {"auto": True}
-    assert agent["mcp"] == {
-        "agentweave": {
-            "type": "local",
-            "command": ["py", "-m", "hub.mcp_server"],
-            "enabled": True,
-            "timeout": opencode_home.OPENCODE_MCP_TIMEOUT_MS,
-        }
-    }
+    # The Hub's tool server is named over ACP, never here (`acp-mcp.jsonl`).
+    assert "mcp" not in agent
+    assert agent["instructions"] == ["/home/instructions/agentweave.md"]
     assert agent["provider"] == {"openrouter": {"options": {"apiKey": "{env:OPENROUTER_API_KEY}"}}}
-    worker = opencode_home.render_config(worker=True, mcp_command=["py"])
+    worker = opencode_home.render_config(worker=True, instructions=["/x.md"])
     assert worker["permission"] == {"*": "deny"}
-    assert "mcp" not in worker and worker["compaction"] == {"auto": True}
+    assert "mcp" not in worker and "instructions" not in worker
+    assert worker["compaction"] == {"auto": True}
 
 
 def test_each_launch_rewrites_the_config_and_removes_what_the_hub_did_not_write(tmp_path):
@@ -441,9 +437,12 @@ def test_each_launch_replaces_the_homes_credentials_with_the_users(fake, tmp_pat
     before = hashlib.sha256(user_store.read_bytes()).hexdigest()
 
     launch = opencode_home.prepare_agent_launch(
-        "proj-a", "builder", base_env={}, mcp_command=["py"]
+        "proj-a", "builder", base_env={}, stable_context="charter and briefing"
     )
     home = launch.home
+    instructions = home.path / "instructions" / "agentweave.md"
+    assert launch.config["instructions"] == [str(instructions)]
+    assert instructions.read_text(encoding="utf-8") == "charter and briefing"
     assert [r["id"] for r in fake.held(home)] == ["c1"]
     assert hashlib.sha256(user_store.read_bytes()).hexdigest() == before
 
@@ -672,11 +671,10 @@ async def test_a_project_set_provider_s_model_runs_on_a_runner_and_is_judged_by_
         assert "set up in AgentWeave with the variable OPENROUTER_API_KEY" in verdict["reason"]
         assert "isn't signed in" not in verdict["reason"]
 
-    # The variable set: OpenCode's verdict passes, so what remains is only that its turns are
-    # not built yet (`acp-transport`), never the provider.
+    # The variable set: OpenCode's verdict passes, and the runner runs.
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-x")
     for verdict in await verdicts():
-        assert verdict["reason"].startswith("The Hub cannot launch OpenCode runs yet")
+        assert verdict["runnable"] is True and verdict["reason"] is None
 
     # Removed from the project: the model's provider is signed in nowhere again.
     await app.delete(f"{BASE}/opencode/providers/openrouter", headers=auth_headers)
