@@ -27,6 +27,7 @@ import {
 } from './model'
 import { Section } from './SpecDocumentBody'
 import '@/styles/spec-page.css'
+import { presentSpend } from '@/components/accounting/spend'
 
 /** The document's builds, newest first, each with its numbers live (FR-7). */
 export function SpecBuildsSection({
@@ -111,7 +112,10 @@ function BuildCard({ build: b, now, flash, onOpenRuns, onStop }: { build: BuildV
   // runs ran and none of them reported one.
   const known = [b.cost.build, b.cost.review, b.cost.lead, b.cost.mend].filter((v): v is number => v !== null)
   const totalCost = known.reduce((n, v) => n + v, 0)
-  const costFigure = !known.length && b.runs > 0 ? 'unknown' : formatMoney(totalCost)
+  // The build's whole spend by harness where served (spend-units FR-1, FR-7): its own unit, or one
+  // ≈ sum when mixed; an older Hub's reported dollars otherwise. Unknown is never $0.00 (FR-9).
+  const spendView = presentSpend(b.spend)
+  const costFigure = spendView ? spendView.headline : b.spend ? (b.runs > 0 ? 'unknown' : '—') : !known.length && b.runs > 0 ? 'unknown' : formatMoney(totalCost)
   const approved = b.tasks.approved ?? 0
   const people: Array<{ name: string; role: string }> = [
     ...(b.lead ? [{ name: b.lead, role: 'Lead' }] : []),
@@ -188,7 +192,7 @@ function BuildCard({ build: b, now, flash, onOpenRuns, onStop }: { build: BuildV
         />
         <Meter
           title="Cost"
-          figure={`${costFigure}${b.budget ? ` of ${formatMoney(b.budget)}` : ''}${b.unpriced ? ` · ${b.unpriced} unpriced` : ''}`}
+          figure={`${costFigure}${b.budget ? ` of ${formatMoney(b.budget)}` : ''}${(b.spend ? b.spend.unpriced_turns : b.unpriced) ? ` · ${b.spend ? b.spend.unpriced_turns : b.unpriced} unpriced` : ''}`}
           parts={[
             { key: 'build', label: 'Building', value: b.cost.build ?? 0, tone: 'var(--blue)', figure: formatMoney(b.cost.build ?? 0) },
             { key: 'review', label: 'Reviewing', value: b.cost.review ?? 0, tone: 'var(--amber)', figure: formatMoney(b.cost.review ?? 0) },

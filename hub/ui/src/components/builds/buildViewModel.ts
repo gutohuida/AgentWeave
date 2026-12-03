@@ -2,6 +2,7 @@ import type { CheckState } from '@/lib/checkState'
 import type { TaskStatus } from '@/components/spec/page/model'
 import { TASK_STATUS_LABEL } from '@/components/spec/page/model'
 import type { CostCell } from '@/lib/format'
+import { mergeSpends, type Spend } from '@/components/accounting/spend'
 import { hubDate } from '@/lib/hubTime'
 import type { BuildPullRequest } from '@/api/pullRequests'
 
@@ -121,6 +122,8 @@ export interface BuildRunRead {
   cost_state: RunCostState
   /** Set only when `cost_state` is `measured`. Never 0 for an unmeasured cost. */
   cost_usd_micros: number | null
+  /** The run's spend in its harness's own unit, with any estimate (spend-units Contract). */
+  spend?: Spend | null
   tokens: { input: number | null; output: number | null; cache_read: number | null; cache_write: number | null } | null
   /** The task moves this run made, in sequence order (empty when it made none). */
   moves: Array<{ from: string | null; to: string }>
@@ -283,12 +286,18 @@ export function runSeconds(run: BuildRunRead, now: Date): number {
   return Math.max(0, Math.round((end - start) / 1000))
 }
 
+/** Whether a finished run has a dollar figure, reported or estimated (spend-units D1). */
+function pricedRun(run: BuildRunRead): boolean {
+  if (run.spend) return run.spend.usd_micros != null
+  return run.cost_state === 'measured' && run.cost_usd_micros != null
+}
+
 /** A run's own cost cell. Unpriced is never zero; a run still going, or one that reported no
- *  usage, has no figure. */
+ *  usage, has no figure. The figure itself is the run's `spend` (`CostText`). */
 export function runCost(run: BuildRunRead): CostCell {
-  if (run.cost_state === 'measured' && run.cost_usd_micros != null) return { kind: 'cost', usd: run.cost_usd_micros / 1_000_000 }
-  if (run.cost_state === 'unpriced') return { kind: 'unpriced' }
-  return { kind: 'none' }
+  if (run.cost_state === 'running' || run.cost_state === 'unreported') return { kind: 'none' }
+  if (pricedRun(run)) return { kind: 'cost', usd: (run.spend?.usd_micros ?? run.cost_usd_micros ?? 0) / 1_000_000 }
+  return { kind: 'unpriced' }
 }
 
 /** A total over runs: what was priced, and how many runs it leaves out and why. */
@@ -299,18 +308,25 @@ export interface CostTotal {
   /** Finished runs with no usage reported: also left out of `usd`. */
   unreported: number
   running: number
+  /** Every finished run's spend, summed by harness: what the figure shows. */
+  spend: Spend
 }
 
 export function costTotal(runs: BuildRunRead[]): CostTotal {
-  const t: CostTotal = { usd: 0, priced: 0, unpriced: 0, unreported: 0, running: 0 }
+  const t: CostTotal = { usd: 0, priced: 0, unpriced: 0, unreported: 0, running: 0, spend: mergeSpends([]) }
+  const spends: Array<Spend | null | undefined> = []
   for (const run of runs) {
-    if (run.cost_state === 'measured' && run.cost_usd_micros != null) {
-      t.usd += run.cost_usd_micros / 1_000_000
-      t.priced += 1
-    } else if (run.cost_state === 'unpriced') t.unpriced += 1
-    else if (run.cost_state === 'running') t.running += 1
-    else t.unreported += 1
+    if (run.cost_state === 'running') t.running += 1
+    else if (run.cost_state === 'unreported') t.unreported += 1
+    else {
+      spends.push(run.spend)
+      if (pricedRun(run)) {
+        t.usd += (run.spend?.usd_micros ?? run.cost_usd_micros ?? 0) / 1_000_000
+        t.priced += 1
+      } else t.unpriced += 1
+    }
   }
+  t.spend = mergeSpends(spends)
   return t
 }
 

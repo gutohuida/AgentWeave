@@ -4,6 +4,7 @@ import { ApiError, deleteJson, getJson, patchJson, postJson, putJson } from './c
 import { useConfigStore } from '@/store/configStore'
 import { requestRefresh, useSSE } from '@/hooks/useSSE'
 import type { BuildPullRequest } from './pullRequests'
+import type { Spend } from '@/components/accounting/spend'
 import type { KeptWork } from '@/store/specDeletionStore'
 
 export interface SpecEntry {
@@ -199,6 +200,8 @@ export interface SpecBuild {
   budget_cap_usd: number | null
   spent_usd: number | null
   unpriced_turns: number
+  /** The build's spend by harness, with any estimate (spend-units Contract). */
+  spend?: Spend | null
   window_start: string | null
   window_end: string | null
   landing: BuildLanding
@@ -497,6 +500,8 @@ export interface RoadmapSliceRow {
   tasks_total: number
   cost_usd: number | null
   unpriced_turns: number
+  /** The slice's spend by harness, with any estimate (spend-units Contract). */
+  spend?: Spend | null
   built_at: string | null
   started_at: string | null
   waits_for: string[]
@@ -511,6 +516,8 @@ export interface RoadmapProgressFigures {
   built: number
   total: number
   cost_usd: number
+  /** The roadmap's spend by harness, with any estimate (spend-units Contract). */
+  spend?: Spend | null
   unpriced_turns: number
 }
 

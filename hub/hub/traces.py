@@ -73,6 +73,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from . import run_secrets
+from . import spend as spend_module
 from .db.models import (
     Conversation,
     InboundQueueEntry,
@@ -2082,6 +2083,10 @@ async def _describe_runs(
             if micros is not None and summary["cost_state"] == "measured"
             else None
         )
+        # The run's `spend` object (spend-units D4): its own unit and any estimate, once ended.
+        summary["spend"] = spend_module.of_usages(
+            [measured] if summary["cost_state"] != "running" else []
+        )
         summary["model"] = (measured.model if measured and measured.model else None) or (
             summary.get("model") or None
         )
@@ -2259,11 +2264,14 @@ def _empty_totals() -> Dict[str, Any]:
         "tool_calls": 0,
         "tool_errors": 0,
         "wait_seconds": 0.0,
+        "_spend": spend_module.Spend(),
     }
 
 
 def _add(totals: Dict[str, Any], item: Dict[str, Any]) -> None:
     totals["count"] += 1
+    if item.get("usage") is not None and item["cost_state"] != "running":
+        totals["_spend"].add_usage(item["usage"])
     if item["error_kind"]:
         totals["errors"] += 1
         totals["error_kinds"][item["error_kind"]] += 1
@@ -2288,6 +2296,7 @@ def _add(totals: Dict[str, Any], item: Dict[str, Any]) -> None:
 
 
 def _close(totals: Dict[str, Any]) -> Dict[str, Any]:
+    totals["spend"] = totals.pop("_spend").view()
     timed = totals["count"] - totals["running"]
     totals["duration_avg_seconds"] = totals["duration_seconds"] / timed if timed else None
     return totals
@@ -2414,6 +2423,7 @@ async def trace_totals(
             item["task"] = task_id or (run[1] if run else None)
             measured = usage.get(run_id)
             item["cost_state"] = _cost_state(run_status, measured, bool(ended))
+            item["usage"] = measured
             if measured is not None:
                 if item["cost_state"] == "measured":
                     item["micros"] = measured.api_equivalent_usd_micros

@@ -10,6 +10,7 @@ import type { ModelDescriptor } from '@/api/modelCatalog'
 import { formatDateTime, formatDuration, formatTokenBreakdown, formatUsage } from '@/lib/format'
 import { catalogModelOptions, runnerChoiceOptions } from './settingsOptions'
 import { LoadingThread } from '@/components/common/LoadingThread'
+import { presentSpend, spendText } from '@/components/accounting/spend'
 
 /** Project settings → Manager: the work the Hub does in the background with a model.
  *
@@ -226,14 +227,20 @@ function startedBy(run: { initiator?: string | null }): 'Manual' | 'Automatic' {
 }
 
 /** A run's cost, or why it has none: never an empty cell, never a zero that was not measured. */
-function costOf(run: Pick<ManagerLoggedRun, 'usage' | 'no_cost_reason'>): { text: string; title?: string } {
+function costOf(run: Pick<ManagerLoggedRun, 'usage' | 'no_cost_reason' | 'spend'>): { text: string; title?: string } {
+  // The run's own unit and any estimate (spend-units FR-1, FR-2), beside its token count.
+  const figure = presentSpend(run.spend)
+  if (figure) {
+    const tokens = run.usage ? formatUsage({ ...run.usage, cost_usd_micros: undefined }) : null
+    return { text: tokens && tokens !== '—' && !figure.headline.endsWith('tokens') ? `${tokens} · ${figure.headline}` : figure.headline, title: formatTokenBreakdown(run.usage ?? undefined) }
+  }
   if (run.usage && run.usage.cost_usd_micros != null) return { text: formatUsage(run.usage), title: formatTokenBreakdown(run.usage) }
   return { text: run.no_cost_reason ?? 'No cost recorded', title: formatTokenBreakdown(run.usage) }
 }
 
 function totalsText(total: ManagerJobRunTotals): string {
   const parts = [`${total.runs} ${total.runs === 1 ? 'run' : 'runs'}`, `${total.failed} failed`]
-  parts.push(total.cost_usd_micros == null ? 'no cost recorded' : formatUsage({ cost_usd_micros: total.cost_usd_micros }))
+  parts.push(spendText(total.spend, total.cost_usd_micros == null ? 'no cost recorded' : formatUsage({ cost_usd_micros: total.cost_usd_micros }), 'no cost recorded'))
   return parts.join(' · ')
 }
 

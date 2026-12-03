@@ -276,6 +276,12 @@
   overflow: hidden;
   background: var(--border);
 }
+/* The spend tile takes two tracks wherever the summary has three or more, so a native figure with
+ * its estimate ("1.8M tokens (≈ $2.05)") stays on one line at a 960px window (spend-units FR-13). */
+.aw-story-summary { container-type: inline-size; }
+@container (min-width: 360px) {
+  .aw-story-summary > .aw-story-spend { grid-column: span 2; }
+}
 .aw-story-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .aw-story-label .aw-link { text-transform: none; letter-spacing: 0; font-size: 11px; font-weight: 500; }
 .aw-story-summary > div {

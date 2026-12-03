@@ -7,7 +7,7 @@ import { MenuSelect } from '@/components/ui/menu'
 import { Segmented } from '@/components/ui/segmented'
 import { agentColorVars } from '@/lib/agentColors'
 import { TaskStageWord } from '@/components/tasks/TaskStageWord'
-import { formatMoney } from '@/lib/format'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
 import {
   groupItems,
   matchesFilter,
@@ -157,7 +157,7 @@ function RunningRow({
                 </span>
               </span>
             ) : null}
-            {item.spentUsd != null && item.spentUsd > 0 ? <span className="aw-run-spent">{formatMoney(item.spentUsd)}</span> : null}
+            <SpendFigure spend={item.spend} className="aw-run-spent" />
           </span>
           )}
           {item.workers.length > 0 ? (

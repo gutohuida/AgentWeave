@@ -4,6 +4,8 @@ import { Icon } from '@/components/common/Icon'
 import { Button } from '@/components/ui/button'
 import { agentColorVars } from '@/lib/agentColors'
 import { formatAgo, formatDateTime, formatDuration, formatMoney, formatTokens, formatTokensExact } from '@/lib/format'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend, type Spend } from '@/components/accounting/spend'
 import '@/styles/overview.css'
 import { OpenInBuild } from './OpenInBuild'
 import { ProfileLink } from '@/components/agents/ProfileLink'
@@ -72,6 +74,8 @@ export interface FinishedItem {
   detail: string
   at: string
   usd?: number | null
+  /** Its spend by harness (spend-units Contract): shown in place of `usd` where served. */
+  spend?: Spend | null
   onOpen?: () => void
 }
 
@@ -84,6 +88,8 @@ export interface AgentStripItem {
   doing: string
   /** Null when none of its turns was priced: a dash, never a $0.00 it did not spend. */
   usd: number | null
+  /** Its spend by harness (spend-units Contract): shown in place of `usd` where served. */
+  spend?: Spend | null
   /** The status word for the row's accessible name ("Open claude, Stalled"). */
   statusLabel?: string
   /** Set while a running turn of the agent has been quiet for an hour: how long, in words. */
@@ -142,6 +148,8 @@ export function OverviewView({
     credits?: string | null
     /** What the figure leaves out or is measured by ("1 turn unpriced", the allowance). */
     notes?: string[]
+    /** The project's spend by harness (spend-units Contract): the figure, where served. */
+    figure?: Spend | null
   }
   onOpenLedger: () => void
   onAnswer?: (need: NeedItem, option: QuestionOption) => void
@@ -218,10 +226,15 @@ export function OverviewView({
           ) : null}
         </p>
         <button data-slot="spend-line" type="button" className="aw-overview-spend" onClick={onOpenLedger} title={formatTokensExact(spend.tokens)}>
-          <span className="tabular">{spend.usd != null ? formatMoney(spend.usd) : (spend.credits ?? '—')}</span> {spend.period}
+          {presentSpend(spend.figure) ? (
+            <SpendFigure spend={spend.figure} align="start" className="tabular" focusable={false} />
+          ) : (
+            <span className="tabular">{spend.usd != null ? formatMoney(spend.usd) : (spend.credits ?? '—')}</span>
+          )}{' '}
+          {spend.period}
           <span aria-hidden="true">·</span>
           <span className="tabular">{formatTokens(spend.tokens)}</span>
-          {[spend.usd != null ? spend.credits : null, ...(spend.notes ?? [])].filter(Boolean).map((note) => (
+          {[spend.usd != null && !presentSpend(spend.figure) ? spend.credits : null, ...(spend.notes ?? [])].filter(Boolean).map((note) => (
             <React.Fragment key={note}>
               <span aria-hidden="true">·</span>
               <span>{note}</span>
@@ -368,7 +381,11 @@ export function OverviewView({
                     <span className="aw-ov-row-detail">{f.detail}</span>
                   </span>
                   <span className="aw-ov-row-end">
-                    {f.usd != null ? <span className="tabular">{formatMoney(f.usd)}</span> : null}
+                    {presentSpend(f.spend) ? (
+                      <SpendFigure spend={f.spend} className="tabular" focusable={false} />
+                    ) : f.usd != null ? (
+                      <span className="tabular">{formatMoney(f.usd)}</span>
+                    ) : null}
                     <time dateTime={f.at} title={formatDateTime(f.at, now)}>
                       {formatAgo(f.at, now)}
                     </time>
@@ -424,7 +441,7 @@ export function OverviewView({
                       </span>
                     </span>
                     <span className="aw-ov-row-end tabular" title="Spent so far">
-                      {a.usd != null ? formatMoney(a.usd) : '—'}
+                      {presentSpend(a.spend) ? <SpendFigure spend={a.spend} focusable={false} /> : a.usd != null ? formatMoney(a.usd) : '—'}
                       {a.profile ? (
                         <button
                           type="button"

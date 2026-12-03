@@ -2,6 +2,7 @@ import type * as React from 'react'
 import { Icon } from '@/components/common/Icon'
 import { BUILD_STATE, leftOut, leftOutShort, taskStateOf, totalCell, type BuildSummaryModel } from './buildViewModel'
 import { CostText } from './BuildView'
+import { presentSpend } from '@/components/accounting/spend'
 import '@/styles/builds.css'
 
 export interface BuildSummaryProps {
@@ -112,8 +113,8 @@ function Figures({ summary, cost, note, withCost }: { summary: BuildSummaryModel
     <span className="aw-bs-figures">
       {withCost ? (
         <span className="aw-bs-figure" title={note ?? undefined} data-testid="summary-cost">
-          <CostText cell={cost} />
-          {leftOutShort(t.cost) ? <span className="aw-bv-cost-more">{leftOutShort(t.cost)}</span> : null}
+          <CostText cell={cost} spend={t.cost.spend} />
+          {!presentSpend(t.cost.spend) && leftOutShort(t.cost) ? <span className="aw-bv-cost-more">{leftOutShort(t.cost)}</span> : null}
         </span>
       ) : null}
       <span className="aw-bs-figure tabular" data-testid="summary-send-backs">

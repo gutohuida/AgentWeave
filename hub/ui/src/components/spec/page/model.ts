@@ -10,6 +10,7 @@ import type { BuildCaught } from '@/api/spec'
 import type { CheckState as TaskCheckState } from '@/lib/checkState'
 import { stepKeyLabel } from '@/components/settings/stepLabels'
 import type { BuildSummaryModel } from '@/components/builds/buildViewModel'
+import type { Spend } from '@/components/accounting/spend'
 
 export type SpecKind = 'change-spec' | 'roadmap' | 'capability' | 'baseline' | 'system-map'
 export type SpecPhase = 'exploring' | 'proposed' | 'approved' | 'archived' | 'current'
@@ -96,6 +97,8 @@ export interface SliceProgress {
   tasks: { landed: number; total: number } | null
   costUsd: number | null
   unpriced: number
+  /** The slice's spend by harness (spend-units Contract); what the slice row shows, where served. */
+  spend?: Spend | null
   at: string | null
   waitsFor: string[]
   offersDrafting: boolean
@@ -110,6 +113,8 @@ export interface RoadmapFigures {
   total: number
   costUsd: number
   unpriced: number
+  /** The roadmap's spend by harness (spend-units Contract), where served. */
+  spend?: Spend | null
 }
 
 export interface SpecDocumentView {
@@ -248,6 +253,8 @@ export interface BuildView {
   runs: number
   /** Runs counted beside the cost: none reported one. */
   unpriced: number
+  /** The build's whole spend by harness, with any estimate (spend-units Contract), where served. */
+  spend?: Spend | null
   /** The build's check runs, on a line of their own. */
   checks: BuildChecks
   landing?: BuildLanding

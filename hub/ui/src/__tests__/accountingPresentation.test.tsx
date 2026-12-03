@@ -179,7 +179,7 @@ describe('accounting presentation', () => {
 
   it('says how many turns the spent figure could not price', () => {
     render(<BudgetsSection />)
-    expect(screen.getByText('API-equivalent; 1 turns could not be priced')).toBeInTheDocument()
+    expect(screen.getByText('1 turn could not be priced')).toBeInTheDocument()
   })
 
   it('turns a runner allowance payload into readable operator language instead of raw JSON', () => {

@@ -2,6 +2,7 @@ import type { Job, LoopSummary } from '@/api/jobs'
 import type { ProjectBuildLanding, ProjectBuildRow } from '@/api/projectBuilds'
 import { describeCron, formatAgo, formatIn } from '@/lib/format'
 import type { CheckState } from '@/lib/checkState'
+import type { Spend } from '@/components/accounting/spend'
 
 /** The side panel's Running tab (roadmap `a-side-panel-worth-keeping-open-…`, slice `activity-tab`):
  *  every build, loop and scheduled job in one list, what each is doing now, and what waits on the
@@ -58,7 +59,8 @@ export interface RunningItem {
   landings: RunningLanding[]
   /** The time that matters for this row's phase, already in words: "next in 4m", "started 2h ago". */
   when: string
-  spentUsd: number | null
+  /** The build's spend by harness (spend-units Contract); null for a loop or a job. */
+  spend: Spend | null
 }
 
 export interface RunningLanding {
@@ -215,7 +217,7 @@ export function buildItem(input: RunningBuildInput, now: Date): RunningItem {
     progress: build.tasks_total > 0 ? { done: build.tasks_done, total: build.tasks_total, landing } : progressOfLoop(loop),
     landings,
     when: whenOf(phase, now, { started: build.created_at, ended: build.stopped_at, next: input.nextRun }),
-    spentUsd: build.spent_usd,
+    spend: build.spend ?? null,
   }
 }
 
@@ -237,7 +239,7 @@ export function loopItem(loop: LoopSummary, now: Date, times: { started?: string
     progress: progressOfLoop(loop),
     landings: [],
     when: whenOf(phase, now, { started: times.started, ended: loop.stopped_at, next: times.next }),
-    spentUsd: null,
+    spend: null,
   }
 }
 
@@ -265,7 +267,7 @@ export function jobItem(job: Job, now: Date): RunningItem {
       phase === 'paused' && job.last_run
         ? `last ran ${ago(job.last_run, now)}`
         : whenOf(phase, now, { started: current?.fired_at ?? job.last_run, ended: job.archived_at, next: job.next_run }),
-    spentUsd: null,
+    spend: null,
   }
 }
 

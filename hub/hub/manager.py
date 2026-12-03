@@ -409,6 +409,7 @@ async def record_firing(
     run = current_run()
     if run is not None and (run.project_id != project_id or run.job != job):
         run = None
+    usage = priced_usage(cli, model, usage)
     await persist_event(
         db,
         project_id,
@@ -432,6 +433,39 @@ async def record_firing(
     )
     if run is not None:
         run.firings.append({"outcome": outcome, "detail": detail, "usage": usage})
+
+
+def priced_usage(
+    cli: str, model: Optional[str], usage: Optional[Dict[str, Any]]
+) -> Optional[Dict[str, Any]]:
+    """*usage* with its estimate fixed beside it, as it is recorded (spend-units D1): a Codex or
+    Copilot call's `estimated_usd_micros` and `price_ref`, from `pricing.estimate`. A usage that
+    already carries one, or that cannot be priced, is returned as it is."""
+    if not isinstance(usage, dict) or "estimated_usd_micros" in usage:
+        return usage
+    from . import pricing
+
+    priced = pricing.estimate(
+        cli,
+        model,
+        input_tokens=usage.get("input_tokens"),
+        cached_input_tokens=usage.get("cache_read_tokens"),
+        output_tokens=usage.get("output_tokens"),
+        ai_nano_aiu=usage.get("ai_nano_aiu"),
+    )
+    if priced is None:
+        return usage
+    return {**usage, "estimated_usd_micros": priced.usd_micros, "price_ref": priced.price_ref}
+
+
+def firing_spend(firings: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
+    """The `spend` object of some firings' data (each with its `cli` and `usage`)."""
+    from .spend import Spend
+
+    tally = Spend()
+    for data in firings:
+        tally.add_worker_usage(data.get("cli"), data.get("usage"))
+    return tally.view()
 
 
 async def record_no_runner(
@@ -873,6 +907,7 @@ def _log_run(firings: List[Dict[str, Any]]) -> Dict[str, Any]:
         "outcome": outcome,
         "detail": detail,
         "usage": usage,
+        "spend": firing_spend(f["data"] for f in firings),
         "no_cost_reason": _no_cost_reason(usage, reached),
         "conversation_id": None,
     }
@@ -888,6 +923,7 @@ _LIGHT_FIELDS = (
     "detail",
     "runner_id",
     "duration_ms",
+    "cli",
 )
 
 
@@ -926,7 +962,10 @@ async def _log_runs(db: AsyncSession, project_id: str) -> List[Dict[str, Any]]:
 
 
 def _totals(runs: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    from .spend import Spend
+
     totals: Dict[str, Dict[str, Any]] = {}
+    spends: Dict[str, Spend] = {}
     for run in runs:
         total = totals.setdefault(run["job"], {"runs": 0, "failed": 0, "cost_usd_micros": None})
         total["runs"] += 1
@@ -934,6 +973,9 @@ def _totals(runs: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
         cost = (run["usage"] or {}).get("cost_usd_micros")
         if cost is not None:
             total["cost_usd_micros"] = (total["cost_usd_micros"] or 0) + int(cost)
+        spends.setdefault(run["job"], Spend()).merge(Spend.from_view(run.get("spend")))
+    for job, total in totals.items():
+        total["spend"] = spends[job].view()
     return totals
 
 

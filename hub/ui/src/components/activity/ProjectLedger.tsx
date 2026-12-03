@@ -8,6 +8,9 @@ import { ApiError } from '@/api/client'
 import { ActivityLog } from './ActivityLog'
 import { LoadingThread } from '@/components/common/LoadingThread'
 import { ProjectWork } from './ProjectWork'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend, type Spend } from '@/components/accounting/spend'
+import { formatCost } from '@/lib/format'
 import '@/styles/activity.css'
 
 /**
@@ -24,11 +27,24 @@ const NOTICE_LABEL: Record<string, string> = { context_warning: 'Context reading
 const NOTICE_TONE: Record<string, 'neutral' | 'amber'> = { context_warning: 'neutral' }
 const LANE_PREVIEW = 8
 
-/** Dollars; null is a cost no record reports, which is unknown and never $0. */
-function money(value: number | null): string {
-  if (value === null) return 'unknown'
-  if (value > 0 && value < 0.01) return '<$0.01'
-  return `$${value.toFixed(2)}`
+/** A figure's dollars for a bar's height: reported plus estimated where `spend` is served. */
+function usdOf(row: { usd: number | null; spend?: Spend | null }): number | null {
+  if (row.spend) return row.spend.usd_micros != null ? row.spend.usd_micros / 1_000_000 : null
+  return row.usd
+}
+
+/** A figure in words, for a readout or an accessible name: the `spend` headline (spend-units FR-1,
+ *  FR-7), a dash when nothing was recorded; from a Hub serving no `spend`, its dollars or
+ *  "unknown". Never $0.00 for an unknown (FR-9). */
+function amountText(row: { usd: number | null; spend?: Spend | null }): string {
+  if (row.spend) return presentSpend(row.spend)?.headline ?? '—'
+  return row.usd === null ? 'unknown' : formatCost(row.usd)
+}
+
+/** A figure on screen: the spend figure with its breakdown on hover, or `amountText`. */
+function Amount({ row, align }: { row: { usd: number | null; spend?: Spend | null }; align?: 'start' | 'end' }) {
+  if (row.spend) return <SpendFigure spend={row.spend} align={align} empty="—" partialMark="compact" />
+  return <>{amountText(row)}</>
 }
 
 function tokens(value: number): string {
@@ -63,17 +79,17 @@ function dayLabel(day: string): string {
 /** Spend by day: one series, so no legend; each bar names its day and amount on hover. */
 function SpendByDay({ days }: { days: Ledger['spend']['by_day'] }) {
   const [hover, setHover] = useState<number | null>(null)
-  const max = Math.max(...days.map((d) => d.usd ?? 0), 0)
+  const max = Math.max(...days.map((d) => usdOf(d) ?? 0), 0)
   if (days.length === 0 || max === 0) return <p className="aw-tl-meta">Nothing was spent yet.</p>
   const shown = hover != null ? days[hover] : null
   return (
     <figure className="aw-ledger-chart" data-testid="ledger-spend-by-day">
       <div className="aw-ledger-chart-head">
-        <span className="aw-tl-meta">{money(max)}</span>
+        <span className="aw-tl-meta">{formatCost(max)}</span>
         {shown ? (
           <span className="aw-ledger-chart-readout" role="status">
-            {dayLabel(shown.day)} · <strong>{money(shown.usd)}</strong> · {tokens(shown.tokens)}
-            {shown.worker_usd ? ` · ${money(shown.worker_usd)} by the Hub` : ''}
+            {dayLabel(shown.day)} · <strong>{amountText(shown)}</strong> · {tokens(shown.tokens)}
+            {shown.worker_usd ? ` · ${formatCost(shown.worker_usd)} by the Hub` : ''}
           </span>
         ) : null}
       </div>
@@ -84,11 +100,11 @@ function SpendByDay({ days }: { days: Ledger['spend']['by_day'] }) {
             type="button"
             className="aw-ledger-bar"
             data-active={hover === index ? 'true' : undefined}
-            style={{ '--h': `${Math.max(2, ((day.usd ?? 0) / max) * 100)}%`, '--i': index } as CSSProperties}
+            style={{ '--h': `${Math.max(2, ((usdOf(day) ?? 0) / max) * 100)}%`, '--i': index } as CSSProperties}
             onMouseEnter={() => setHover(index)}
             onFocus={() => setHover(index)}
             onBlur={() => setHover(null)}
-            aria-label={`${dayLabel(day.day)}: ${money(day.usd)}`}
+            aria-label={`${dayLabel(day.day)}: ${amountText(day)}`}
           >
             <span />
           </button>
@@ -108,12 +124,12 @@ function Ranked({
   testId,
   onOpen,
 }: {
-  rows: Array<{ key: string; label: string; usd: number | null; detail: string }>
+  rows: Array<{ key: string; label: string; usd: number | null; spend?: Spend | null; detail: string }>
   testId: string
   onOpen?: (key: string) => void
 }) {
   const [all, setAll] = useState(false)
-  const max = Math.max(...rows.map((r) => r.usd ?? 0), 0)
+  const max = Math.max(...rows.map((r) => usdOf(r) ?? 0), 0)
   if (rows.length === 0) return <p className="aw-tl-meta">None yet.</p>
   return (
     <div className="grid gap-1" data-testid={testId}>
@@ -127,9 +143,11 @@ function Ranked({
             <span className="aw-ledger-rank-label">{row.label}</span>
           )}
           <span className="aw-ledger-rank-track">
-            <span style={{ width: `${max ? Math.max(1.5, ((row.usd ?? 0) / max) * 100) : 0}%` }} />
+            <span style={{ width: `${max ? Math.max(1.5, ((usdOf(row) ?? 0) / max) * 100) : 0}%` }} />
           </span>
-          <span className="aw-ledger-rank-value">{money(row.usd)}</span>
+          <span className="aw-ledger-rank-value">
+            <Amount row={row} />
+          </span>
         </div>
       ))}
       {rows.length > LANE_PREVIEW ? (
@@ -247,13 +265,15 @@ export function ProjectLedger({ onOpenTask }: { onOpenTask: (taskId: string) => 
       </header>
 
       <div className="aw-story-summary" data-testid="ledger-totals">
-        <div>
+        <div className="aw-story-spend">
           <span className="aw-story-label">Spent</span>
-          <span className="aw-story-value" data-testid="ledger-total-spend">{money(spend.total_usd)}</span>
+          <span className="aw-story-value" data-testid="ledger-total-spend">
+            <Amount row={{ usd: spend.total_usd, spend: spend.spend }} align="start" />
+          </span>
           <small className="aw-tl-meta">
-            {tokens(spend.total_tokens)}
-            {spend.worker_usd ? ` · ${money(spend.worker_usd)} by the Hub` : ''}
-            {spend.unpriced ? ` · ${spend.unpriced} unpriced` : ''}
+            {spend.total_tokens > 0 ? tokens(spend.total_tokens) : 'Nothing recorded yet'}
+            {spend.worker_usd ? ` · ${formatCost(spend.worker_usd)} by the Hub` : ''}
+            {spend.spend?.unpriced_turns ? ` · ${spend.spend.unpriced_turns} unpriced` : spend.unpriced && !spend.spend ? ` · ${spend.unpriced} unpriced` : ''}
           </small>
         </div>
         <div>
@@ -294,6 +314,7 @@ export function ProjectLedger({ onOpenTask }: { onOpenTask: (taskId: string) => 
               key: t.task_id,
               label: t.task_title ?? t.task_id,
               usd: t.usd,
+              spend: t.spend,
               detail: `${t.turns} turns · ${tokens(t.tokens)}`,
             }))}
           />

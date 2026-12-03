@@ -69,6 +69,7 @@ function viewOf(doc: SpecDocumentView): RoadmapSliceView[] {
       document: s.document ? { path: s.document.path, title: s.document.title } : undefined,
       tasks: p?.tasks && p.tasks.total > 0 ? p.tasks : undefined,
       costUsd: p?.costUsd ?? undefined,
+      spend: p?.spend ?? undefined,
       unpriced: p?.unpriced,
       at: p?.at ?? undefined,
       waitsFor: p?.waitsFor,

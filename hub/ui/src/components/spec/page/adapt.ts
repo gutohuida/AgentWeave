@@ -190,6 +190,7 @@ export function progressOf(row: RoadmapSliceRow): SliceProgress {
     tasks: row.document ? { landed: row.tasks_on_main, total: row.tasks_total } : null,
     costUsd: row.cost_usd,
     unpriced: row.unpriced_turns,
+    spend: row.spend ?? null,
     at: row.state === 'Built' ? (row.built_at ?? row.started_at) : row.started_at,
     waitsFor: row.waits_for,
     offersDrafting: row.offers_drafting,
@@ -286,7 +287,7 @@ export function documentView(input: DocumentInputs): SpecDocumentView {
       }
     }),
     progress: input.progress
-      ? { built: input.progress.built, total: input.progress.total, costUsd: input.progress.cost_usd, unpriced: input.progress.unpriced_turns }
+      ? { built: input.progress.built, total: input.progress.total, costUsd: input.progress.cost_usd, unpriced: input.progress.unpriced_turns, spend: input.progress.spend ?? null }
       : undefined,
     evidence: payload.evidence ? { checked: payload.evidence.checked ?? [], limits: payload.evidence.limits ?? [] } : undefined,
     algorithms: (payload.algorithms ?? []).map((a) => ({ name: a.name, steps: a.steps ?? [] })),
@@ -400,6 +401,7 @@ export function buildViews(builds: SpecBuild[], tasks: Task[], figures: Record<s
       cost: mine.cost,
       runs: mine.runs,
       unpriced: mine.unpriced,
+      spend: build.spend ?? null,
       checks: mine.checks,
       landing: mine.landing,
     }
