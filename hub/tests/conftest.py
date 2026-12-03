@@ -1350,6 +1350,26 @@ def _no_real_worktree_provision(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_opencode(monkeypatch, tmp_path_factory):
+    """No test reaches the machine's real OpenCode (`opencode-is-a-fourth-runner`, D6): the
+    catalog, the launch verdict and the sign-ins route read the user's own OpenCode sign-ins by
+    running OpenCode against the user's home. Defaulted to "OpenCode is not installed", with the
+    Hub's OpenCode homes and the user's credential store under a temporary directory.
+    `test_opencode_home.py` points `opencode_command` at a fake, or at the real binary in
+    throwaway homes."""
+    import hub.opencode_home as opencode_home
+
+    base = tmp_path_factory.mktemp("opencode")
+    monkeypatch.setattr(opencode_home, "opencode_command", lambda: None)
+    monkeypatch.setattr(opencode_home, "opencode_root", lambda: base / "hub-opencode")
+    monkeypatch.setattr(
+        opencode_home, "user_credential_store", lambda: base / "user-data" / "opencode.db"
+    )
+    monkeypatch.setattr(opencode_home, "_user_memo", None)
+    monkeypatch.setattr(opencode_home, "_install_memo", None)
+
+
+@pytest.fixture(autouse=True)
 def _default_project_workspace(monkeypatch, tmp_path):
     """Every agent-trigger, worktree, workspace-path, and session-sync endpoint now
     calls `project_workspace.resolve_project_workspace(session, project_id)` to root

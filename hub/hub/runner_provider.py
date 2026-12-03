@@ -251,6 +251,16 @@ def _opencode_provider_config_problem(raw: Any) -> Optional[str]:
     return None
 
 
+def opencode_hub_provider_problem(provider: Any, api_key_var: Any) -> Optional[str]:
+    """Why a provider set up through the Hub for a project cannot be stored, or None (D6): the
+    same rules as an OpenCode runner's `provider_config`, as the project's OpenCode sign-ins route
+    takes them."""
+    problem = _opencode_provider_config_problem(
+        {"type": OPENCODE_PROVIDER_TYPE, "provider": provider, "api_key_var": api_key_var}
+    )
+    return problem.replace("provider_config's ", "") if problem else None
+
+
 def normalised_provider_config(raw: Mapping[str, Any]) -> dict:
     """The stored form of a `provider_config` that passed `provider_config_problem`."""
     if raw.get("type") == OPENCODE_PROVIDER_TYPE:
@@ -290,21 +300,28 @@ DAMAGED_PROVIDER_REASON = (
 )
 
 
-def runner_probe_config(runner_row: Any) -> dict:
+def runner_probe_config(runner_row: Any, project_row: Any = None) -> dict:
     """`{runner, model, provider_config}` from a bound `Runner` row: what `probe_agent`, the
     adapter's `launchability` and `resolve_agent_env` read (design D7). Every probe site builds its
     runner half here, so a provider runner is never judged on the subscription's verdict.
 
     The stored `provider_config` is carried as is; its readers judge it with `has_provider` and
     `stored_provider_config`, so a damaged one is reported, never raised on.
+
+    *project_row* is the runner's `Project`: an OpenCode runner also carries the providers its
+    project set up through the Hub (`opencode_providers`, `opencode-is-a-fourth-runner` D6), so
+    the verdict counts a model whose provider is signed in there. Every probe site passes it.
     """
-    return {
+    config = {
         "runner": runner_row.cli,
         "model": runner_row.model,
         "provider_config": getattr(runner_row, "provider_config", None),
         # F599: a stored flag that overrides the model or the posture makes it not launchable.
         "flags": list(getattr(runner_row, "flags", None) or []),
     }
+    if runner_row.cli == "opencode" and project_row is not None:
+        config["opencode_providers"] = getattr(project_row, "opencode_providers", None)
+    return config
 
 
 def one_shot_model(runner_row: Any, checkpoint_model: Optional[str]) -> Optional[str]:

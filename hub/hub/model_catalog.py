@@ -77,7 +77,7 @@ import json
 import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 @dataclass(frozen=True)
@@ -646,13 +646,39 @@ class OpenCodeSource:
     free_only: bool = False
 
 
-def opencode_sources() -> Tuple[OpenCodeSource, ...]:
-    """The providers whose models the OpenCode catalog offers: OpenCode's free models, always.
+def opencode_sources(
+    hub_set: Sequence[Tuple[str, str]] = (),
+) -> Tuple[OpenCodeSource, ...]:
+    """The providers whose models the OpenCode catalog offers: OpenCode's free models, always,
+    then each provider the user signed in to with OpenCode's own login (D6), read through
+    `opencode_home.user_signed_in` -- which runs OpenCode again whenever the user's credential
+    store changed, so a sign-in or sign-out is seen on the next read.
 
-    The one seam for where OpenCode's models come from: the signed-in providers (D6, the
-    `opencode-home-and-sign-in` task) are added here, so the picker, the runner routes and the
-    launch read one list. Never raises."""
-    return (OpenCodeSource(OPENCODE_FREE_PROVIDER, OPENCODE_FREE_DETAIL, free_only=True),)
+    *hub_set* adds a project's providers set up through the Hub, as `(id, label)`: the catalog
+    itself is not project-scoped, so only a caller that knows the project passes them. Never
+    raises."""
+    from .opencode_home import user_signed_in
+
+    sources = [OpenCodeSource(OPENCODE_FREE_PROVIDER, OPENCODE_FREE_DETAIL, free_only=True)]
+    seen = {OPENCODE_FREE_PROVIDER}
+    for provider, name in user_signed_in():
+        if provider not in seen:
+            seen.add(provider)
+            sources.append(OpenCodeSource(provider, f"{name} · signed in with OpenCode"))
+    for provider, name in hub_set:
+        if provider not in seen:
+            seen.add(provider)
+            sources.append(OpenCodeSource(provider, f"{name} · set up in AgentWeave"))
+    return tuple(sources)
+
+
+def opencode_model_count(provider: str, *, free_only: bool = False) -> int:
+    """How many models OpenCode's cached catalogue offers for *provider* (not deprecated; costing
+    nothing, with *free_only*); 0 when the cache cannot be read."""
+    cache, _reason = _opencode_cache()
+    if cache is None:
+        return 0
+    return len(_opencode_source_models(cache, OpenCodeSource(provider, "", free_only=free_only)))
 
 
 #: `(str(path), st_mtime_ns, st_size) -> the cache's provider entries`, for the last successful
@@ -728,14 +754,16 @@ def _opencode_source_models(cache: Dict[str, Any], source: OpenCodeSource) -> Li
     return offered
 
 
-def _opencode_models_from_cache() -> Tuple[Optional[Tuple[ModelDescriptor, ...]], Optional[str]]:
+def _opencode_models_from_cache(
+    hub_set: Sequence[Tuple[str, str]] = (),
+) -> Tuple[Optional[Tuple[ModelDescriptor, ...]], Optional[str]]:
     """The models of every `opencode_sources()` provider the cache lists, sorted by id, or
     `(None, reason)` when the cache cannot be read or offers none."""
     cache, reason = _opencode_cache()
     if cache is None:
         return None, reason
     models: List[ModelDescriptor] = []
-    for source in opencode_sources():
+    for source in opencode_sources(hub_set):
         models += _opencode_source_models(cache, source)
     if not models:
         return None, "OpenCode model cache lists none of this machine's providers' models"
@@ -771,6 +799,20 @@ def _effective_catalog() -> Dict[str, ProviderDescriptor]:
             controls=literal.controls,
         )
     return effective
+
+
+def opencode_provider_with(hub_set: Sequence[Tuple[str, str]]) -> ProviderDescriptor:
+    """The OpenCode provider as one project sees it: the effective catalog's, plus the models of
+    the providers that project set up through the Hub (D6), each `detail` saying so."""
+    literal = CATALOG["opencode"]
+    models, _ = _opencode_models_from_cache(hub_set)
+    current = _effective_catalog()["opencode"]
+    return ProviderDescriptor(
+        provider=literal.provider,
+        label=literal.label,
+        models=models if models is not None else current.models,
+        controls=literal.controls,
+    )
 
 
 def codex_catalog_source() -> CatalogSource:
@@ -822,14 +864,19 @@ def default_model(provider: str) -> Optional[str]:
     return next((m.id for m in entry.models if m.default), None)
 
 
-def undeclared_model_reason(provider: str, model: str) -> str:
+def undeclared_model_reason(
+    provider: str, model: str, entry: Optional[ProviderDescriptor] = None
+) -> str:
     """Why *model* is refused for *provider*, naming what would be accepted (F175, F182).
 
     The one sentence for every site that refuses an undeclared model. A declared alias is itself
     an accepted choice (`ProviderDescriptor.model` resolves it), so it is refused here only when
     it is neither a declared id nor a declared alias, and is named among what would be accepted.
+    *entry* is the descriptor as the caller's project sees it, where that differs from the
+    catalog's (an OpenCode project's Hub-set providers); by default, the catalog's.
     """
-    entry = get_provider(provider)
+    if entry is None:
+        entry = get_provider(provider)
     if entry is None:
         return f"unknown provider {provider!r}; expected one of: {', '.join(sorted(CATALOG))}"
     declared = ", ".join(

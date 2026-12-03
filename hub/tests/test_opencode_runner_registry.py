@@ -260,7 +260,15 @@ async def test_an_opencode_runner_is_a_profiles_runner_and_pool_entry(app, auth_
 
 
 @pytest.mark.asyncio
-async def test_until_its_turns_are_built_an_opencode_runner_is_not_runnable(app, auth_headers):
+async def test_until_its_turns_are_built_an_opencode_runner_is_not_runnable(
+    app, auth_headers, monkeypatch
+):
+    import hub.opencode_home as opencode_home
+
+    # Installed at a version the Hub drives, on a free model: only the missing adapter remains.
+    monkeypatch.setattr(
+        opencode_home, "install_verdict", lambda: {"state": "ready", "version": "2.4.4"}
+    )
     runner = (await _create(app, auth_headers, model=FREE)).json()
     verdicts = (await app.get(f"{RUNNERS}/launchability", headers=auth_headers)).json()
     verdict = verdicts["runners"][runner["id"]]

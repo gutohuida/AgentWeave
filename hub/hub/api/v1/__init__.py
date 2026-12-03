@@ -33,6 +33,7 @@ from .messages import router as messages_router
 from .model_catalog import router as model_catalog_router
 from .native_dialog import router as native_dialog_router
 from .notify_settings import router as notify_settings_router
+from .opencode import router as opencode_router
 from .overview import router as overview_router
 from .permissions import router as permissions_router
 from .projects import router as projects_router
@@ -99,6 +100,7 @@ project_resources_router.include_router(queue_statuses_router)
 project_resources_router.include_router(workspace_router)
 project_resources_router.include_router(checkpoints_router)
 project_resources_router.include_router(runners_router)
+project_resources_router.include_router(opencode_router)
 project_resources_router.include_router(runs_router)
 project_resources_router.include_router(charters_router)
 project_resources_router.include_router(manager_router)

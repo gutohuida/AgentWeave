@@ -767,7 +767,7 @@ async def add_operator_agent(
         if charter is None or charter.project_id != project_id:
             raise HTTPException(status_code=404, detail=f"Charter '{charter_id}' not found")
 
-    probe = probe_agent(name, runner_probe_config(runner))
+    probe = probe_agent(name, runner_probe_config(runner, await session.get(Project, project_id)))
     if not probe["runnable"]:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
