@@ -153,3 +153,8 @@
 .mock-spend-row .aw-spend { flex: none; margin-left: auto; }
 .mock-spend-strip { color: var(--text-2); font-size: 12px; }
 .mock-spend-strip .aw-spend { margin-left: 0; color: var(--text); }
+/* OpenCode as a fourth runner (spec opencode-is-a-fourth-runner). */
+.mock-oc-page { gap: 28px; }
+.mock-oc-bar { position: sticky; top: 0; z-index: 2; padding: 6px 0; background: var(--bg); }
+.mock-oc-section { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+.mock-oc-section > h2 { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }

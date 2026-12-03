@@ -38,6 +38,7 @@ const BuildSummaries = React.lazy(() => import('./BuildSummaries'))
 const ProfilePools = React.lazy(() => import('./ProfilePools'))
 const Profiles = React.lazy(() => import('./Profiles'))
 const SpendUnits = React.lazy(() => import('./SpendUnits'))
+const OpenCodeRunner = React.lazy(() => import('./OpenCodeRunner'))
 
 export function screenFor(route: MockRoute): ScreenComponent {
   switch (route.kind) {
@@ -83,6 +84,8 @@ export function screenFor(route: MockRoute): ScreenComponent {
       return ProfilePools
     case 'spend-units':
       return SpendUnits
+    case 'opencode-runner':
+      return OpenCodeRunner
     case 'conversation':
       return Conversation
     case 'settings':
@@ -136,6 +139,7 @@ export const SCREENS: Array<{ id: string; label: string; route: MockRoute }> = [
   { id: 'build', label: 'Build · One build, every task and run', route: { kind: 'build', buildId: null } },
   { id: 'build-summaries', label: 'Build · Its summaries on the spec page and in the panel', route: { kind: 'build-summaries' } },
   { id: 'spend-units', label: 'Spend · Each harness in its own unit, and Claude usage windows', route: { kind: 'spend-units' } },
+  { id: 'opencode-runner', label: 'OpenCode · A fourth runner: pool, sign-ins, repository setup, spend', route: { kind: 'opencode-runner', state: 'ready' } },
   { id: 'pool-build', label: 'Pools · Build chooses a model per task', route: { kind: 'profile-pools', view: 'build' } },
   { id: 'pool-chat', label: 'Pools · The chat picker', route: { kind: 'profile-pools', view: 'chat' } },
   { id: 'conversation-trace', label: 'Conversation · Its trace', route: { kind: 'conversation-trace', conversationId: null } },

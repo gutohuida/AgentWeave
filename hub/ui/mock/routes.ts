@@ -62,6 +62,9 @@ export type MockRoute =
   /** Spend in each harness's own unit with a ≈ dollar estimate, and Claude's usage windows (spec
    *  spend-shown-in-each-harness-s-own-unit-with-a-dollar-estimate). */
   | { kind: 'spend-units' }
+  /** OpenCode as a fourth runner: the pool, where its models come from, the repository-config
+   *  switch and its spend (spec opencode-is-a-fourth-runner); ?state= presets what the Hub found. */
+  | { kind: 'opencode-runner'; state: 'ready' | 'missing' | 'old' | 'signed-out' }
 
 /** Project settings, one place under one name. Replaces Environment / Configuration / Settings. */
 export type SettingsSection =

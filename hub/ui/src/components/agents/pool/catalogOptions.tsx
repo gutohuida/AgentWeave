@@ -33,7 +33,7 @@ export function providerOptions(
 export function modelOptions(provider: ProviderDescriptor | undefined, { aliases = false } = {}): SelectOption<string>[] {
   if (!provider) return []
   const mark = <ProviderMark provider={provider.provider} label={provider.label} />
-  const models = provider.models.map((model) => ({ value: model.id, label: model.label, icon: mark }))
+  const models = provider.models.map((model) => ({ value: model.id, label: model.label, icon: mark, ...(model.detail ? { detail: model.detail } : {}) }))
   if (!aliases) return models
   const latest = provider.models.flatMap((model) =>
     model.aliases.map((alias) => ({ value: alias, label: catalogModelLabel(model, alias), detail: 'Follows the newest model', icon: mark })),

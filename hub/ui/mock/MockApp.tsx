@@ -55,6 +55,10 @@ function parseHash(): MockRoute {
   if (kind === 'build') return { kind: 'build', buildId: a || null }
   if (kind === 'build-summaries') return { kind: 'build-summaries' }
   if (kind === 'spend-units') return { kind: 'spend-units' }
+  if (kind === 'opencode-runner') {
+    const state = new URLSearchParams(decodeURIComponent(window.location.hash).split('?')[1] ?? '').get('state')
+    return { kind: 'opencode-runner', state: state === 'missing' || state === 'old' || state === 'signed-out' ? state : 'ready' }
+  }
   if (kind === 'profile-pools') return { kind: 'profile-pools', view: a === 'chat' ? 'chat' : 'build' }
   return { kind: 'tab', tab: 'overview' }
 }
@@ -110,6 +114,8 @@ function toHash(route: MockRoute): string {
       return `profile-pools/${route.view}`
     case 'spend-units':
       return 'spend-units'
+    case 'opencode-runner':
+      return route.state === 'ready' ? 'opencode-runner' : `opencode-runner?state=${route.state}`
   }
 }
 

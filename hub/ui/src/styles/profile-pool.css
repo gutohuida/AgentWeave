@@ -71,3 +71,17 @@
 /* The Build dialog's per-task entry, under the agent. */
 .aw-bp-entry { display: flex; flex-direction: column; gap: 3px; }
 .aw-bp-entry-fact { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); min-height: 24px; }
+
+/* Where an OpenCode profile's models come from (opencode-is-a-fourth-runner FR-2, FR-3). */
+.aw-oc-status { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.aw-oc-status[data-tone="warn"] { color: var(--amber); }
+.aw-oc-var { width: 230px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; }.aw-oc-search { position: relative; width: 240px; }
+.aw-oc-search-list {
+  position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; z-index: 50; list-style: none; padding: 4px;
+  max-height: 280px; overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+}
+.aw-oc-search-option { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 12.5px; color: var(--text); }
+.aw-oc-search-option[data-active="true"] { background: var(--surface-2); }
+.aw-oc-search-var { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; color: var(--text-2); }
+.aw-oc-search-none { padding: 6px 8px; font-size: 12px; color: var(--text-2); }
