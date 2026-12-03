@@ -8,7 +8,7 @@ import type { AgentPoolEntry, PoolModelChoice } from '@/api/agentPool'
 import type { ModelCatalogResponse } from '@/api/modelCatalog'
 import type { RunnerCli, RunnerTransport } from '@/api/runners'
 import { defaultModel, modelOptions, providerOptions } from './catalogOptions'
-import { addRefusal, cliLabel, effortsFor, entryLabel, removeRefusal } from './poolModel'
+import { addRefusal, cliLabel, effortsFor, entryDetail, entryLabel, removeRefusal } from './poolModel'
 import '@/styles/profile-pool.css'
 
 const NO_EFFORT = '__cli__'
@@ -100,6 +100,7 @@ export function PoolEditor({
                     key={entry.id}
                     entry={entry}
                     label={entryLabel(catalog, entry)}
+                    detail={entryDetail(catalog, entry)}
                     blocked={removeRefusal(pool, entry)}
                     pending={pending}
                     onRemove={onRemove}
@@ -154,6 +155,7 @@ export function PoolEditor({
 function PoolRow({
   entry,
   label,
+  detail,
   blocked,
   pending,
   onRemove,
@@ -163,6 +165,8 @@ function PoolRow({
 }: {
   entry: AgentPoolEntry
   label: string
+  /** The CLI, and where its model comes from when that provider has several sources. */
+  detail: string
   blocked: string | null
   pending: boolean
   onRemove: (entry: AgentPoolEntry) => void
@@ -176,7 +180,7 @@ function PoolRow({
       <span className="aw-pool-entry-text">
         <span className="aw-pool-entry-label">{label}</span>
         {/* The CLI once: the label names the model and effort, and a runner's name only repeats them. */}
-        <span className="aw-pool-entry-detail">{cliLabel(entry.cli)}</span>
+        <span className="aw-pool-entry-detail">{detail}</span>
       </span>
       {entry.cli === 'copilot' && onSetTransport ? (
         <span className="aw-pool-transport">

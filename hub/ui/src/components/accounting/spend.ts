@@ -3,7 +3,7 @@ import { NANO_AIU_PER_AI_CREDIT } from './accountingDisplay'
 
 /** The `spend` object every route serving a spend figure carries (spec
  *  spend-shown-in-each-harness-s-own-unit-with-a-dollar-estimate, Contract). Money is micros. */
-export type SpendRunner = 'claude' | 'copilot' | 'codex' | (string & {})
+export type SpendRunner = 'claude' | 'copilot' | 'codex' | 'opencode' | (string & {})
 
 export interface SpendTokens {
   total: number | null
@@ -29,8 +29,8 @@ export interface Spend {
   parts: SpendPart[]
 }
 
-const RUNNER_LABEL: Record<string, string> = { claude: 'Claude', copilot: 'Copilot', codex: 'Codex' }
-const PART_ORDER = ['claude', 'copilot', 'codex']
+const RUNNER_LABEL: Record<string, string> = { claude: 'Claude', copilot: 'Copilot', codex: 'Codex', opencode: 'OpenCode' }
+const PART_ORDER = ['claude', 'copilot', 'codex', 'opencode']
 
 /** A harness the Hub names that this display does not know (a future runner) keeps its own name. */
 function labelOf(runner: string): string {
@@ -163,7 +163,8 @@ function rowOf(part: SpendPart): SpendRow {
     label: labelOf(part.runner),
     native: isClaude ? (money ? `${part.approximate ? '≈ ' : ''}${money}` : null) : nativeOf(part),
     estimate: isClaude ? null : money ? `≈ ${money}` : null,
-    split: part.runner === 'codex' ? splitOf(part.tokens) : [],
+    // Every token-led harness hovers its token split (OpenCode's, `opencode-is-a-fourth-runner` FR-12).
+    split: part.runner === 'codex' || part.runner === 'opencode' ? splitOf(part.tokens) : [],
     unpriced: part.unpriced_turns,
   }
 }

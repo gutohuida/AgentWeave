@@ -8,7 +8,7 @@ import type { ModelCatalogResponse } from '@/api/modelCatalog'
  * is rarely a surprise, and shows the Hub's own words when it is one.
  */
 
-const CLI_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot' }
+const CLI_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', opencode: 'OpenCode' }
 
 export function cliLabel(cli: string): string {
   return CLI_LABEL[cli] ?? cli
@@ -18,6 +18,14 @@ export function modelLabel(catalog: ModelCatalogResponse | undefined, cli: strin
   if (!model) return 'Its default model'
   const provider = catalog?.providers.find((p) => p.provider === cli)
   return provider?.models.find((m) => m.id === model || m.aliases.includes(model))?.label ?? model
+}
+
+/** Where an entry's model comes from, when its provider has several sources (OpenCode's: its free
+ *  models, a provider signed in with OpenCode, one set up here); otherwise the CLI's name. */
+export function entryDetail(catalog: ModelCatalogResponse | undefined, entry: Pick<AgentPoolEntry, 'cli' | 'model'>): string {
+  const provider = catalog?.providers.find((p) => p.provider === entry.cli)
+  const detail = provider?.models.find((m) => m.id === entry.model || m.aliases.includes(entry.model ?? ''))?.detail
+  return detail ? `${cliLabel(entry.cli)} · ${detail}` : cliLabel(entry.cli)
 }
 
 export function effortLabel(catalog: ModelCatalogResponse | undefined, cli: string, effort: string | null): string | null {

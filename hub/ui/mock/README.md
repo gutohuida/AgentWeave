@@ -368,3 +368,18 @@ http://localhost:5199/mock.html#spec-process/panel?at=section-pre-mortem&pm=none
 http://localhost:5199/mock.html#spec-process/page?at=section-pre-mortem        # full page: after the requirements
 http://localhost:5199/mock.html#spec-process/page?at=FR-1                      # possible backing facts under FR-1 and FR-2
 ```
+
+## OpenCode as a fourth runner (mock, 2026-12-03)
+
+Spec `spec/changes/opencode-is-a-fourth-runner`. The components are the real ones:
+
+- `src/components/agents/pool/PoolEditor.tsx`: OpenCode is a fourth provider. Each entry's second line names where its model comes from (`poolModel.entryDetail`, from the catalog model's new optional `detail`).
+- `src/components/agents/pool/OpenCodeAccess.tsx`: where OpenCode's models come from (its free models, a provider signed in with OpenCode, one set up here by the name of the variable holding its key), and the install and signed-out notices. It goes on a profile's Running page, under its pool.
+- `src/components/settings/OpenCodeRepoConfigRow.tsx`: the project Permissions page's switch for a repository's own OpenCode setup (`opencode_repo_config`, ignored by default).
+- `src/components/accounting/spend.ts`: OpenCode leads with tokens, hovering its split, as Codex does.
+
+Every payload is hand-written (`// mock state`) from the spec's Contract and the free models the 2026-12-03 probe listed.
+
+```
+http://localhost:5199/mock.html#opencode-runner                    # ready | ?state=missing | old | signed-out
+```

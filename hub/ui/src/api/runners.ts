@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getJson, postJson, patchJson, fetchWithAuth } from './client'
 import { useConfigStore } from '@/store/configStore'
 
-export type RunnerCli = 'claude' | 'codex' | 'copilot'
+export type RunnerCli = 'claude' | 'codex' | 'copilot' | 'opencode'
 
 /** How a Copilot runner reaches Copilot (`copilot-runs-through-its-sdk-with-a-context-window-you-choose`
  * D1): over ACP, or through GitHub's Copilot SDK. */

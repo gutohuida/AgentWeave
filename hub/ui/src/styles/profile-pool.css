@@ -71,3 +71,8 @@
 /* The Build dialog's per-task entry, under the agent. */
 .aw-bp-entry { display: flex; flex-direction: column; gap: 3px; }
 .aw-bp-entry-fact { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); min-height: 24px; }
+
+/* Where an OpenCode profile's models come from (opencode-is-a-fourth-runner FR-2, FR-3). */
+.aw-oc-status { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.aw-oc-status[data-tone="warn"] { color: var(--amber); }
+.aw-oc-var { width: 230px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; }

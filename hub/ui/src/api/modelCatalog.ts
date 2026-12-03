@@ -9,6 +9,9 @@ export interface ModelDescriptor {
   aliases: string[]
   context_window: number | null
   default: boolean
+  /** Where the model comes from, for a provider whose models come from several (OpenCode's: its free
+   *  models, a provider signed in with OpenCode, or one set up through AgentWeave). */
+  detail?: string | null
 }
 
 export interface ControlValue {
