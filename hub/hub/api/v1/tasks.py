@@ -2384,6 +2384,28 @@ async def update_task_for_actor(
             status_code=403,
             detail="A task's loop assignment is set at creation and cannot be changed afterwards.",
         )
+    if body.contest_side is not None:
+        # The builder contesting the side of the task's latest send-back (`every-send-back-says-
+        # whose-fault-it-was` FR-7, D5), refused before anything else is touched; staged here and
+        # committed with whatever else the request carries.
+        from ... import send_back_classifier
+
+        try:
+            await send_back_classifier.contest(
+                session,
+                task,
+                agent=None if actor.is_operator else actor.agent,
+                run_id=actor.run_id,
+                sentence=body.contest_side,
+            )
+        except send_back_classifier.SideChangeRefusedError as exc:
+            raise HTTPException(
+                status_code=exc.status, detail={"message": exc.message, "code": exc.code}
+            ) from exc
+        if body.model_fields_set <= {"contest_side"}:
+            return await _commit_and_render(
+                session, task, project_id=project_id, approval_report=[]
+            )
     if (body.override_checks_reason or "").strip() and not actor.is_operator:
         # The operator's alone (`approval-runs-the-projects-checks` D7), and refused before any
         # field is touched, whatever status the request names.
@@ -3362,6 +3384,43 @@ async def task_transitions(
         # command took (`generated_files`, FR-8): no move, so not a transition.
         "rebuilds": await generated_files.history(session, task_id),
     }
+
+
+class SideOverrule(RequestModel):
+    """The operator setting a send-back's side (`every-send-back-says-whose-fault-it-was` FR-7)."""
+
+    side: str = Field(min_length=1, max_length=32)
+    reason: Optional[str] = Field(default=None, max_length=2000)
+
+
+@router.put("/{task_id}/send-backs/{transition_id}/side")
+async def overrule_send_back_side(
+    task_id: OperatorTaskId,
+    transition_id: str,
+    body: SideOverrule,
+    project: Tuple[str, str] = Depends(get_project),
+    session: AsyncSession = Depends(get_session),
+):
+    """The operator overrules the side of one send-back, settled or not, contested or not: a row
+    decided by the operator, which is the send-back's side from now on. Answers its `fault` as task
+    history shows it. 404 for a transition that is not a send-back of this task, 422 for an
+    unknown side."""
+    from ... import send_back_classifier
+
+    project_id, _ = project
+    task = await session.get(Task, task_id)
+    if task is None or task.project_id != project_id:
+        raise HTTPException(status_code=404, detail="Task not found")
+    try:
+        fault = await send_back_classifier.overrule(
+            session, project_id, task_id, transition_id, body.side.strip(), body.reason or ""
+        )
+    except send_back_classifier.SideChangeRefusedError as exc:
+        raise HTTPException(
+            status_code=exc.status, detail={"message": exc.message, "code": exc.code}
+        ) from exc
+    await sse_manager.broadcast(project_id, "task_updated", {"id": task.id, "status": task.status})
+    return {"transition_id": transition_id, "fault": fault}
 
 
 @router.get("/transitions/allowed")

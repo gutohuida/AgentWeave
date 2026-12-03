@@ -10,7 +10,15 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ... import build_retrospective, chapters_job, manager, overview_note_job, pre_mortem, stalls
+from ... import (
+    build_retrospective,
+    chapters_job,
+    manager,
+    overview_note_job,
+    pre_mortem,
+    send_back_classifier,
+    stalls,
+)
 from ...auth import get_project
 from ...db.engine import get_session
 from ...db.models import Runner
@@ -57,7 +65,8 @@ async def update_manager_job(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="mode chooses between automatic firing and the button, and only the "
-                "chapters, build retrospective, pre-mortem and overview note jobs have a button",
+                "chapters, build retrospective, pre-mortem, overview note and send-back classifier "
+                "jobs have a button",
             )
         fields["automatic"] = mode == "automatic"
     runner_id = fields.get("runner_id")
@@ -138,6 +147,26 @@ async def refresh_the_note(
         await overview_note_job.start(session, project_id, trigger=overview_note_job.BUTTON)
     except overview_note_job.CannotWriteNoteError as exc:
         await overview_note_job.refuse(project_id, exc, trigger=overview_note_job.BUTTON)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": exc.code, "reason": exc.reason},
+        ) from exc
+    return {"started": True}
+
+
+@router.post("/jobs/send-back-classifier/run", status_code=status.HTTP_202_ACCEPTED)
+async def label_past_send_backs(
+    project: Tuple[str, str] = Depends(get_project),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """'Label past send-backs': the one backfill (`every-send-back-says-whose-fault-it-was` FR-10).
+    Labels every send-back with no side and every one still pending, whatever the job's automatic
+    choice; one already labelled is never relabelled. Refused (409 `{code, reason}`) while the job
+    is off (`disabled`), has no runner (`no_runner`) or is labelling already (`already_running`);
+    the labelling runs after the answer."""
+    try:
+        await send_back_classifier.start_backfill(session, project[0])
+    except send_back_classifier.CannotClassifyError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": exc.code, "reason": exc.reason},

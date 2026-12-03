@@ -1793,16 +1793,23 @@ async def apply_transition(
     transition.reported_advisories = reported
     session.add(transition)
     if to_status == "revision_needed":
-        session.add(
-            _first_fault(
-                task,
-                transition,
-                actor,
-                fault_side=fault_side,
-                fault_decided_by=fault_decided_by,
-                verdict_reason=verdict_reason,
-            )
+        fault = _first_fault(
+            task,
+            transition,
+            actor,
+            fault_side=fault_side,
+            fault_decided_by=fault_decided_by,
+            verdict_reason=verdict_reason,
         )
+        session.add(fault)
+        if fault.side == FAULT_PENDING:
+            # Nobody named the side and no rule makes it plain: the classifier labels it once this
+            # commits (FR-4, FR-6). Off, with no runner, or failing, it stays pending (FR-5).
+            from . import send_back_classifier
+
+            send_back_classifier.fire_after_commit(
+                session, task.project_id, transition.id, send_back_classifier.PENDING
+            )
     # A stall saying who holds the task, or that its review cannot be delivered, is stale once it
     # moves (PRBLE-9): ended once this commits, and raised again by a firing that still finds it.
     from . import stalls
