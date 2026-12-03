@@ -42299,3 +42299,21 @@ Test: an agent-facing way to remove a checkout leaves a junction's target intact
 **Tier:** 1
 
 FR-11 is right to spare the task. The gap is that `failing_on_main` has no owner. The build view shows the check as failing on main too, but no task, notice or message asks anybody to fix master. Nothing retries the PR's CI once master is green either: `_ci_plan` polls only while the state is `pending`. The operator read it as "the Hub did not correct itself as it normally does". Seam: when a build's CI reads `failing_on_main`, the operator (or the build's lead) is told which master commit broke which check. Once master's latest commit passes that check, the PR is brought up to date with master and its CI read again.
+
+## F1225 — A change to master's `.claude/settings.json` held every review of an older branch, and Allow could not stick
+
+**Status:** fixed 2026-12-03 on thread/Architect/conv-f562a0049c9e (not yet on `:8000`, which needs a merge and a restart). The SSEHS-7 reviews were unblocked the same day by merging master into its branch (3f8c42a).
+**Source:** found by driving, 2026-12-03. PR #30 added a hook to `.claude/settings.json`. Every QA review of SSEHS-7, a branch cut before that, was then held with "The runner configuration … changed since its last turn: .claude/settings.json (changed)". Nine `RunnerConfiguration` requests were pending across three conversations within four minutes.
+**Theme:** Runner configuration guard (F737)
+**Ready:** n/a
+**Tier:** 0
+
+There were two defects in `runner_config_guard.hold_if_changed`:
+- A fresh checkout was compared with the project directory alone. A branch cut before main's config moved carries main's *older* file, which reads as "brought".
+- An answer was keyed by the workspace path. A review checkout is new for every run, so Allow could never apply to the next attempt: it opened a new checkout and a new question, for ever.
+
+The fix has two parts:
+- A path that differs from the project directory is excused when the checkout holds it exactly as at its merge-base with the project directory's HEAD. Git does the comparison, so autocrlf is not a difference. An untracked or ignored file is never excused.
+- An Allow applies to the content digest in every checkout of the project. A refusal in a checkout still outranks it.
+
+Trade-off: a branch cut before main *removed* something from its config runs with the older version unasked, because that version was main's once. Tests are in `test_a_changed_runner_configuration_holds_the_next_turn.py`. Two of them fail before the fix; three guard tests confirm that a changed or untracked file is still asked about.
