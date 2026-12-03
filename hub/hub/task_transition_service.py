@@ -29,10 +29,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from . import blocking, flow_advance, readable_ids, traces
-from .db.models import Conversation, RequirementEvidence, Run, Task, TaskTransition
+from .db.models import (
+    Conversation,
+    RequirementEvidence,
+    Run,
+    SendBackFault,
+    Task,
+    TaskTransition,
+)
 from .task_transitions import (
     BAND_AGENT_ACTIONABLE,
     BAND_AWAITING_PERSON,
+    DECIDED_BY_OPERATOR,
+    DECIDED_BY_REVIEWER,
+    DECIDED_BY_RULE,
+    FAULT_DECIDERS,
+    FAULT_PENDING,
+    FAULT_SIDES,
     SEND_BACK_CLASSES,
     STATUS_BANDS,
     STATUS_BLOCKED,
@@ -41,6 +54,7 @@ from .task_transitions import (
     free_targets,
     is_allowed,
     refusal_detail,
+    rule_side,
 )
 from .utils import short_id
 
@@ -1376,6 +1390,59 @@ async def run_fast_checks_before_completion(
     return outcome
 
 
+def _first_fault(
+    task: Task,
+    transition: TaskTransition,
+    actor: Actor,
+    *,
+    fault_side: Optional[str],
+    fault_decided_by: Optional[str],
+    verdict_reason: Optional[str],
+) -> SendBackFault:
+    """The first `send_back_faults` row of the send-back *transition* (D2): the side the caller
+    named, else the rule's side for the Hub's own send-back, else `pending` with the fact that made
+    it pending as its basis -- never an empty basis, never a null side."""
+    origin, reason_class = transition.origin, transition.reason_class
+    sentence = transition.reason or (verdict_reason or "").strip()[:2000] or transition.note
+    by_the_hub = origin != ORIGIN_ACTOR
+    what = f"{reason_class} send-back" if reason_class else "send-back with no reason class"
+    if fault_side is not None:
+        decided_by = fault_decided_by or (
+            DECIDED_BY_OPERATOR if actor.is_operator else DECIDED_BY_REVIEWER
+        )
+        side = fault_side
+        basis = sentence or f"The {decided_by} named the side of this {what} with no sentence."
+    elif (ruled := rule_side(reason_class, by_the_hub=by_the_hub)) is not None:
+        side, decided_by = ruled, DECIDED_BY_RULE
+        basis = f"The Hub's own {what} ({origin})" + (f": {sentence}" if sentence else ".")
+    else:
+        # Pending is itself the rule's answer: nobody has named a side, and nothing makes it plain.
+        side, decided_by = FAULT_PENDING, DECIDED_BY_RULE
+        if origin == ORIGIN_CHECKS:
+            source = f"Hub checks {what} ({transition.note or 'no note'})"
+        elif origin == ORIGIN_JOB:
+            source = f"The {what} by job {transition.job_id}"
+        elif origin == ORIGIN_RUNTIME:
+            source = f"The {what} made by the Hub for run {transition.run_id}"
+        elif actor.is_operator:
+            source = f"Operator {what} with no side named"
+        else:
+            source = f"The {what} by {actor.agent or 'an agent'} with no side named"
+        basis = f"{source}, awaiting the classifier." + (f" Reason: {sentence}" if sentence else "")
+    return SendBackFault(
+        id=f"sbf-{short_id()}",
+        project_id=task.project_id,
+        task_id=task.id,
+        transition_id=transition.id,
+        side=side,
+        decided_by=decided_by,
+        contested=False,
+        basis=basis[:4000],
+        actor_agent=actor.agent,
+        run_id=actor.run_id,
+    )
+
+
 async def apply_transition(
     session: AsyncSession,
     task: Task,
@@ -1393,6 +1460,8 @@ async def apply_transition(
     accepted_on_main: frozenset = frozenset(),
     reason_class: Optional[str] = None,
     reason: Optional[str] = None,
+    fault_side: Optional[str] = None,
+    fault_decided_by: Optional[str] = None,
 ) -> Optional[TaskTransition]:
     """Move `task` to `to_status` as `actor`, recording it. Returns None when nothing changed.
 
@@ -1430,6 +1499,12 @@ async def apply_transition(
     `ValueError`; on any other move both are ignored. Whether a caller must give one is the
     caller's to ask (a reviewer must, `update_task_for_actor`; the Hub always does).
 
+    Every move to `revision_needed` also writes its first `send_back_faults` row, in this same
+    transaction (`every-send-back-says-whose-fault-it-was`, D2; `_first_fault`): *fault_side* (one
+    of `FAULT_SIDES`) when the caller names one, decided by *fault_decided_by* or else by whoever
+    the actor is (reviewer or operator); otherwise the side the rule gives the Hub's own
+    send-back; otherwise `pending`, with the fact that made it pending as its basis.
+
     `origin` defaults to `actor` because that is what almost every caller is, and because a default
     of `runtime` would let a forgotten argument quietly exempt a real transition from the divergence
     check. Only the run→task binding passes `runtime`, and a source scan in
@@ -1448,6 +1523,12 @@ async def apply_transition(
     if reason_class is not None and reason_class not in SEND_BACK_CLASSES:
         raise ValueError(
             f"reason_class must be one of {list(SEND_BACK_CLASSES)}, got {reason_class!r}"
+        )
+    if fault_side is not None and fault_side not in FAULT_SIDES:
+        raise ValueError(f"fault_side must be one of {list(FAULT_SIDES)}, got {fault_side!r}")
+    if fault_decided_by is not None and fault_decided_by not in FAULT_DECIDERS:
+        raise ValueError(
+            f"fault_decided_by must be one of {list(FAULT_DECIDERS)}, got {fault_decided_by!r}"
         )
     from_status = task.status
 
@@ -1711,6 +1792,24 @@ async def apply_transition(
     # object this same call returns; nothing else looks for it, and nothing persists it.
     transition.reported_advisories = reported
     session.add(transition)
+    if to_status == "revision_needed":
+        fault = _first_fault(
+            task,
+            transition,
+            actor,
+            fault_side=fault_side,
+            fault_decided_by=fault_decided_by,
+            verdict_reason=verdict_reason,
+        )
+        session.add(fault)
+        if fault.side == FAULT_PENDING:
+            # Nobody named the side and no rule makes it plain: the classifier labels it once this
+            # commits (FR-4, FR-6). Off, with no runner, or failing, it stays pending (FR-5).
+            from . import send_back_classifier
+
+            send_back_classifier.fire_after_commit(
+                session, task.project_id, transition.id, send_back_classifier.PENDING
+            )
     # A stall saying who holds the task, or that its review cannot be delivered, is stale once it
     # moves (PRBLE-9): ended once this commits, and raised again by a firing that still finds it.
     from . import stalls

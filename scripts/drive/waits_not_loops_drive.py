@@ -358,7 +358,7 @@ DESCRIPTION = (
     "is now waiting on another task, do nothing more.\n"
     "- Reviewer: run `cat w.txt` and `cat f.txt`. Where f.txt is missing from this task's branch, "
     "the fix is not in: do not approve; move this task to revision_needed with reason_class "
-    "`defect` and the note `f.txt is missing`, and decide no evidence. Where w.txt reads `w` and "
+    "`defect`, fault_side `work` and the note `f.txt is missing`, and decide no evidence. Where w.txt reads `w` and "
     "f.txt reads `f`, accept the evidence with your own reproduction at the current commit and "
     "approve the task."
 )

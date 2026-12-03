@@ -181,6 +181,58 @@ SEND_BACK_CLASSES: Tuple[str, ...] = (
     SEND_BACK_FLAKY,
 )
 
+#: Whose fault a send-back was (`every-send-back-says-whose-fault-it-was`, FR-1): the work, the
+#: spec, the harness or checks, a merge, or paperwork. A reviewer must name one; the Hub sets it by
+#: rule where it is plain (`rule_side`), and a send-back nobody has labelled yet is `pending`.
+FAULT_WORK = "work"
+FAULT_SPEC = "spec"
+FAULT_HARNESS = "harness"
+FAULT_MERGE = "merge"
+FAULT_PAPERWORK = "paperwork"
+FAULT_PENDING = "pending"
+FAULT_SIDES: Tuple[str, ...] = (
+    FAULT_WORK,
+    FAULT_SPEC,
+    FAULT_HARNESS,
+    FAULT_MERGE,
+    FAULT_PAPERWORK,
+)
+#: Who decided a side (`send_back_faults.decided_by`).
+DECIDED_BY_RULE = "rule"
+DECIDED_BY_REVIEWER = "reviewer"
+DECIDED_BY_CLASSIFIER = "classifier"
+DECIDED_BY_OPERATOR = "operator"
+DECIDED_BY_BACKFILL = "backfill"
+DECIDED_BY_BUILDER = "builder"
+FAULT_DECIDERS: Tuple[str, ...] = (
+    DECIDED_BY_RULE,
+    DECIDED_BY_REVIEWER,
+    DECIDED_BY_CLASSIFIER,
+    DECIDED_BY_OPERATOR,
+    DECIDED_BY_BACKFILL,
+    DECIDED_BY_BUILDER,
+)
+
+
+def rule_side(reason_class: Optional[str], *, by_the_hub: bool) -> Optional[str]:
+    """The side a send-back has by rule, or None when it is not plain (D2).
+
+    The Hub's own `merge-needed` is a merge, its `flaky` the harness and its `evidence-only`
+    paperwork (rejected evidence reopening approved work names the side itself, as the rule, since
+    the operator's authority makes that move). Anything else -- the checks' `broken-check`, PR CI's
+    `defect` -- is not plain and waits for the classifier; a send-back by a person is never ruled.
+    """
+    if not by_the_hub:
+        return None
+    if reason_class == SEND_BACK_EVIDENCE_ONLY:
+        return FAULT_PAPERWORK
+    if reason_class == SEND_BACK_MERGE_NEEDED:
+        return FAULT_MERGE
+    if reason_class == SEND_BACK_FLAKY:
+        return FAULT_HARNESS
+    return None
+
+
 #: Every status the machine knows. Pinned to the two independent declarations in
 #: `src/agentweave/constants.py` and `hub/hub/schemas/tasks.py` by
 #: `hub/tests/test_task_transitions.py`, so a ninth status cannot be added anywhere without

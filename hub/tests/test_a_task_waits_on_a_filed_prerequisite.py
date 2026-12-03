@@ -226,7 +226,7 @@ async def test_filing_ends_the_round(app, auth_headers, bind_runner):
 
     for verdict in (
         {"status": "approved"},
-        {"status": "revision_needed", "reason_class": "defect"},
+        {"status": "revision_needed", "reason_class": "defect", "fault_side": "work"},
     ):
         moved = await app.patch(
             f"{AGENT_TASKS}/task-w", json={**verdict, "notes": "the fix is missing"}, headers=qa
