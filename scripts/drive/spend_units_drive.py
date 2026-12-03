@@ -705,7 +705,8 @@ def check_context(state):
         raise Setup("the Claude task's run has no conversation to open")
     # The conversation route's ConversationResponse carries claude_billing (hub/hub/api/v1/agent_chat.py).
     _, listed = api("GET", f"/projects/{state['pid']}/agent/ClaudeDev/conversations")
-    row = next((c for c in listed if isinstance(c, dict) and c.get("id") == conversation), None)         if isinstance(listed, list) else None
+    conversations = listed if isinstance(listed, list) else []
+    row = next((c for c in conversations if isinstance(c, dict) and c.get("id") == conversation), None)
     billing = (row or {}).get("claude_billing")
     if billing not in ("subscription", "overage"):
         problems.append(f"the conversation read's claude_billing is {billing!r}, not subscription")
