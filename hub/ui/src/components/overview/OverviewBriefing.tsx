@@ -2,6 +2,8 @@ import { Icon } from '@/components/common/Icon'
 import { hubDate } from '@/lib/hubTime'
 import { TaskStageWord } from '@/components/tasks/TaskStageWord'
 import { formatAgo, formatAgoLong, formatCost, formatDateTime, formatDay, formatMoney } from '@/lib/format'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend } from '@/components/accounting/spend'
 import '@/styles/overview-briefing.css'
 import { NeedsItem } from './NeedsView'
 import { NeedsLink, type ActivityOutcome, type DashActivity, type DashBuild, type DashNeed, type OverviewTarget } from './OverviewDashboard'
@@ -66,14 +68,14 @@ function SpendBars({ trend, now }: { trend: SpendFigures['trend']; now: Date }) 
   const known = trend.filter((t): t is { day: string; usd: number } => t.usd != null)
   if (trend.length < 2 || known.length === 0) return null
   const max = Math.max(...known.map((k) => k.usd))
-  const label = `Daily spend, last ${trend.length} days: ${trend.map((t) => `${formatDay(t.day, now)} ${t.usd == null ? 'not priced' : formatMoney(t.usd)}`).join(', ')}`
+  const label = `Daily spend, last ${trend.length} days: ${trend.map((t) => `${formatDay(t.day, now)} ${t.label ?? (t.usd == null ? 'not priced' : formatMoney(t.usd))}`).join(', ')}`
   const lastIndex = trend.length - 1
   return (
     <div className="aw-ob-chart" role="img" aria-label={label}>
       <div className="aw-ob-bars">
         {trend.map((t, i) => (
-          <div key={t.day} className="aw-ob-bar-col" title={t.usd == null ? `${formatDay(t.day, now)}: not priced` : `${formatDay(t.day, now)}: ${formatCost(t.usd)}`}>
-            {t.usd != null && i === lastIndex ? <span className="aw-ob-bar-value tabular">{formatMoney(t.usd)}</span> : null}
+          <div key={t.day} className="aw-ob-bar-col" title={`${formatDay(t.day, now)}: ${t.label ?? (t.usd == null ? 'not priced' : formatCost(t.usd))}`}>
+            {t.usd != null && i === lastIndex ? <span className="aw-ob-bar-value tabular">{t.label?.includes('≈') ? '≈ ' : ''}{formatMoney(t.usd)}</span> : null}
             {t.usd == null ? <span className="aw-ob-bar aw-ob-bar-unknown" /> : <span className="aw-ob-bar" data-today={i === lastIndex ? 'true' : 'false'} style={{ height: `${Math.max(6, (t.usd / max) * 100)}%` }} />}
           </div>
         ))}
@@ -239,7 +241,13 @@ export function OverviewBriefing({ projectName, lastSeenAt, needs, running, fini
                       </button>
                       <span className="aw-ob-meta">
                         {a.agent}, <span title={formatDateTime(a.at, now)}>{formatAgo(a.at, now)}</span>
-                        {a.usd != null ? <span className="tabular">, {formatCost(a.usd)}</span> : null}
+                        {presentSpend(a.spend) ? (
+                          <>
+                            , <SpendFigure spend={a.spend} className="tabular" />
+                          </>
+                        ) : a.usd != null ? (
+                          <span className="tabular">, {formatCost(a.usd)}</span>
+                        ) : null}
                       </span>
                     </li>
                   ))}
@@ -263,7 +271,11 @@ export function OverviewBriefing({ projectName, lastSeenAt, needs, running, fini
         ) : (
           <>
             <p className="aw-ob-prose">
-              {spend.todayUsd != null ? (
+              {presentSpend(spend.todaySpend) ? (
+                <>
+                  Today so far, <strong className="tabular"><SpendFigure spend={spend.todaySpend} align="start" /></strong>.
+                </>
+              ) : spend.todayUsd != null && spend.todaySpend === undefined ? (
                 <>
                   Today so far, <strong className="tabular">{formatMoney(spend.todayUsd)}</strong>.
                 </>
@@ -272,7 +284,10 @@ export function OverviewBriefing({ projectName, lastSeenAt, needs, running, fini
               )}{' '}
               {spend.periodUsd != null ? (
                 <>
-                  <strong className="tabular">{formatMoney(spend.periodUsd)}</strong> {spend.periodLabel}
+                  <strong className="tabular">
+                    {presentSpend(spend.periodSpend) ? <SpendFigure spend={spend.periodSpend} align="start" /> : formatMoney(spend.periodUsd)}
+                  </strong>{' '}
+                  {spend.periodLabel}
                   {ratio != null && spend.budgetUsd != null ? (
                     <>
                       , {Math.round(ratio * 100)}% of the {formatMoney(spend.budgetUsd)} budget{ratio >= BUDGET_NEAR ? ': nearly all of it' : ''}

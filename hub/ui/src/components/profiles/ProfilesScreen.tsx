@@ -85,6 +85,7 @@ export function ProfilesScreen({
       catalog,
       charterName: charters.find((c) => c.id === agent.charter_id)?.name ?? null,
       spend: spendOf(agent.name),
+      spendFigure: ledger?.spend.by_agent.find((a) => a.agent === agent.name)?.spend ?? null,
       taskOf,
       heldReason: heldReasonOf(agent.name),
     }),

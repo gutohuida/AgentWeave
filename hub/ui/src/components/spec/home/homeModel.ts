@@ -1,5 +1,6 @@
 import type { ProjectBuildRow } from '@/api/projectBuilds'
 import type { SpecDocumentRecord } from '@/api/spec'
+import type { Spend } from '@/components/accounting/spend'
 
 /** What the Spec home draws, adapted from `GET /project/builds` and `GET /project/documents`. */
 
@@ -20,8 +21,8 @@ export interface HomeBuild {
   tasksLanding: number
   startedAt: string
   finishedAt: string | null
-  /** Null when no run of it was priced. */
-  spentUsd: number | null
+  /** Its spend by harness (spend-units Contract); null from a Hub that serves none. */
+  spend: Spend | null
 }
 
 export interface HomeCapability extends HomeDocRef {
@@ -45,7 +46,7 @@ export function homeBuilds(rows: ProjectBuildRow[]): HomeBuild[] {
       tasksLanding: r.tasks_landing,
       startedAt: r.created_at ?? '',
       finishedAt: r.finished_at ?? null,
-      spentUsd: r.spent_usd,
+      spend: r.spend ?? null,
     })
   }
   return out

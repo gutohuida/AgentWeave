@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, deleteJson, fetchWithAuth, getJson, putJson } from './client'
 import { useConfigStore } from '@/store/configStore'
+import type { Spend } from '@/components/accounting/spend'
 
 /**
  * A run's trace (a-run-is-a-trace-you-can-export): every model call, tool call, permission
@@ -19,6 +20,8 @@ export type TraceKind = 'run' | 'worker' | 'request' | 'event' | 'work'
 export type RunKind = 'thread' | 'task' | 'review' | 'mender' | 'job' | 'message'
 
 export interface TraceSummary {
+  /** The run's spend in its harness's own unit, with any estimate (spend-units Contract). */
+  spend?: Spend | null
   trace_id: string
   root_span_id: string
   run_id: string | null
@@ -215,6 +218,8 @@ export interface TraceTotals {
   priced: number
   /** Finished runs left out of `cost_usd_micros` because their cost could not be measured. */
   unpriced: number
+  /** The runs' spend summed by harness (spend-units Contract). */
+  spend?: Spend | null
   duration_seconds: number
   /** Over the traces that have ended; null when none has. */
   duration_avg_seconds: number | null

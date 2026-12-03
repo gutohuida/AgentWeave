@@ -1,4 +1,6 @@
 import * as React from 'react'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend, type Spend } from '@/components/accounting/spend'
 import { Icon } from '@/components/common/Icon'
 import { quietWords } from '@/lib/quiet'
 import { useCheckBuildPullRequest } from '@/api/pullRequests'
@@ -474,7 +476,7 @@ function BuildHeader({
           <dt>Cost</dt>
           <dd>
             <strong data-testid="build-cost">
-              <CostText cell={cost} />
+              <CostText cell={cost} spend={totals.cost.spend} />
             </strong>
             <small data-testid="build-cost-note">{note ?? (totals.cost.priced ? 'Every finished run priced' : totals.cost.unpriced ? 'No run of it was priced' : 'Nothing has finished')}</small>
           </dd>
@@ -538,20 +540,21 @@ function BuildHeader({
   )
 }
 
-/** A total's figure: the priced sum with its "+N unpriced" beside it, or the word. */
-function CostFigure({ cell, total }: { cell: CostCell; total: CostTotal }) {
-  const short = leftOutShort(total)
+/** A total's figure: its spend by harness (one ≈ sum when mixed, the parts on hover), or the word. */
+function CostFigure({ cell, total, focusable }: { cell: CostCell; total: CostTotal; focusable?: boolean }) {
+  const short = presentSpend(total.spend) ? null : leftOutShort(total)
   return (
     <>
-      <CostText cell={cell} />
+      <CostText cell={cell} spend={total.spend} focusable={focusable} />
       {short ? <span className="aw-bv-cost-more">{short}</span> : null}
     </>
   )
 }
 
-/** The cost cell (`lib/format`'s one rule, shared with Traces): a figure with its exact value in
- *  the title, the word "unpriced", or a dash with a reason. */
-export function CostText({ cell, noneTitle = 'No cost yet: still running, or no usage was reported' }: { cell: CostCell; noneTitle?: string }) {
+/** The cost cell: the `spend` figure in its harness's own unit with its estimate, the hover holding
+ *  the breakdown (spend-units FR-1, FR-2, FR-7); the word "unpriced"; or a dash with a reason. */
+export function CostText({ cell, spend, focusable, noneTitle = 'No cost yet: still running, or no usage was reported' }: { cell: CostCell; spend?: Spend | null; focusable?: boolean; noneTitle?: string }) {
+  if (cell.kind !== 'none' && presentSpend(spend)) return <SpendFigure spend={spend} className="aw-bv-cost tabular" focusable={focusable} />
   if (cell.kind === 'cost') {
     return (
       <span className="aw-bv-cost tabular" data-value={cell.usd} title={formatCostExact(cell.usd)}>
@@ -677,7 +680,7 @@ function TaskRow({
             '0'
           )}
         </span>
-        <span className="aw-bv-num" aria-label={`Cost ${cost.kind === 'cost' ? formatCost(cost.usd) : cost.kind === 'unpriced' ? 'unpriced' : 'none'}`}>
+        <span className="aw-bv-num" aria-label={`Cost ${presentSpend(figures.cost.spend)?.headline ?? (cost.kind === 'unpriced' ? 'unpriced' : 'none')}`}>
           <CostFigure cell={cost} total={figures.cost} />
         </span>
         <span className="aw-bv-num">
@@ -727,7 +730,7 @@ function TaskRow({
             colorIndexOf={colorIndexOf}
           />
           <p className="aw-bv-panel-total tabular">
-            {figures.runs} {figures.runs === 1 ? 'run' : 'runs'} · {formatDuration(figures.seconds)} of work · <CostText cell={cost} />
+            {figures.runs} {figures.runs === 1 ? 'run' : 'runs'} · {formatDuration(figures.seconds)} of work · <CostText cell={cost} spend={figures.cost.spend} />
             {leftOut(figures.cost) ? <span className="aw-bv-left-out"> ({leftOut(figures.cost)})</span> : null}
           </p>
         </div>
@@ -841,7 +844,7 @@ function RunLine({
           {item.move.text}
         </span>
         <span className="aw-bv-num" title={tokens}>
-          {run.status === 'running' ? <span className="aw-bv-none">running</span> : <CostText cell={item.cost} noneTitle="This run reported no usage" />}
+          {run.status === 'running' ? <span className="aw-bv-none">running</span> : <CostText cell={item.cost} spend={run.spend} focusable={false} noneTitle="This run reported no usage" />}
         </span>
       </button>
     </li>
@@ -930,7 +933,7 @@ function GroupLine({
             {item.move.text}
           </span>
           <span className="aw-bv-num">
-            <CostFigure cell={totalCell(item.cost)} total={item.cost} />
+            <CostFigure cell={totalCell(item.cost)} total={item.cost} focusable={false} />
           </span>
         </button>
         {item.reason && !open ? (

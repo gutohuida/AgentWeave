@@ -1,7 +1,9 @@
 /** The pure rules of the dashboard Overview: the health sentence and the small figures the tiles
  *  speak in. No React, so a test can pin every sentence. */
 
-import { formatCost, formatCount, formatTokens } from '@/lib/format'
+import { formatCost, formatTokens } from '@/lib/format'
+import { formatCreditCount, type Spend } from '@/components/accounting/spend'
+import { NANO_AIU_PER_AI_CREDIT } from '@/components/accounting/accountingDisplay'
 
 export type MainState = 'green' | 'held' | 'failing' | 'unknown'
 export type HealthLevel = 'healthy' | 'attention' | 'trouble'
@@ -34,12 +36,17 @@ export interface SpendFigures {
   days?: SpendDay[]
   /** The project's token budget, the only budget there is (operator, 2026-11-22). */
   tokenBudget?: { limit: number; used: number } | null
+  /** The live read's spend by harness, today and over the days shown (spend-units FR-1, FR-11):
+   *  Copilot as AI credits, Codex as tokens, each with its estimate. Absent from the mock. */
+  todaySpend?: Spend | null
+  periodSpend?: Spend | null
 }
 
 export interface SpendDay {
   day: string
   usd: number | null
   tokens: number
+  /** Copilot AI credits (from nano-AIU), never premium requests (spend-units FR-11). */
   credits: number | null
   unpricedTurns: number
 }
@@ -65,7 +72,7 @@ export function amountWords(amount: SpendAmount): string {
     case 'usd':
       return formatCost(amount.value)
     case 'credits':
-      return `${formatCount(amount.value)} ${amount.value === 1 ? 'credit' : 'credits'}`
+      return `${formatCreditCount(amount.value * NANO_AIU_PER_AI_CREDIT) ?? '0'} AI credits`
     case 'unknown':
       return 'unknown'
     case 'tokens':

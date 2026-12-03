@@ -6,6 +6,7 @@ import { homeBuilds, homeCapabilities, latestFinished } from '@/components/spec/
 import { CapabilityTouchedList } from '@/components/spec/CapabilityTouchedList'
 import type { ProjectBuildRow } from '@/api/projectBuilds'
 import type { SpecDocumentRecord } from '@/api/spec'
+import { claudeSpend, codexPart, spendOf } from '@/components/accounting/spendFixture'
 
 const doc = (n: string) => `spec/changes/${n}/spec.json`
 const cap = (n: string) => `spec/capabilities/${n}/spec.json`
@@ -32,6 +33,7 @@ function row(id: string, name: string, state: ProjectBuildRow['state'], over: Pa
     tasks_landing: 0,
     landings: [],
     spent_usd: 1.5,
+    spend: claudeSpend(1.5),
     stop_reason: null,
     created_at: '2026-11-17T09:00:00Z',
     stopped_at: null,
@@ -48,6 +50,8 @@ const ROUTE_ORDER: ProjectBuildRow[] = [
   row('b7', 'xray', 'finished', {
     finished_at: '2026-11-17T10:50:00Z',
     spent_usd: null,
+    // A Codex build whose model the price table lacks: its tokens, marked partial (spend-units FR-5).
+    spend: spendOf(codexPart({ total: 52_000 })),
     roadmap: { path: doc('rho'), title: 'Rho roadmap', slice: { key: 's2', title: 'Slice two' } },
     capabilities: [{ path: cap('cobalt'), title: 'Cobalt cap' }],
   }),
@@ -100,7 +104,9 @@ describe('the Spec home', () => {
     // xray finished twice: its latest finish (10:50, unpriced) is the one shown
     expect(docs[0]).toBe(doc('xray'))
     expect(stamps[0]).toBe('2026-11-17T10:50:00Z')
-    expect(rows[0]).toHaveTextContent('unpriced')
+    expect(rows[0]).toHaveTextContent('52K tokens')
+    expect(rows[0]).toHaveTextContent('partial')
+    expect(rows[0]).not.toHaveTextContent('$0.00')
   })
 
   it('names the roadmap, slice and capabilities as links, or says not in a roadmap', async () => {

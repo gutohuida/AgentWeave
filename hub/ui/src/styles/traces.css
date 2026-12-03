@@ -11,10 +11,11 @@
 .aw-traces-empty, .aw-traces-error { font-size: 12.5px; color: var(--text-3); }
 .aw-traces-error { color: var(--red); }
 
-.aw-traces-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+.aw-traces-list { container-type: inline-size; list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
 .aw-traces-row {
   display: grid;
-  grid-template-columns: 112px 110px 130px minmax(0, 1fr) 70px 64px 64px;
+  /* The cost column fits a native figure with its estimate, "1.8M tokens (≈ $2.05)" (spend-units FR-13). */
+  grid-template-columns: 112px 96px 112px minmax(0, 1fr) 64px 150px 64px;
   align-items: center;
   column-gap: 10px;
   min-height: 38px;
@@ -37,6 +38,23 @@
 .aw-traces-narrow:hover { color: var(--text); }
 .aw-traces-duration, .aw-traces-row > [data-testid='trace-cost'] { font-variant-numeric: tabular-nums; text-align: right; }
 .aw-traces-unpriced { color: var(--amber); }
+/* A narrow list (the settings pane at a 960px window) folds each row onto two lines rather than
+ * pushing the page sideways: when, profile, cost and outcome, then the subject and duration. The
+ * model is in the run's drawer. Children in order: when, agent, model, subject, duration, cost, outcome. */
+@container (max-width: 640px) {
+  .aw-traces-row {
+    grid-template-columns: 104px minmax(0, 1fr) 140px 56px;
+    grid-template-areas: 'when agent cost outcome' 'subject subject subject duration';
+    row-gap: 2px;
+  }
+  .aw-traces-row > :nth-child(1) { grid-area: when; }
+  .aw-traces-row > :nth-child(2) { grid-area: agent; }
+  .aw-traces-row > :nth-child(3) { display: none; }
+  .aw-traces-row > :nth-child(4) { grid-area: subject; }
+  .aw-traces-row > :nth-child(5) { grid-area: duration; }
+  .aw-traces-row > :nth-child(6) { grid-area: cost; }
+  .aw-traces-row > :nth-child(7) { grid-area: outcome; }
+}
 .aw-traces-none { color: var(--text-3); }
 .aw-traces-paging { display: flex; gap: 8px; margin-top: 10px; }
 
@@ -56,7 +74,7 @@
 .aw-traces-groups { border-top: 1px solid var(--border); margin-bottom: 16px; }
 .aw-traces-group {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 60px 110px 110px 70px 70px;
+  grid-template-columns: minmax(0, 1fr) 60px 150px 90px 60px 70px;
   align-items: center;
   column-gap: 10px;
   min-height: 38px;

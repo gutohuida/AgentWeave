@@ -7,6 +7,7 @@ import { OverviewScreen } from '@/components/overview/OverviewScreen'
 import { OVERVIEW_TABS_STORAGE_KEY, useOverviewTabsStore } from '@/store/overviewTabsStore'
 import { useConfigStore } from '@/store/configStore'
 import { useTaskFilterStore } from '@/store/taskFilterStore'
+import { claudePart, claudeSpend, codexPart, copilotPart, spendOf } from '@/components/accounting/spendFixture'
 
 /** The live Overview (`overview-at-a-glance-with-dashboard-and-briefing-tabs`): the two tabs and the
  *  Dashboard fed by `GET /overview`. The Hub read is stubbed with bodies in the contract's shape and
@@ -27,7 +28,7 @@ function body(over: Partial<OverviewBody> = {}): OverviewBody {
     running: [],
     finished: [],
     spend: {
-      days: Array.from({ length: 7 }, (_, i) => ({ day: localDay(6 - i), usd: 1, tokens: 1000, credits: null, unpriced_turns: 0 })),
+      days: Array.from({ length: 7 }, (_, i) => ({ day: localDay(6 - i), usd: 1, tokens: 1000, premium_requests: null, unpriced_turns: 0, spend: claudeSpend(1) })),
       token_budget: null,
     },
     main: { state: 'green', branch: 'master', held_landings: 0, fails_on_main: 0, flaky: 0, detail: null },
@@ -284,29 +285,59 @@ describe('ac-main-states: the main tile', () => {
   })
 })
 
-describe('ac-spend-units: dollars, credits, unknown, and the token budget', () => {
-  it('states each day in its own unit and the share of the token budget', () => {
+describe('ac-spend-units: each day in its own unit, and the token budget', () => {
+  it('leads with each day’s own unit, sums a mixed day as one ≈ figure, and never prints an unknown as $0', () => {
+    // As the route serves them (hub/hub/overview.py `spend`): oldest first, each day with its `spend`.
     overviewData = body({
       spend: {
         days: [
-          { day: localDay(6), usd: 2, tokens: 5000, credits: null, unpriced_turns: 0 },
-          { day: localDay(5), usd: null, tokens: 4000, credits: 12, unpriced_turns: 0 },
-          { day: localDay(4), usd: null, tokens: 3000, credits: null, unpriced_turns: 2 },
-          { day: localDay(3), usd: 1, tokens: 100, credits: null, unpriced_turns: 0 },
-          { day: localDay(2), usd: 1, tokens: 100, credits: null, unpriced_turns: 0 },
-          { day: localDay(1), usd: 1, tokens: 100, credits: null, unpriced_turns: 0 },
-          { day: localDay(0), usd: 4.25, tokens: 9000, credits: null, unpriced_turns: 0 },
+          { day: localDay(6), usd: 2, tokens: 5000, premium_requests: null, unpriced_turns: 0, spend: claudeSpend(2) },
+          { day: localDay(5), usd: null, tokens: 4000, premium_requests: 12, unpriced_turns: 0, spend: spendOf(copilotPart(340)) },
+          { day: localDay(4), usd: null, tokens: 3000, premium_requests: null, unpriced_turns: 2, spend: spendOf(codexPart({ total: 3000 }), codexPart({ total: 0 })) },
+          { day: localDay(3), usd: 1, tokens: 100, premium_requests: null, unpriced_turns: 0, spend: claudeSpend(1) },
+          { day: localDay(2), usd: 1, tokens: 100, premium_requests: null, unpriced_turns: 0, spend: claudeSpend(1) },
+          { day: localDay(1), usd: 1, tokens: 100, premium_requests: null, unpriced_turns: 0, spend: claudeSpend(1) },
+          { day: localDay(0), usd: 3.8, tokens: 9000, premium_requests: 12, unpriced_turns: 0, spend: spendOf(claudePart(3.8), copilotPart(340), codexPart({ total: 1_800_000, input: 300_000, cached_input: 1_200_000, output: 300_000 }, 2.05)) },
         ],
         token_budget: { limit: 1_000_000, used: 400_000 },
       },
     })
     renderScreen()
     const spend = tile('Spend')
-    expect(spend).toHaveAccessibleName(/^Spend: \$4\.25/)
-    expect(spend).toHaveTextContent('Nov 18: 12 credits')
-    expect(spend).toHaveTextContent('Nov 19: unknown')
-    expect(spend).not.toHaveTextContent('Nov 19: $0')
+    expect(spend).toHaveAccessibleName(/^Spend: ≈ \$9\.25/)
+    expect(spend).toHaveTextContent('≈ $9.25')
     expect(spend).toHaveTextContent('40% of the token budget used')
+    expect(spend).not.toHaveTextContent('$0.00')
+    // The hover names each harness in its own unit (FR-7).
+    expect(within(spend).getByRole('tooltip')).toHaveTextContent('340 AI credits')
+    expect(within(spend).getByRole('tooltip')).toHaveTextContent('1.8M tokens')
+  })
+})
+
+describe('overview-ai-credits: Copilot spend is AI credits, never premium requests (FR-11)', () => {
+  it('shows 340 AI credits for turns that recorded 340 credits over 12 premium requests, and never "12 credits"', () => {
+    const copilot = spendOf(copilotPart(340))
+    overviewData = body({
+      spend: {
+        days: [
+          ...Array.from({ length: 6 }, (_, i) => ({ day: localDay(6 - i), usd: null, tokens: 0, premium_requests: null, unpriced_turns: 0, spend: spendOf() })),
+          { day: localDay(0), usd: null, tokens: 4000, premium_requests: 12, unpriced_turns: 0, spend: copilot },
+        ],
+        token_budget: null,
+      },
+      finished: [{ id: 'f1', task_id: 'task-1', run_id: null, agent: 'Copilot', title: 'Landed task', outcome: 'landed', at: ago(30), usd: null, tokens: 4000, premium_requests: 12, spend: copilot }],
+    })
+    renderScreen()
+    const spend = tile('Spend')
+    expect(spend).toHaveTextContent('340 AI credits (≈ $3.40)')
+    const timeline = screen.getByRole('heading', { name: 'Activity' }).closest('section')!
+    expect(timeline).toHaveTextContent('340 AI credits (≈ $3.40)')
+    for (const surface of [spend, timeline]) expect(surface).not.toHaveTextContent(/\b12 credits?\b/)
+    expect(timeline).not.toHaveTextContent('not priced')
+    // A day with nothing recorded says so, never "not priced" or $0.00 (FR-9).
+    expect(spend).toHaveTextContent('nothing spent')
+    expect(spend).not.toHaveTextContent('not priced')
+    expect(spend).not.toHaveTextContent('$0.00')
   })
 })
 
@@ -323,11 +354,11 @@ describe('ac-finished-today: the tally and the timeline', () => {
   it('counts today only, and lists today with outcome, time and cost, the unpriced as not priced', () => {
     overviewData = body({
       finished: [
-        { id: 'f1', task_id: 'task-1', run_id: null, agent: 'Developer', title: 'Landed task', outcome: 'landed', at: ago(30), usd: 1.5, tokens: 1000, credits: null },
-        { id: 'f2', task_id: 'task-2', run_id: null, agent: 'QA', title: 'Sent back task', outcome: 'sent_back', at: ago(60), usd: 0.75, tokens: 1000, credits: null },
-        { id: 'f3', task_id: 'task-3', run_id: 'run-3', agent: 'Developer', title: 'Failed task', outcome: 'failed', at: ago(90), usd: null, tokens: null, credits: null },
-        { id: 'f4', task_id: 'task-4', run_id: 'run-4', agent: 'Developer', title: 'Stopped task', outcome: 'stopped', at: ago(120), usd: 0.1, tokens: 10, credits: null },
-        { id: 'f5', task_id: 'task-5', run_id: null, agent: 'Developer', title: 'Yesterday task', outcome: 'landed', at: ago(60 * 24), usd: 2, tokens: 10, credits: null },
+        { id: 'f1', task_id: 'task-1', run_id: null, agent: 'Developer', title: 'Landed task', outcome: 'landed', at: ago(30), usd: 1.5, tokens: 1000, premium_requests: null },
+        { id: 'f2', task_id: 'task-2', run_id: null, agent: 'QA', title: 'Sent back task', outcome: 'sent_back', at: ago(60), usd: 0.75, tokens: 1000, premium_requests: null },
+        { id: 'f3', task_id: 'task-3', run_id: 'run-3', agent: 'Developer', title: 'Failed task', outcome: 'failed', at: ago(90), usd: null, tokens: null, premium_requests: null },
+        { id: 'f4', task_id: 'task-4', run_id: 'run-4', agent: 'Developer', title: 'Stopped task', outcome: 'stopped', at: ago(120), usd: 0.1, tokens: 10, premium_requests: null },
+        { id: 'f5', task_id: 'task-5', run_id: null, agent: 'Developer', title: 'Yesterday task', outcome: 'landed', at: ago(60 * 24), usd: 2, tokens: 10, premium_requests: null },
       ],
     })
     renderScreen()
@@ -376,7 +407,7 @@ describe('ac-click-through: every Dashboard item opens its detail', () => {
         { id: 'mm', kind: 'main_moved', rank: 6, agent: null, title: 'master moved', waiting_since: ago(1), action: 'Seen', target: { type: 'setting', id: 'landing' } },
       ],
       running: [{ run_id: 'run-1', agent: 'Developer', conversation_id: 'conv-run', task_id: null, what: 'Port the lexer', started_at: ago(10) }],
-      finished: [{ id: 'f1', task_id: 'task-f', run_id: null, agent: 'QA', title: 'Landed task', outcome: 'landed', at: ago(30), usd: 1, tokens: 1, credits: null }],
+      finished: [{ id: 'f1', task_id: 'task-f', run_id: null, agent: 'QA', title: 'Landed task', outcome: 'landed', at: ago(30), usd: 1, tokens: 1, premium_requests: null }],
       builds: [{ build_id: 'build-1', document_path: null, title: 'Slice A', tasks_done: 1, tasks_total: 2, stage_words: 'Building task 2', needs_operator: false }],
     })
     renderScreen()
@@ -455,7 +486,7 @@ describe('the live Briefing', () => {
   const headlineText = () => screen.getByRole('heading', { level: 1 }).textContent
 
   it('ac-last-visit-none: says the Hub has no record, and counts from the earlier visit once there is one', () => {
-    overviewData = body({ visit: null, finished: [{ id: 'f1', task_id: 't1', run_id: null, agent: 'Developer', title: 'Fix it', outcome: 'landed', at: ago(10), usd: 0.5, tokens: 10, credits: null }] })
+    overviewData = body({ visit: null, finished: [{ id: 'f1', task_id: 't1', run_id: null, agent: 'Developer', title: 'Fix it', outcome: 'landed', at: ago(10), usd: 0.5, tokens: 10, premium_requests: null }] })
     renderScreen()
     expect(recordVisit).toHaveBeenCalledWith('proj-a')
     openBriefing()
@@ -463,7 +494,7 @@ describe('the live Briefing', () => {
     cleanup()
     overviewData = body({
       visit: { previous_at: ago(120), last_at: NOW.toISOString() },
-      finished: [{ id: 'f1', task_id: 't1', run_id: null, agent: 'Developer', title: 'Fix it', outcome: 'landed', at: ago(10), usd: 0.5, tokens: 10, credits: null }],
+      finished: [{ id: 'f1', task_id: 't1', run_id: null, agent: 'Developer', title: 'Fix it', outcome: 'landed', at: ago(10), usd: 0.5, tokens: 10, premium_requests: null }],
     })
     renderScreen()
     openBriefing()
@@ -538,7 +569,7 @@ describe('the live Briefing', () => {
       running: [{ run_id: 'r1', agent: 'Developer', conversation_id: 'c9', task_id: 't9', what: 'Build the thing', started_at: ago(3) }],
       builds: [{ build_id: 'b1', document_path: null, title: 'Big build', tasks_done: 1, tasks_total: 2, stage_words: 'Building', needs_operator: false }],
       visit: { previous_at: ago(120), last_at: NOW.toISOString() },
-      finished: [{ id: 'f1', task_id: 't1', run_id: null, agent: 'Developer', title: 'Fix it', outcome: 'landed', at: ago(10), usd: 0.5, tokens: 10, credits: null }],
+      finished: [{ id: 'f1', task_id: 't1', run_id: null, agent: 'Developer', title: 'Fix it', outcome: 'landed', at: ago(10), usd: 0.5, tokens: 10, premium_requests: null }],
     })
     renderScreen()
     openBriefing()

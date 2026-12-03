@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getJson, patchJson } from './client'
 import { useConfigStore } from '@/store/configStore'
+import type { Spend } from '@/components/accounting/spend'
 
 export interface UsageSummary {
   input_tokens: number | null
@@ -16,6 +17,8 @@ export interface UsageSummary {
   /** Copilot's reported charge (nano-AIU), summed; null where no turn reported one. */
   ai_nano_aiu?: number | null
   premium_requests?: number | null
+  /** The same turns' spend by harness, with any estimate (spend-units Contract). */
+  spend?: Spend | null
 }
 
 export interface AgentUsageSummary extends UsageSummary {
@@ -74,6 +77,8 @@ export interface TurnUsage {
   observed_at: string
   ai_nano_aiu?: number | null
   premium_requests?: number | null
+  /** The turn's spend in its harness's own unit, with any estimate (spend-units Contract). */
+  spend?: Spend | null
 }
 
 /** What the Hub spent for the project outside the turns, one line per worker kind (F240):
@@ -93,6 +98,8 @@ export interface WorkerUsageLine {
   api_equivalent_usd_micros: number | null
   ai_nano_aiu?: number | null
   premium_requests?: number | null
+  /** The calls' spend by harness, with any estimate (spend-units Contract). */
+  spend?: Spend | null
 }
 
 export interface AccountingSnapshot {

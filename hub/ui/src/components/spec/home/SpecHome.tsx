@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { Icon } from '@/components/common/Icon'
-import { formatAgo, formatDateTime, formatMoney } from '@/lib/format'
+import { formatAgo, formatDateTime } from '@/lib/format'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
 import { latestFinished, litBy, type HomeBuild, type HomeCapability, type HomeDocRef } from './homeModel'
 import '@/styles/spec-home.css'
 
@@ -149,7 +150,7 @@ function BuildRow({
             <span className="aw-home-muted" title={formatDateTime(build.finishedAt!, now)}>
               {formatAgo(build.finishedAt!, now)}
             </span>
-            <span className="aw-home-cost">{build.spentUsd === null ? 'unpriced' : formatMoney(build.spentUsd)}</span>
+            <SpendFigure spend={build.spend} className="aw-home-cost" />
           </>
         )}
       </div>

@@ -1,6 +1,7 @@
 import type { Span, TraceDetail, TraceSummary, TraceTotals } from '@/api/traces'
 import { buildWaterfall, type WaterfallRow } from '@/components/traces/traceModel'
 import { hubDate } from '@/lib/hubTime'
+import { mergeSpends, type Spend } from '@/components/accounting/spend'
 
 /**
  * The pure half of a conversation's trace (spec `a-trace-of-a-whole-conversation`): which runs are
@@ -25,6 +26,8 @@ export interface ConversationRun {
   cost_usd_micros: number | null
   /** The list route's cost state: a running run is neither priced nor unpriced. */
   cost_state?: 'measured' | 'unpriced' | 'running'
+  /** The run's spend in its harness's own unit, with any estimate (spend-units Contract). */
+  spend?: Spend | null
   input_tokens: number | null
   output_tokens: number | null
   model_calls: number
@@ -80,6 +83,7 @@ export function runFromSummary(t: TraceSummary): ConversationRun {
     ended: t.ended,
     cost_usd_micros: t.cost_usd != null ? Math.round(t.cost_usd * 1_000_000) : null,
     cost_state: t.cost_state,
+    spend: t.spend ?? null,
     input_tokens: null,
     output_tokens: null,
     model_calls: 0,
@@ -241,6 +245,8 @@ export interface ConversationTotals {
   /** Finished turns whose cost was not measured; a running turn is neither priced nor unpriced. */
   unpriced: number
   priced: number
+  /** The shown runs' spend summed by harness: what the Cost figure shows. */
+  spend: Spend
   modelCalls: number
   toolCalls: number
   toolErrors: number
@@ -249,7 +255,7 @@ export interface ConversationTotals {
 }
 
 export function conversationTotals(runs: ConversationRun[], nowMs: number): ConversationTotals {
-  const t: ConversationTotals = { runs: runs.length, workingMs: 0, elapsedMs: 0, costUsdMicros: 0, unpriced: 0, priced: 0, modelCalls: 0, toolCalls: 0, toolErrors: 0, failedRuns: 0, waitSeconds: 0 }
+  const t: ConversationTotals = { runs: runs.length, workingMs: 0, elapsedMs: 0, costUsdMicros: 0, unpriced: 0, priced: 0, spend: mergeSpends([]), modelCalls: 0, toolCalls: 0, toolErrors: 0, failedRuns: 0, waitSeconds: 0 }
   let first = Infinity
   let last = -Infinity
   for (const r of runs) {
@@ -258,10 +264,12 @@ export function conversationTotals(runs: ConversationRun[], nowMs: number): Conv
     first = Math.min(first, s)
     last = Math.max(last, e)
     t.workingMs += e - s
-    if (r.cost_usd_micros == null) {
+    // A run's dollars are its `spend` (reported or estimated) where the route serves one.
+    const micros = r.spend ? r.spend.usd_micros : r.cost_usd_micros
+    if (micros == null) {
       if (r.ended && r.cost_state !== 'running') t.unpriced += 1
     } else {
-      t.costUsdMicros += r.cost_usd_micros
+      t.costUsdMicros += micros
       t.priced += 1
     }
     t.modelCalls += r.model_calls
@@ -271,6 +279,7 @@ export function conversationTotals(runs: ConversationRun[], nowMs: number): Conv
     if (r.status === 'error' || r.run_status === 'failed' || r.run_status === 'stopped') t.failedRuns += 1
   }
   t.elapsedMs = runs.length ? last - first : 0
+  t.spend = mergeSpends(runs.map((r) => r.spend))
   return t
 }
 

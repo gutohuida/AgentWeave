@@ -210,6 +210,7 @@ function useOverviewItems(
     outcome: f.outcome,
     at: f.at,
     usd: f.usd,
+    spend: f.spend ?? null,
     costWords: finishedCostWords(f),
     onOpen: () =>
       f.task_id
