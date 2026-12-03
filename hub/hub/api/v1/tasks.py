@@ -31,6 +31,7 @@ from ... import (
     loose_close,
     project_workspace,
     readable_ids,
+    send_back_faults,
     spec_identity,
     spec_lifecycle,
     spec_reading,
@@ -104,6 +105,7 @@ from ...task_transition_service import (
 )
 from ...task_transitions import (
     ACTOR_OPERATOR,
+    FAULT_SIDES,
     SEND_BACK_CLASSES,
     STATUS_BLOCKED,
     TERMINAL_STATUSES,
@@ -2222,6 +2224,59 @@ async def _failing_pieces_for(
     return failing
 
 
+def _is_send_back(task: Task, body: TaskUpdate, actor: Actor, free: bool) -> bool:
+    """Whether *body* is a legal move of *task* to `revision_needed` for this actor."""
+    return (
+        body.status == "revision_needed"
+        and body.status != task.status
+        and (
+            body.status in allowed_targets(task.status, actor.kind)
+            or (free and body.status in free_targets(task.status))
+        )
+    )
+
+
+def _send_back_side(
+    task: Task, body: TaskUpdate, actor: Actor, free: bool = False
+) -> Optional[str]:
+    """Whose fault this send-back is, one of `FAULT_SIDES`, or None (`every-send-back-says-whose-
+    fault-it-was`, FR-3/FR-6). Asked beside `_send_back_reason`, before any write: an agent's
+    send-back without a side, or anyone's with an unknown one, is refused naming the five sides.
+    The operator (and a move by hand) may name none; the side is then stored pending."""
+    if not _is_send_back(task, body, actor, free):
+        return None
+    named = (body.fault_side or "").strip() or None
+    sides = ", ".join(FAULT_SIDES)
+    if named is not None and named not in FAULT_SIDES:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": (
+                    f"{named!r} is not a fault side. Name whose fault it is that {task.id} goes "
+                    f"back (fault_side) as one of: {sides}. Nothing was changed."
+                ),
+                "code": "send_back_needs_a_side",
+                "sides": list(FAULT_SIDES),
+            },
+        )
+    if named is None and not (actor.is_operator or free):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": (
+                    f"Sending {task.id} back needs a fault side saying whose fault it is: one of "
+                    f"{sides} (fault_side). work is the builder's change; spec, the "
+                    "specification it built against; harness, the checks, tools or environment; "
+                    "merge, a conflict with other work; paperwork, evidence or records only. "
+                    "Nothing was changed; send it back again with fault_side."
+                ),
+                "code": "send_back_needs_a_side",
+                "sides": list(FAULT_SIDES),
+            },
+        )
+    return named
+
+
 def _send_back_reason(
     task: Task,
     body: TaskUpdate,
@@ -2238,14 +2293,7 @@ def _send_back_reason(
     and nothing is written. The operator is not refused either: the app's status menu sends a status
     alone, and the row then reads as no reason recorded.
     """
-    if not (
-        body.status == "revision_needed"
-        and body.status != task.status
-        and (
-            body.status in allowed_targets(task.status, actor.kind)
-            or (free and body.status in free_targets(task.status))
-        )
-    ):
+    if not _is_send_back(task, body, actor, free):
         return None, None
     named = (body.reason_class or "").strip() or None
     classes = ", ".join(SEND_BACK_CLASSES)
@@ -2393,6 +2441,8 @@ async def update_task_for_actor(
     failing_pieces = await _failing_pieces_for(session, task, body, actor, free)
     # Why it goes back, required of a reviewer (FR-9) and refused before any write.
     reason_class, send_back_reason = _send_back_reason(task, body, actor, failing_pieces, free)
+    # Whose fault it is, required of a reviewer as the class is (FR-3), refused before any write.
+    fault_side = _send_back_side(task, body, actor, free)
     # Set only when this call performed a transition — `contract`'s report on approval reads off it
     # below. A no-op restatement of the current status returns `None` from `apply_transition`, which
     # carries no advisories the same way it carries no new transition row.
@@ -2543,6 +2593,7 @@ async def update_task_for_actor(
             note=completion_note,
             reason_class=reason_class,
             reason=send_back_reason,
+            fault_side=fault_side,
         )
         approval_report = list(getattr(transition, "reported_advisories", None) or [])
         # Every exit from the waiting status drops the text, whichever exit it was — released,
@@ -2951,6 +3002,8 @@ class CloseTasksRequest(RequestModel):
     commit: Optional[str] = None
     # Cancelled: why, optionally.
     reason: Optional[str] = Field(default=None, max_length=1000)
+    # Cancelling approved work sends it back first: whose fault that was, optionally (FR-6).
+    fault_side: Optional[str] = Field(default=None, max_length=32)
 
 
 @router.post("/close")
@@ -2988,6 +3041,7 @@ async def close_tasks(
             by_task=body.by_task,
             commit=body.commit,
             reason=body.reason,
+            fault_side=body.fault_side,
             workspace=workspace,
         )
     except loose_close.CloseRefusedError as exc:
@@ -3109,7 +3163,9 @@ async def land_task(
 
 
 def _transition_view(
-    row, jobs: Optional[dict] = None  # noqa: ANN001 - a `TaskTransition` row
+    row,  # noqa: ANN001 - a `TaskTransition` row
+    jobs: Optional[dict] = None,
+    faults: Optional[dict] = None,
 ) -> dict:
     """One recorded move, in the words the table records it in.
 
@@ -3147,6 +3203,14 @@ def _transition_view(
         # Why a send-back was made: its class and sentence (FR-8). Null on every other move.
         "reason_class": row.reason_class,
         "reason": row.reason,
+        # Whose fault a send-back was, read from `send_back_faults` now (`every-send-back-says-
+        # whose-fault-it-was`, FR-11, D6). Null on every other move, and on a send-back recorded
+        # before the table existed that no backfill has labelled yet.
+        "fault": (
+            send_back_faults.view(faults[row.id])
+            if row.to_status == "revision_needed" and faults and row.id in faults
+            else None
+        ),
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
@@ -3289,8 +3353,11 @@ async def task_transitions(
             jobs[job_id] = (name, "flow" if spec_document_id else "loop")
     from ... import generated_files
 
+    faults = await send_back_faults.rows_by_transition(
+        session, (row.id for row in rows if row.to_status == "revision_needed")
+    )
     return {
-        "transitions": [_transition_view(row, jobs) for row in rows],
+        "transitions": [_transition_view(row, jobs, faults) for row in rows],
         # The generated files the Hub rebuilt to merge this task's work, where, and how long the
         # command took (`generated_files`, FR-8): no move, so not a transition.
         "rebuilds": await generated_files.history(session, task_id),

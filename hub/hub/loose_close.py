@@ -172,11 +172,22 @@ async def close_tasks(
     by_task: Optional[str] = None,
     commit: Optional[str] = None,
     reason: Optional[str] = None,
+    fault_side: Optional[str] = None,
     workspace=None,
 ) -> Dict[str, Any]:
-    """Close each task in *task_refs* as *outcome*; `{closed: [...], refused: [...], ...}`."""
+    """Close each task in *task_refs* as *outcome*; `{closed: [...], refused: [...], ...}`.
+
+    Cancelling approved work sends it back first; *fault_side* is the operator's side for that
+    send-back (`every-send-back-says-whose-fault-it-was`, FR-6), else it is stored pending."""
     from .task_transition_service import TransitionRefusedError, apply_transition
 
+    if fault_side is not None and fault_side not in task_transitions.FAULT_SIDES:
+        raise CloseRefusedError(
+            f"{fault_side!r} is not a fault side; name one of "
+            f"{', '.join(task_transitions.FAULT_SIDES)}",
+            code="fault_side_unknown",
+            http_status=422,
+        )
     operator = task_transitions.operator()
     target: Optional[Dict[str, Any]] = None
     if outcome == DONE_ELSEWHERE:
@@ -203,7 +214,7 @@ async def close_tasks(
                 if target is not None:
                     _close_done_elsewhere(session, task, target)
                 else:
-                    await _cancel(session, task, reason, apply_transition, operator)
+                    await _cancel(session, task, reason, apply_transition, operator, fault_side)
         except TransitionRefusedError as exc:
             refused.append({"task": name, "reason": str(exc), "code": "move_refused"})
             continue
@@ -260,8 +271,22 @@ def _close_done_elsewhere(session: AsyncSession, task: Task, target: Dict[str, A
     )
 
 
-async def _cancel(session, task: Task, reason: Optional[str], apply_transition, operator) -> None:
+async def _cancel(
+    session,
+    task: Task,
+    reason: Optional[str],
+    apply_transition,
+    operator,
+    fault_side: Optional[str] = None,
+) -> None:
     if task.status == "approved":
         # Not on main yet: sending it back withdraws what it queued, so nothing of it lands.
-        await apply_transition(session, task, "revision_needed", operator, note=cancel_note(reason))
+        await apply_transition(
+            session,
+            task,
+            "revision_needed",
+            operator,
+            note=cancel_note(reason),
+            fault_side=fault_side,
+        )
     await apply_transition(session, task, "rejected", operator, note=cancel_note(reason))
