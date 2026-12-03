@@ -172,7 +172,7 @@ try:
     c, b = api(
         "PATCH",
         S + "/tasks/%s" % TASK,
-        {"status": "revision_needed", "reason_class": "defect", "notes": "Sent back (drive)."},
+        {"status": "revision_needed", "reason_class": "defect", "fault_side": "work", "notes": "Sent back (drive)."},
     )
     print("-> revision_needed", c, "" if c == 200 else str(b)[:300])
     print("enable", api("PATCH", S + "/jobs/%s" % JID, {"enabled": True})[0])
