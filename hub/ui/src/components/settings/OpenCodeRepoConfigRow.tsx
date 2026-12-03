@@ -30,8 +30,8 @@ export function OpenCodeRepoConfigRow({
       label="The repository's own OpenCode setup"
       description={
         value === 'honoured'
-          ? "OpenCode agents use the plugins, agents, commands and rules committed to this repository. AgentWeave's permissions, tools and compaction still win, and if an agent changes those files its next turn waits for you to allow it."
-          : "OpenCode agents ignore the OpenCode setup committed to this repository, so a plugin or rule in it can't change what they may do. Its AGENTS.md instructions are still read."
+          ? "OpenCode profiles use the plugins, commands and rules committed to this repository. AgentWeave's permissions, tools and compaction still win, and if a profile changes those files its next turn waits for you to allow it."
+          : "OpenCode profiles ignore the OpenCode setup committed to this repository, so a plugin or rule in it can't change what they may do. Its AGENTS.md instructions are still read."
       }
       changed={value !== 'ignored'}
       onReset={() => onChange('ignored')}
