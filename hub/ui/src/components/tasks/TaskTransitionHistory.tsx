@@ -98,7 +98,7 @@ function SideLine({
         </button>
       )}
       {error ? (
-        <span className="block" role="alert" style={{ color: 'var(--danger, #b91c1c)' }}>
+        <span className="block" role="alert" style={{ color: 'var(--red)' }}>
           {error}
         </span>
       ) : null}
