@@ -73,10 +73,12 @@ def _checked_provider(
     """A submitted provider, judged with the model and flags the runner will be left with.
 
     Design D7: the provider's model is sent to its API as is, so it must be a Claude API model id
-    (never an alias, never null), and no `--model` in `flags` may override it.
+    (never an alias, never null), and no `--model` in `flags` may override it. An OpenCode
+    runner's must be one of its provider's, `<provider>/<model>` (`opencode-is-a-fourth-runner`,
+    D6).
     """
     _refuse(provider_config_problem(cli, provider_config))
-    _refuse(provider_model_problem(model))
+    _refuse(provider_model_problem(model, provider_config))
     _refuse(provider_flags_problem(flags))
     return normalised_provider_config(provider_config)
 
@@ -216,7 +218,7 @@ async def update_runner(
     elif has_provider(runner.provider_config):
         provider_config = runner.provider_config
         if model_sent:
-            _refuse(provider_model_problem(model))
+            _refuse(provider_model_problem(model, runner.provider_config))
         if body.flags is not None:
             _refuse(provider_flags_problem(flags))
     else:

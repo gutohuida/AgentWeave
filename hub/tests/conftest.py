@@ -1392,11 +1392,19 @@ def _no_real_codex_model_cache(monkeypatch, tmp_path):
     not exist, so every test sees the literal fallback unless it writes a cache of its own
     (`hub/tests/test_codex_models_from_the_cli_cache.py` does, per test). Also clears the
     module's success-only memo so an earlier test's cache reading cannot leak into this one.
+
+    OpenCode's models are read from its own cache the same way (`opencode-is-a-fourth-runner`), so
+    `_opencode_cache_path` is pointed at a missing file too, and every test sees its literal
+    fallback (`hub/tests/test_opencode_catalog.py` writes caches of its own).
     """
     import hub.model_catalog as model_catalog
 
     monkeypatch.setattr(model_catalog, "_codex_cache_memo", None)
     monkeypatch.setattr(model_catalog, "_codex_cache_path", lambda: tmp_path / "models_cache.json")
+    monkeypatch.setattr(model_catalog, "_opencode_cache_memo", None)
+    monkeypatch.setattr(
+        model_catalog, "_opencode_cache_path", lambda: tmp_path / "opencode-models.json"
+    )
 
 
 @pytest.fixture
