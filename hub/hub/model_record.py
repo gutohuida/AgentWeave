@@ -13,6 +13,11 @@ when a message started it, only `task_id`. So a review turn is marked by what it
 moved the task to `approved`, `revision_needed` or `rejected` gave a verdict, and a run delivered an
 entry naming `review_task_id` is a review. Both are the checker's, not the builder's, and are left out.
 
+Faults (`every-send-back-says-whose-fault-it-was` FR-8, FR-9): only a send-back whose settled side
+is `work` is the builder's (`work_faults`); the other sides are counted beside it in `fault_sides`.
+A spec fault goes to the model of the last run that saved the document before its first approval
+(`spec_faults_authored`), never to the builder.
+
 A task counts, with its send-backs, under the model of the run behind its latest move to
 `completed` (the run that finished the build), else under the latest remaining build turn that
 names a model; the other models its build turns ran under are listed in `models_seen`. Each turn's count and cost go under the model that ran *that turn*. A finished turn
