@@ -2,6 +2,7 @@ import * as React from 'react'
 import type { AgentSummary } from '@/api/agents'
 import type { AgentConversation } from '@/api/agentChat'
 import { Icon } from '@/components/common/Icon'
+import type { UsageWindowsReading } from '@/components/accounting/usageWindows'
 import { ContextUsageIndicator } from '@/components/context/ContextUsageIndicator'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
@@ -25,6 +26,10 @@ import '@/styles/conversation.css'
  *  (1) the context label becomes its percentage, (2) Checkpoint becomes icon-only, (3) Checkpoint
  *  moves into ⋯. Status, Stop and ⋯ never leave the bar. */
 export interface ConversationBarProps {
+  /** The Hub's newest Claude subscription reading and the clock the reset rule reads; shown in the
+   *  context hover only for a conversation billed on a subscription or overage (FR-16). */
+  usageWindows?: UsageWindowsReading | null
+  now?: Date
   agent: AgentSummary
   conversation: AgentConversation | null
   /** The conversation's label, `conversationLabel(conversation)`; "New conversation" for none. */
@@ -125,7 +130,10 @@ export function ConversationBar({
   onTogglePanel,
   panelOpen = false,
   onArchive,
+  usageWindows = null,
+  now,
 }: ConversationBarProps) {
+  const showsUsageWindows = conversation?.claude_billing === 'subscription' || conversation?.claude_billing === 'overage'
   const [editing, setEditing] = React.useState(false)
   const [draft, setDraft] = React.useState(title)
   /** The title just committed, shown until the conversation's own record catches up (or the
@@ -236,7 +244,11 @@ export function ConversationBar({
       )}
 
       <div className="aw-convbar-end">
-        <ContextUsageIndicator value={conversation?.context_usage ?? null} />
+        <ContextUsageIndicator
+          value={conversation?.context_usage ?? null}
+          usageWindows={showsUsageWindows ? usageWindows : null}
+          now={now}
+        />
         {isRunning && onStop ? (
           <Button variant="destructive" size="xs" onClick={onStop} disabled={isStopping} title="Stop the turn that is running">
             <Icon name="stop" size={12} />
