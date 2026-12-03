@@ -98,7 +98,7 @@
 
 .aw-bv-row {
   display: grid;
-  grid-template-columns: 16px minmax(200px, 1fr) 156px minmax(190px, 240px) 120px 40px 64px 112px 52px;
+  grid-template-columns: 16px minmax(200px, 1fr) 156px minmax(190px, 240px) 120px 40px 64px 144px 52px;
   align-items: center;
   column-gap: 12px;
   min-height: 38px;
@@ -112,6 +112,9 @@
 .aw-bv-item[data-needs="true"] { box-shadow: inset 2px 0 0 var(--amber); }
 
 .aw-bv-num { justify-self: end; display: inline-flex; align-items: baseline; gap: 3px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* A cell keeps to its own column: a figure wider than it truncates inside it rather than painting
+   over the column beside it (a partial spend read "033.3K tokens" against the send-backs count). */
+.aw-bv-row > .aw-bv-num { min-width: 0; max-width: 100%; overflow: clip; overflow-clip-margin: 3px; }
 .aw-bv-num[data-some="true"] { align-items: center; color: var(--text); font-weight: 600; }
 .aw-bv-num[data-some="true"] svg { color: var(--red); }
 .aw-bv-item .aw-bv-row > .aw-bv-num:not([data-some]) { color: var(--text-2); }
@@ -277,7 +280,7 @@
 /* Narrower than the full table: builder and evidence move to a second line under the task. */
 @container (max-width: 920px) {
   .aw-bv-row {
-    grid-template-columns: 16px minmax(0, 1fr) 150px 34px 52px 124px 44px;
+    grid-template-columns: 16px minmax(0, 1fr) 150px 34px 52px 144px 44px;
     grid-template-areas:
       'chev task status runs sb cost changed'
       '.    people people evidence evidence evidence evidence';
@@ -295,7 +298,14 @@
   .aw-bv-head-row { grid-template-areas: 'chev task status runs sb cost changed'; }
   .aw-bv-head-row > :nth-child(4), .aw-bv-head-row > :nth-child(5) { display: none; }
   .aw-bv-people, .aw-bv-evidence { font-size: 11.5px; }
-  .aw-bv-figure { padding-inline: 10px; }
+  /* Five figures in a row leave a tile too narrow for a spend figure and its partial mark, which
+     squeezed the headline to nothing. The totals wrap instead: Tasks and Cost (two thirds of the
+     width) on the first line, Runs, Send-backs and Needs you on the second. */
+  .aw-bv-figures { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .aw-bv-figure { grid-column: span 2; padding-inline: 10px; }
+  .aw-bv-figure:nth-child(2) { grid-column: span 4; }
+  .aw-bv-figure:nth-child(3) { border-left: 0; padding-left: 2px; }
+  .aw-bv-figure:nth-child(n + 3) { border-top: 1px solid var(--border); }
   .aw-bv-panel { padding-left: 12px; }
   .aw-bv-needs { margin-left: 30px; }
   .aw-bv-run {
@@ -321,10 +331,10 @@
     grid-template-areas:
       'chev task task task task status'
       '.    people people people evidence evidence'
-      '.    runs sb cost changed changed';
+      '.    runs sb cost cost changed';
   }
-  .aw-bv-head-row { grid-template-areas: 'chev task task task task status' '. runs sb cost changed changed'; }
-  .aw-bv-row > :nth-child(6) { justify-self: start; }
+  .aw-bv-head-row { grid-template-areas: 'chev task task task task status' '. runs sb cost cost changed'; }
+  .aw-bv-row > :nth-child(6), .aw-bv-row > :nth-child(7) { justify-self: start; }
   .aw-bv-row > :nth-child(8) { justify-self: end; }
   .aw-bv-row > :nth-child(9) { justify-self: end; }
   .aw-bv-run {
