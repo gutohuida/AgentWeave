@@ -764,6 +764,8 @@ function applyInvalidation(queryClient: QueryClient, event: SSEEvent): void {
           if (event.type === 'run_started') inv({ queryKey: ['project', pid, 'builds', 'read'] })
           // The build's figures (runs, time, cost) move with every run.
           inv({ queryKey: ['project', pid, 'buildFigures'] })
+          // A turn's reading is the Hub-wide usage windows' newest (spend-units D7).
+          if (event.type !== 'run_started') inv({ queryKey: ['usage-windows'] })
           if (event.type !== 'run_started') {
             // A terminal run status is the moment a loop firing's own JobRun leaves
             // "in_progress" (design D13, task A4.3: `finalize_job_run_for_conversation` runs

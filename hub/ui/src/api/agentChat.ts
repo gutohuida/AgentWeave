@@ -98,6 +98,9 @@ export interface AgentConversation {
    * crash.
    */
   loop?: ConversationLoop | null
+  /** How the latest Claude turn was billed; usage-window bars show for `subscription` and
+   *  `overage` only (FR-16). */
+  claude_billing?: 'subscription' | 'api_key' | 'overage' | null
   /**
    * How full *this* conversation's context is — not its agent's.
    *

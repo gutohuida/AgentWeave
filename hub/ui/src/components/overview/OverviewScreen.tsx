@@ -13,6 +13,8 @@ import {
   type OverviewBody,
 } from "@/api/overview";
 import { useProjects } from "@/api/projects";
+import { useMinuteClock, useUsagePanelDismissal, useUsageWindows } from "@/api/usageWindows";
+import { UsageWindowsPanel } from "@/components/accounting/UsageWindowsPanel";
 import {
   useQuarantine,
   useRemoveNeverQuarantine,
@@ -116,6 +118,9 @@ function LiveOverview({
       live = false;
     };
   }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const usageWindows = useUsageWindows().data ?? null;
+  const usageNow = useMinuteClock();
+  const usagePanel = useUsagePanelDismissal(usageWindows);
   const choose = (tab: OverviewTabId) => {
     setActive(tab);
     openTab(projectId, tab);
@@ -126,6 +131,9 @@ function LiveOverview({
       <div className="aw-ov-live-head">
         <ProjectSetupList place="overview" />
         <MainSyncNotice />
+        {usageWindows && !usagePanel.closed ? (
+          <UsageWindowsPanel reading={usageWindows} now={usageNow} onClose={usagePanel.close} />
+        ) : null}
         <OverviewTabs projectId={projectId} active={active} onOpen={choose} />
       </div>
       <div

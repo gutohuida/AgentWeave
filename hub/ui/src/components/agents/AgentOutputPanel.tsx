@@ -24,6 +24,7 @@ import { NEW_CONVERSATION_ID, checkpointsDestination, goTo } from '@/lib/navigat
 import type { TraceTarget } from '@/store/panelTabsStore'
 import { useQueueStatus, useQueuedEntries, releaseQueueEntry, withdrawQueueEntry } from '@/api/queue'
 import { useRunners } from '@/api/runners'
+import { useMinuteClock, useUsageWindows } from '@/api/usageWindows'
 import { overridesForRunner, runnerSetsModel } from '@/lib/runnerProvider'
 import { useWorkspacePaths } from '@/api/workspace'
 import { usePreparingWorkspaces } from '@/api/workspacePreparation'
@@ -487,6 +488,8 @@ export function AgentOutputPanel({
   const { data: accounting } = useAccounting()
   const { data: conversationUsage } = useConversationAccounting(currentConversationId ?? null)
   const { data: queueStatus } = useQueueStatus(agent.name)
+  const usageWindows = useUsageWindows().data ?? null
+  const usageNow = useMinuteClock()
   /** Undelivered entries addressed to the conversation on screen. A checkpoint handed to a
    *  successor is exactly this, which is why the Continue control keys on it rather than on
    *  "was this conversation created by a handoff". */
@@ -1376,6 +1379,8 @@ export function AgentOutputPanel({
       data-testid="conversation-panel"
     >
       <ConversationBar
+        usageWindows={usageWindows}
+        now={usageNow}
         barRef={headerRef}
         agent={agent}
         conversation={currentConversation ?? null}
