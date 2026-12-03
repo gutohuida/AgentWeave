@@ -1,7 +1,106 @@
+import { useState } from 'react'
 import { Icon } from '@/components/common/Icon'
-import { useTaskTransitions } from '@/api/tasks'
+import { useOverruleSide, useTaskTransitions } from '@/api/tasks'
+import type { SendBackFault } from '@/api/tasks'
+import { readableApiError } from '@/api/client'
+import { FAULT_SIDE_OPTIONS, deciderLabel, sideLabel } from '@/lib/faultSides'
 import { TraceButton } from '@/components/traces/TraceDrawer'
 import { hubDate } from '@/lib/hubTime'
+
+/** A send-back's side in words, who decided it, the contested mark, and the operator's control to
+ *  change it. The history view is the operator's, so the control is always offered. */
+function SideLine({
+  taskId,
+  transitionId,
+  fault,
+}: {
+  taskId: string
+  transitionId: string
+  fault: SendBackFault
+}) {
+  const [editing, setEditing] = useState(false)
+  const [side, setSide] = useState(fault.side === 'pending' ? 'work' : fault.side)
+  const [error, setError] = useState<string | null>(null)
+  const overrule = useOverruleSide(taskId)
+  return (
+    <span className="block" data-testid={`task-transition-side-${transitionId}`}>
+      <strong style={{ color: 'var(--text)' }}>{sideLabel(fault.side)}</strong>
+      {' · decided by '}
+      {deciderLabel(fault.decided_by)}
+      {fault.contested ? (
+        <span
+          className="ml-1.5 px-1 rounded text-[10.5px]"
+          style={{ border: '1px solid var(--border)' }}
+          data-testid={`task-transition-contested-${transitionId}`}
+        >
+          Contested
+        </span>
+      ) : null}
+      {fault.basis ? <span className="block" style={{ color: 'var(--text-3)' }}>{fault.basis}</span> : null}
+      {editing ? (
+        <span className="flex items-center gap-1.5 mt-1">
+          <label className="sr-only" htmlFor={`side-${transitionId}`}>
+            Whose fault
+          </label>
+          <select
+            id={`side-${transitionId}`}
+            value={side}
+            onChange={(e) => setSide(e.target.value)}
+            className="text-[11px] rounded px-1 py-0.5"
+            style={{ border: '1px solid var(--border)', background: 'var(--surface)' }}
+          >
+            {FAULT_SIDE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            data-testid={`task-transition-side-save-${transitionId}`}
+            disabled={overrule.isPending}
+            className="text-[11px] px-2 py-0.5 rounded"
+            style={{ border: '1px solid var(--border)' }}
+            onClick={() => {
+              setError(null)
+              overrule.mutate(
+                { transitionId, side },
+                {
+                  onSuccess: () => setEditing(false),
+                  onError: (e: unknown) => setError(readableApiError(e, 'The Hub refused this change.')),
+                },
+              )
+            }}
+          >
+            {overrule.isPending ? 'Saving…' : 'Save'}
+          </button>
+          <button
+            type="button"
+            className="text-[11px] px-2 py-0.5 rounded"
+            style={{ border: '1px solid var(--border)' }}
+            onClick={() => setEditing(false)}
+          >
+            Cancel
+          </button>
+        </span>
+      ) : (
+        <button
+          type="button"
+          data-testid={`task-transition-change-side-${transitionId}`}
+          className="ml-2 text-[11px] underline"
+          onClick={() => setEditing(true)}
+        >
+          Change side
+        </button>
+      )}
+      {error ? (
+        <span className="block" role="alert" style={{ color: 'var(--danger, #b91c1c)' }}>
+          {error}
+        </span>
+      ) : null}
+    </span>
+  )
+}
 
 /**
  * Who moved this task, when, and from what (F203).
@@ -102,6 +201,7 @@ export function TaskTransitionHistory({ taskId, open }: { taskId: string; open: 
                     )}
                   </span>
                 ) : null}
+                {row.fault ? <SideLine taskId={taskId} transitionId={row.id} fault={row.fault} /> : null}
               </span>
             </li>
           )
