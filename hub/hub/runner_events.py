@@ -530,6 +530,9 @@ class AccountingSample:
     #: field names above (`usage_accounting.SESSION_TOTAL_FIELDS`). The sample's own fields are
     #: the per-turn `usage` reading until `settle_claude_session_totals` decides what the turn was.
     session_totals: Optional[Dict[str, Optional[int]]] = None
+    #: A Claude init event's `apiKeySource` ("none" on a subscription), read into the turn's
+    #: `billing` by `pricing.claude_billing` (spend-units D3). Not persisted itself.
+    api_key_source: Optional[str] = None
     #: Not persisted. Set only by CopilotUsageLedger.finish (design D2); settle_copilot_credits
     #: reads it to decide whether to act on a sample at all.
     credit_session_new: Optional[bool] = None
@@ -575,6 +578,7 @@ class AccountingSample:
             "session_premium_requests_total",
             "session_totals",
             "credit_session_new",
+            "api_key_source",
         ):
             newer_value = getattr(newer, name)
             values[name] = newer_value if newer_value is not None else getattr(self, name)

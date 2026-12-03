@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import case, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from . import pricing
 from .db.models import Agent, Project, Run, TurnUsage, WorkerInvocation
 from .runner_events import AccountingSample
 from .utils import short_id
@@ -48,6 +49,25 @@ async def record_turn_usage(
         return existing
 
     measured = sample is not None and sample.total_tokens is not None
+    # spend-units D1: priced once, here, and never again (FR-6). Tokens price only a measured
+    # turn, as only a measured turn stores them; credits price whatever charge was kept.
+    priced = (
+        pricing.estimate(
+            runner,
+            sample.model,
+            input_tokens=sample.input_tokens if measured else None,
+            cached_input_tokens=sample.cache_read_tokens if measured else None,
+            output_tokens=sample.output_tokens if measured else None,
+            ai_nano_aiu=sample.ai_nano_aiu,
+        )
+        if sample is not None
+        else None
+    )
+    billing = (
+        pricing.claude_billing(runner, sample.api_key_source, sample.allowance)
+        if sample is not None
+        else pricing.claude_billing(runner, None, None)
+    )
     row = TurnUsage(
         id=f"usage-{short_id()}",
         run_id=run_id,
@@ -77,6 +97,9 @@ async def record_turn_usage(
         ),
         session_totals=sample.session_totals if sample is not None else None,
         estimated_input_tokens=None if measured else estimated_input_tokens,
+        estimated_usd_micros=priced.usd_micros if priced is not None else None,
+        price_ref=priced.price_ref if priced is not None else None,
+        billing=billing,
     )
     db.add(row)
     await db.flush()

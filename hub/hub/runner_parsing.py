@@ -506,7 +506,14 @@ def parse_claude_line(line: str, *, source: str = "claude") -> ParsedLine:
 
     if msg_type == "system" and data.get("subtype") == "init":
         version = data.get("claude_code_version")
+        key_source = data.get("apiKeySource")
         return ParsedLine(
+            # spend-units D3: how this turn is billed, "none" on a subscription.
+            accounting=(
+                AccountingSample(source=source, api_key_source=key_source[:64])
+                if isinstance(key_source, str) and key_source
+                else None
+            ),
             session_id=session_id,
             harness_mcp_status=_claude_init_mcp_status(data),
             runner_version=version.strip()[:64] if isinstance(version, str) and version else None,

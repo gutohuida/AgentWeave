@@ -44,6 +44,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple, Type
 
 from pydantic import BaseModel, ValidationError
 
+from . import pricing
 from .db.engine import async_session_factory
 from .db.models import Runner, WorkerInvocation
 from .file_mentions import restore_file_mentions
@@ -368,6 +369,15 @@ async def record_invocation(
     from . import traces
 
     invocation_id = f"wrk-{short_id()}"
+    # spend-units D1: a Codex or Copilot call is priced once, as it is recorded (FR-3/FR-4).
+    priced = pricing.estimate(
+        cli,
+        model,
+        input_tokens=result.usage.input_tokens,
+        cached_input_tokens=result.usage.cache_read_tokens,
+        output_tokens=result.usage.output_tokens,
+        ai_nano_aiu=result.usage.ai_nano_aiu,
+    )
     try:
         async with async_session_factory() as db:
             try:
@@ -407,6 +417,8 @@ async def record_invocation(
                     total_tokens=result.usage.normalised_total(cli),
                     ai_nano_aiu=result.usage.ai_nano_aiu,
                     premium_requests=result.usage.premium_requests,
+                    estimated_usd_micros=priced.usd_micros if priced is not None else None,
+                    price_ref=priced.price_ref if priced is not None else None,
                     error=result.error,
                 )
             )
