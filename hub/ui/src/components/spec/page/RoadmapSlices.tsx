@@ -3,6 +3,8 @@ import { Icon } from '@/components/common/Icon'
 import { Button } from '@/components/ui/button'
 import { formatAgo, formatMoney } from '@/lib/format'
 import '@/styles/roadmap.css'
+import { presentSpend, type Spend } from '@/components/accounting/spend'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
 
 /** Where a slice is, read from its change document, its build and its tasks. "Built" is the
  *  retrospective's rule: every task approved and on the main branch. */
@@ -28,6 +30,8 @@ export interface RoadmapSliceView {
   tasks?: { landed: number; total: number }
   /** What the slice's builds cost (building, review, landing, mend), in dollars. */
   costUsd?: number
+  /** Its spend by harness (spend-units Contract): shown in place of `costUsd` where served. */
+  spend?: Spend | null
   unpriced?: number
   /** When it was built, or when its build started. */
   at?: string
@@ -93,7 +97,7 @@ export interface RoadmapSlicesProps {
   onOpenDocument: (path: string) => void
   onMove: (key: string, to: number) => void
   /** Total builds figures from the Hub; absent, the header sums the slices. */
-  figures?: { built: number; total: number; costUsd: number; unpriced: number }
+  figures?: { built: number; total: number; costUsd: number; unpriced: number; spend?: Spend | null }
   onRemove?: (key: string) => void
   /** Not now: hides the offer for that slice, here and on Overview. */
   onNotNow?: (key: string) => void
@@ -119,8 +123,8 @@ export function RoadmapSlices(props: RoadmapSlicesProps) {
         <RoadmapProgress slices={slices} />
         <span className="aw-rm-head-cost" title="What this roadmap's builds have cost so far: building, review, landing and mending">
           <Icon name="coins" size={13} />
-          {formatMoney(cost)} so far
-          {unpriced ? <span className="aw-rm-muted" data-testid="rm-unpriced"> · {unpriced} unpriced {unpriced === 1 ? 'turn' : 'turns'}</span> : null}
+          {presentSpend(props.figures?.spend) ? <SpendFigure spend={props.figures?.spend} align="start" /> : formatMoney(cost)} so far
+          {unpriced && !props.figures?.spend ? <span className="aw-rm-muted" data-testid="rm-unpriced"> · {unpriced} unpriced {unpriced === 1 ? 'turn' : 'turns'}</span> : null}
         </span>
         <span className="aw-rm-head-actions">
           <Button variant={props.editing ? 'primary' : 'ghost'} size="xs" onClick={() => props.onEditingChange(!props.editing)}>
@@ -208,7 +212,12 @@ export function RoadmapSlices(props: RoadmapSlicesProps) {
                       {slice.tasks.landed} of {slice.tasks.total} tasks on main
                     </span>
                   ) : null}
-                  {slice.costUsd !== undefined ? (
+                  {presentSpend(slice.spend) ? (
+                    <span className="aw-rm-stat" title="Building, review, landing and mending">
+                      <Icon name="coins" size={12} />
+                      <SpendFigure spend={slice.spend} align="start" />
+                    </span>
+                  ) : slice.costUsd !== undefined && !slice.spend ? (
                     <span className="aw-rm-stat" title="Building, review, landing and mending">
                       <Icon name="coins" size={12} />
                       {formatMoney(slice.costUsd)}

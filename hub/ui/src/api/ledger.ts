@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { getJson } from './client'
 import { useConfigStore } from '@/store/configStore'
+import type { Spend } from '@/components/accounting/spend'
 
 /** `GET /projects/{id}/ledger` (slice project-ledger). Lanes are newest first; `spend.by_day` is
  *  oldest first so it draws left to right. The UI renders each in the order it arrives. */
@@ -25,9 +26,11 @@ export interface ProjectLedger {
     worker_usd: number
     /** Runs counted beside the cost because no cost was reported for them. */
     unpriced?: number
-    by_day: Array<{ day: string; usd: number | null; worker_usd: number; tokens: number }>
-    by_agent: Array<{ agent: string; usd: number | null; tokens: number; turns: number; unpriced?: number }>
-    by_task: Array<{ task_id: string; task_title: string | null; usd: number | null; tokens: number; turns: number }>
+    /** The project's spend by harness, turns and worker calls (spend-units Contract). */
+    spend?: Spend | null
+    by_day: Array<{ day: string; usd: number | null; worker_usd: number; tokens: number; spend?: Spend | null }>
+    by_agent: Array<{ agent: string; usd: number | null; tokens: number; turns: number; unpriced?: number; spend?: Spend | null }>
+    by_task: Array<{ task_id: string; task_title: string | null; usd: number | null; tokens: number; turns: number; spend?: Spend | null }>
   }
   divergences: Array<{
     id: string

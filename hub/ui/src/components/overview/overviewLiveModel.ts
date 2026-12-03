@@ -1,5 +1,6 @@
 import type { OverviewBody, OverviewFinished, OverviewItemTarget } from '@/api/overview'
-import { formatCount } from '@/lib/format'
+import { mergeSpends, presentSpend } from '@/components/accounting/spend'
+import { NANO_AIU_PER_AI_CREDIT } from '@/components/accounting/accountingDisplay'
 import { hubDate } from '@/lib/hubTime'
 import {
   buildDestination,
@@ -100,11 +101,23 @@ function isToday(at: string, now: Date): boolean {
   return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
 }
 
-/** A finished item's cost when it is not in dollars: credits, tokens, or "not priced" (FR-7). */
+/** A finished item's cost when it has no `spend` figure and no dollars: "not priced" (FR-7). A
+ *  count of Copilot premium requests is never stated as credits (spend-units FR-11). */
 export function finishedCostWords(item: OverviewFinished): string | null {
-  if (item.usd != null) return null
-  if (item.credits != null) return `${formatCount(item.credits)} ${item.credits === 1 ? 'credit' : 'credits'}`
+  if (item.usd != null || presentSpend(item.spend)) return null
   return 'not priced'
+}
+
+/** A day's dollars: reported plus estimated where the route serves `spend`, else the reported. */
+function dayUsd(d: OverviewBody['spend']['days'][number]): number | null {
+  if (d.spend) return d.spend.usd_micros != null ? d.spend.usd_micros / 1_000_000 : null
+  return d.usd
+}
+
+/** A day's AI credits, from its Copilot part's nano-AIU (spend-units FR-11). */
+function dayCredits(d: OverviewBody['spend']['days'][number]): number | null {
+  const nano = d.spend?.parts.find((p) => p.runner === 'copilot')?.ai_nano_aiu
+  return nano ? nano / NANO_AIU_PER_AI_CREDIT : null
 }
 
 /** The Dashboard's props from the one read: the mapping is plain, so each tab reads the same
@@ -121,14 +134,17 @@ export function dashboardFigures(body: OverviewBody, now: Date) {
   const days = body.spend.days
   const today = days[days.length - 1]
   const spend: SpendFigures = {
-    todayUsd: today?.usd ?? null,
-    periodUsd: days.some((d) => d.usd != null) ? days.reduce((s, d) => s + (d.usd ?? 0), 0) : null,
+    todayUsd: today ? dayUsd(today) : null,
+    periodUsd: days.some((d) => dayUsd(d) != null) ? days.reduce((s, d) => s + (dayUsd(d) ?? 0), 0) : null,
     periodLabel: `over ${days.length} days`,
     budgetUsd: null,
-    trend: days.map((d) => ({ day: d.day, usd: d.usd })),
+    // Each day's figure in words, its ≈ kept (spend-units FR-14): what a bar's hover says.
+    trend: days.map((d) => ({ day: d.day, usd: dayUsd(d), label: d.spend ? (presentSpend(d.spend)?.headline ?? (d.spend.unpriced_turns ? 'not priced' : 'nothing spent')) : undefined })),
     unpricedTurns: days.reduce((s, d) => s + d.unpriced_turns, 0),
-    days: days.map((d) => ({ day: d.day, usd: d.usd, tokens: d.tokens, credits: d.credits, unpricedTurns: d.unpriced_turns })),
+    days: days.map((d) => ({ day: d.day, usd: dayUsd(d), tokens: d.tokens, credits: dayCredits(d), unpricedTurns: d.unpriced_turns })),
     tokenBudget: body.spend.token_budget,
+    todaySpend: today?.spend,
+    periodSpend: days.some((d) => d.spend) ? mergeSpends(days.map((d) => d.spend)) : null,
   }
   const todays = body.finished.filter((f) => isToday(f.at, now))
   const finishedToday: FinishedTally = {

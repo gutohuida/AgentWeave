@@ -45,7 +45,7 @@ describe('ProjectWork', () => {
     expect(within(b).getByTestId('work-cost').textContent).toContain('$0.90')
     // Copilot credits are in their own unit.
     const none = screen.getByTestId('work-row-spec-none')
-    expect(within(none).getByTestId('work-cost').textContent).toContain('4.00 AIU')
+    expect(within(none).getByTestId('work-cost').textContent).toContain('4 AI credits')
   })
 
   it('lists a spec’s builds and its work before any build under it', () => {

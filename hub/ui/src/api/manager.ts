@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
 import { ApiError, getJson, patchJson, postJson } from './client'
 import { useConfigStore } from '@/store/configStore'
+import type { Spend } from '@/components/accounting/spend'
 
 /** One of the Hub's background jobs (`hub/hub/manager.py`'s registry) and what the operator chose
  *  for it in this project. A job never configured is listed disabled with nothing chosen. */
@@ -255,6 +256,8 @@ export interface ManagerLoggedRun {
   outcome: ManagerFiring['outcome'] | string
   detail: string | null
   usage: Record<string, number> | null
+  /** The run's spend in its harness's own unit, with any estimate (spend-units Contract). */
+  spend?: Spend | null
   no_cost_reason: string | null
   conversation_id: string | null
 }
@@ -269,6 +272,8 @@ export interface ManagerJobRunTotals {
   runs: number
   failed: number
   cost_usd_micros: number | null
+  /** Every run's spend summed by harness (spend-units Contract). */
+  spend?: Spend | null
 }
 
 export interface ManagerRunLogPage {
@@ -331,6 +336,8 @@ export interface BuildRetrospective {
   duration_ms: number | null
   usage: Record<string, number> | null
   cost_usd_micros: number | null
+  /** The firing's spend in its harness's own unit, with any estimate (spend-units Contract). */
+  spend?: Spend | null
   parts: number
   vault_source: string | null
   report: RetrospectiveReport | null
@@ -349,6 +356,8 @@ export interface PreMortem {
   outcome: ManagerFiring['outcome']
   detail: string | null
   cost_usd_micros: number | null
+  /** The firing's spend in its harness's own unit, with any estimate (spend-units Contract). */
+  spend?: Spend | null
   findings: PreMortemFinding[]
 }
 
@@ -404,6 +413,8 @@ interface RetrospectiveEvent {
 interface RetrospectiveCost {
   runs: number
   cost_usd_micros: number
+  /** The same runs' spend by harness (spend-units Contract); absent from a report written before it. */
+  spend?: Spend | null
 }
 
 /** The stored report (`build_retrospective.py`). `nothing` names each empty section with what it

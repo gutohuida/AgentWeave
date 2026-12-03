@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import build_needs, builds, quiet_turns, work_tally
+from . import spend as spend_module
 from .db.models import (
     Build,
     RequirementEvidence,
@@ -190,6 +191,8 @@ async def build_read(
             "status": run.status,
             "cost_state": state,
             "cost_usd_micros": usage.api_equivalent_usd_micros if state == "measured" else None,
+            # The run's `spend` object (spend-units D4): its own unit and any estimate.
+            "spend": spend_module.of_usages([usage] if state != "running" else []),
             "tokens": (
                 {
                     "input": usage.input_tokens,
@@ -216,12 +219,15 @@ async def build_read(
 
     on_task: Dict[str, List[Dict[str, Any]]] = {tid: [] for tid in task_ids}
     on_build: List[Dict[str, Any]] = []
+    runs_of_task: Dict[str, List[Any]] = {tid: [] for tid in task_ids}
     for run in sorted(runs.values(), key=lambda r: (r.started_at, r.id)):
         stall = stall_of.get(run.conversation_id) if run.conversation_id else None
         owner = run.task_id if run.task_id in on_task else None
         if owner is None and stall is not None and stall.task_id in on_task:
             owner = stall.task_id
         (on_task[owner] if owner else on_build).append(run_read(run))
+        if owner:
+            runs_of_task[owner].append(run)
 
     # ── requirements and their evidence ──
     link_rows = (
@@ -281,6 +287,15 @@ async def build_read(
     # ── what waits on the operator: the one definition the build list reads too ──
     needs = (await build_needs.needs_of_builds(session, project_id, [build]))[build.id]
 
+    def spend_of_runs(rows: List[Any]) -> spend_module.Spend:
+        tally = spend_module.Spend()
+        for run in rows:
+            if run.status != "running" and usages.get(run.id) is not None:
+                tally.add_usage(usages[run.id])
+        return tally
+
+    build_spend = spend_of_runs(list(runs.values()))
+
     tasks_read = []
     for task, declared in _ordered(task_rows, build.document_id, _declared_keys(payload)):
         tasks_read.append(
@@ -298,6 +313,7 @@ async def build_read(
                 "needs_operator": needs.tasks.get(task.id),
                 "requirements": requirements[task.id],
                 "runs": on_task[task.id],
+                "spend": spend_of_runs(runs_of_task[task.id]).view(),
                 "send_backs": send_backs[task.id],
             }
         )
@@ -313,6 +329,9 @@ async def build_read(
             "created_at": _iso(build.created_at),
             "stopped_at": _iso(build.stopped_at),
             "stop_reason": build.stop_reason,
+            # Every run the view shows, summed (spend-units FR-7): one approximate dollar figure
+            # with each harness's own part.
+            "spend": build_spend.view(),
             "needs_operator": needs.build,
             "attention_dismissed": build_needs.attention_dismissed(build, needs),
             # How it lands, and its pull request as the spec page's build strip reads it: the view

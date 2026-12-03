@@ -1,6 +1,7 @@
 import { SpecHome as Home } from '@/components/spec/home/SpecHome'
 import type { HomeBuild, HomeCapability } from '@/components/spec/home/homeModel'
 import { toast } from '@/lib/toast'
+import { claudeSpend } from '@/components/accounting/spendFixture'
 import '@/styles/spec-page.css'
 
 // mock state: the builds are this repository's real ones as the trial Hub held them on 2026-11-17
@@ -50,7 +51,7 @@ function build(
     tasksLanding: tasks[2],
     startedAt,
     finishedAt,
-    spentUsd,
+    spend: claudeSpend(spentUsd),
   }
 }
 

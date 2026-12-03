@@ -6,6 +6,7 @@ import { toast } from '@/lib/toast'
 import { PROJECT_ID } from '../fixtures'
 import { NEXT_FIXTURES, type OverviewNextState } from '../overviewNextMock'
 import type { ScreenProps } from '../routes'
+import { claudeSpend, codexPart, spendOf } from '@/components/accounting/spendFixture'
 
 // mock state: the approved mock's three shapes, restated as `GET /overview` bodies, so the screen
 // on view is the app's own OverviewScreen reading its own query key. Times are before the real
@@ -40,12 +41,13 @@ function liveBody(state: OverviewNextState): OverviewBody {
       at: at(a.ago),
       usd: a.usd ?? null,
       tokens: 1200,
-      credits: null,
+      premium_requests: null,
+      spend: claudeSpend(a.usd ?? null, { billed: false }),
     })),
     spend: {
       days: f.spend.trend.map((t, i) => {
         const day = new Date(midnight.getTime() - (f.spend.trend.length - 1 - i) * 86_400_000)
-        return { day: day.toISOString(), usd: t.usd, tokens: 40_000, credits: null, unpriced_turns: t.usd == null ? 2 : 0 }
+        return { day: day.toISOString(), usd: t.usd, tokens: 40_000, premium_requests: null, unpriced_turns: t.usd == null ? 2 : 0, spend: t.usd == null ? spendOf(codexPart({ total: 40_000 })) : claudeSpend(t.usd, { billed: false }) }
       }),
       token_budget: f.spend.budgetUsd != null && f.spend.periodUsd != null ? { limit: 1_000_000, used: Math.round((f.spend.periodUsd / f.spend.budgetUsd) * 1_000_000) } : null,
     },

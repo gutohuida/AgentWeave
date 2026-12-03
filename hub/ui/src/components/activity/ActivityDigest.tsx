@@ -5,6 +5,8 @@ import { Segmented } from '@/components/ui/segmented'
 import { agentColorVars } from '@/lib/agentColors'
 import type { DigestDay, DigestKind, DigestRow } from '@/lib/activityDigest'
 import { formatDateTime, formatDay, formatDuration, formatMoney, formatTokens } from '@/lib/format'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend } from '@/components/accounting/spend'
 import '@/styles/activity.css'
 import { hubDate } from '@/lib/hubTime'
 
@@ -120,8 +122,9 @@ export function ActivityDigest({
               const facts = [
                 row.durationSeconds != null ? formatDuration(row.durationSeconds) : null,
                 row.tokens != null ? formatTokens(row.tokens) : null,
-                row.usd != null ? formatMoney(row.usd) : null,
+                row.usd != null && !presentSpend(row.spend) ? formatMoney(row.usd) : null,
               ].filter(Boolean)
+              const shownSpend = presentSpend(row.spend) ? row.spend : null
               return (
                 <li key={row.id} className="aw-digest-row" data-severity={row.severity} data-open={isOpen ? 'true' : 'false'}>
                   <button
@@ -144,7 +147,17 @@ export function ActivityDigest({
                       </span>
                       {row.detail ? <span className="aw-digest-detail">{row.detail}</span> : null}
                     </span>
-                    {facts.length ? <span className="aw-digest-facts">{facts.join(' · ')}</span> : null}
+                    {facts.length || shownSpend ? (
+                      <span className="aw-digest-facts">
+                        {facts.join(' · ')}
+                        {shownSpend ? (
+                          <>
+                            {facts.length ? ' · ' : ''}
+                            <SpendFigure spend={shownSpend} focusable={false} />
+                          </>
+                        ) : null}
+                      </span>
+                    ) : null}
                     <Icon name="chevron_right" size={13} className="aw-digest-chevron" />
                   </button>
                   <div className="aw-digest-raw" aria-hidden={!isOpen}>

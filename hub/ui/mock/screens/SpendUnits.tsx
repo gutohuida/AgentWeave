@@ -27,7 +27,7 @@ function codex(usd: number | null, unpriced = 0): SpendPart {
     usd_micros: usd == null ? null : Math.round(usd * M),
     approximate: true,
     ai_nano_aiu: null,
-    tokens: { total: 1_800_000, input: 1_500_000, cached_input: 1_200_000, output: 300_000, reasoning: 100_000 },
+    tokens: { total: 1_800_000, input: 300_000, cached_input: 1_200_000, output: 300_000, reasoning: 100_000 },
     unpriced_turns: unpriced,
   }
 }

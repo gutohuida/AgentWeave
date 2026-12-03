@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from . import blocking
+from . import spend as spend_module
 from .agent_pool import bind_default
 from .db.models import (
     STALL_CAUSES,
@@ -900,6 +901,8 @@ async def ended_mender_runs(db: AsyncSession, project_id: str) -> List[Dict[str,
                 "outcome": outcome,
                 "detail": detail,
                 "usage": usage or None,
+                # The mender's turn in its own unit, with any estimate (spend-units D4).
+                "spend": spend_module.of_usages([turn]),
                 "no_cost_reason": reason,
             }
         )

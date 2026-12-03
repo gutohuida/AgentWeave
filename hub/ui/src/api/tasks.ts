@@ -6,6 +6,7 @@ import type { BuildPullRequest, CiRead } from './pullRequests'
 import type { EvidencePiece } from './spec'
 import type { QuarantineExcuse } from './quarantine'
 import type { CheckState } from '@/lib/checkState'
+import type { Spend } from '@/components/accounting/spend'
 
 /**
  * One thing the Hub decided to tell the operator at approval rather than refuse (F169):
@@ -504,6 +505,8 @@ export type StoryEvent =
       premium_requests: number | null
       /** Copilot's charge in nano-AIU; null when the run reported none. */
       ai_nano_aiu: number | null
+      /** The run's spend in its harness's own unit (spend-units Contract). */
+      spend?: Spend | null
       conversation_id: string | null
       error: string | null
     }
@@ -604,6 +607,8 @@ export interface TaskStory {
     tokens: number | null
     premium_requests: number | null
     ai_nano_aiu: number | null
+    /** Every run's spend, by harness (spend-units Contract). */
+    spend?: Spend | null
     // `held` (K): a send-back kept the piece at its commit without naming it as failing.
     evidence: { accepted: number; rejected: number; awaiting: number; held?: number }
     merged: string[]

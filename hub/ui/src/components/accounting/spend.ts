@@ -3,7 +3,7 @@ import { NANO_AIU_PER_AI_CREDIT } from './accountingDisplay'
 
 /** The `spend` object every route serving a spend figure carries (spec
  *  spend-shown-in-each-harness-s-own-unit-with-a-dollar-estimate, Contract). Money is micros. */
-export type SpendRunner = 'claude' | 'copilot' | 'codex'
+export type SpendRunner = 'claude' | 'copilot' | 'codex' | (string & {})
 
 export interface SpendTokens {
   total: number | null
@@ -29,7 +29,52 @@ export interface Spend {
   parts: SpendPart[]
 }
 
-const RUNNER_LABEL: Record<SpendRunner, string> = { claude: 'Claude', copilot: 'Copilot', codex: 'Codex' }
+const RUNNER_LABEL: Record<string, string> = { claude: 'Claude', copilot: 'Copilot', codex: 'Codex' }
+const PART_ORDER = ['claude', 'copilot', 'codex']
+
+/** A harness the Hub names that this display does not know (a future runner) keeps its own name. */
+function labelOf(runner: string): string {
+  return RUNNER_LABEL[runner] ?? runner
+}
+
+function plus(a: number | null, b: number | null | undefined): number | null {
+  return b == null ? a : (a ?? 0) + b
+}
+
+const TOKEN_KEYS = ['total', 'input', 'cached_input', 'output', 'reasoning'] as const
+
+/** Several `spend` objects summed into one, by harness: hub/hub/spend.py `Spend.merge` over views, for
+ *  a figure the UI totals itself (a build's timeline group, a set of runs). Unknowns stay null. */
+export function mergeSpends(spends: Array<Spend | null | undefined>): Spend {
+  const parts = new Map<string, SpendPart>()
+  for (const spend of spends) {
+    for (const theirs of spend?.parts ?? []) {
+      const part = parts.get(theirs.runner)
+      if (!part) {
+        parts.set(theirs.runner, { ...theirs, tokens: theirs.tokens ? { ...theirs.tokens } : null })
+        continue
+      }
+      part.usd_micros = plus(part.usd_micros, theirs.usd_micros)
+      part.approximate = part.approximate || theirs.approximate
+      part.ai_nano_aiu = plus(part.ai_nano_aiu, theirs.ai_nano_aiu)
+      part.unpriced_turns += theirs.unpriced_turns
+      if (theirs.tokens) {
+        const mine = part.tokens ?? { total: null, input: null, cached_input: null, output: null, reasoning: null }
+        for (const key of TOKEN_KEYS) mine[key] = plus(mine[key], theirs.tokens[key])
+        part.tokens = mine
+      }
+    }
+  }
+  const rank = (r: string) => (PART_ORDER.includes(r) ? PART_ORDER.indexOf(r) : PART_ORDER.length)
+  const list = [...parts.values()].sort((a, b) => rank(a.runner) - rank(b.runner) || a.runner.localeCompare(b.runner))
+  const priced = list.filter((p) => p.usd_micros != null)
+  return {
+    usd_micros: priced.length ? priced.reduce((sum, p) => sum + (p.usd_micros ?? 0), 0) : null,
+    approximate: priced.some((p) => p.approximate),
+    unpriced_turns: list.reduce((sum, p) => sum + p.unpriced_turns, 0),
+    parts: list,
+  }
+}
 
 /** A dollar amount from micros: "<$0.01" under a cent, never "$0.00" for a measured figure. */
 function dollars(micros: number): string {
@@ -50,8 +95,17 @@ function creditsLabel(nano: number | null): string | null {
   return count == null ? null : `${count} AI credits`
 }
 
+/** Every token, cached input included (FR-1): the recorded total, or the parts' sum where the
+ *  harness reported parts only (`input` is already fresh input, so the three parts are the whole). */
+function totalOf(tokens: SpendTokens | null): number | null {
+  if (!tokens) return null
+  if (tokens.total != null) return tokens.total
+  const parts = [tokens.input, tokens.cached_input, tokens.output].filter((v): v is number => v != null)
+  return parts.length ? parts.reduce((a, b) => a + b, 0) : null
+}
+
 function tokensLabel(tokens: SpendTokens | null): string | null {
-  const total = tokens?.total
+  const total = totalOf(tokens)
   return total != null && total > 0 ? `${formatCount(total)} tokens` : null
 }
 
@@ -90,14 +144,15 @@ export interface SpendPresentation {
 
 function splitOf(tokens: SpendTokens | null): SpendRow['split'] {
   if (!tokens) return []
-  const fresh = tokens.input != null ? Math.max(0, tokens.input - (tokens.cached_input ?? 0)) : null
+  // The route serves `input` as fresh input already (hub/hub/spend.py `_add_tokens`).
   const rows: Array<[string, number | null]> = [
-    ['Fresh input', fresh],
+    ['Fresh input', tokens.input],
     ['Cached input', tokens.cached_input],
     ['Output', tokens.output],
     ['Reasoning, within output', tokens.reasoning],
   ]
-  return rows.filter(([, v]) => v != null).map(([label, v]) => ({ label, value: formatWhole(v as number) }))
+  // A category recorded as 0 (no reasoning on this turn) is no part to show (FR-9).
+  return rows.filter(([, v]) => v != null && v > 0).map(([label, v]) => ({ label, value: formatWhole(v as number) }))
 }
 
 function rowOf(part: SpendPart): SpendRow {
@@ -105,7 +160,7 @@ function rowOf(part: SpendPart): SpendRow {
   const money = part.usd_micros != null && part.usd_micros > 0 ? dollars(part.usd_micros) : null
   return {
     runner: part.runner,
-    label: RUNNER_LABEL[part.runner],
+    label: labelOf(part.runner),
     native: isClaude ? (money ? `${part.approximate ? '≈ ' : ''}${money}` : null) : nativeOf(part),
     estimate: isClaude ? null : money ? `≈ ${money}` : null,
     split: part.runner === 'codex' ? splitOf(part.tokens) : [],
@@ -131,6 +186,13 @@ export function presentSpend(spend: Spend | null | undefined): SpendPresentation
   }
   const summary = rows.map((r) => r.native).filter(Boolean).join(' · ')
   return { headline, approximate: spend.approximate, unpriced, rows, summary }
+}
+
+/** A figure inside a sentence, where no hover fits: the headline, or `fallback` when the route
+ *  served no `spend`, or `none` when it served one with nothing recorded. Never "$0.00" (FR-9). */
+export function spendText(spend: Spend | null | undefined, fallback: string, none = 'not reported'): string {
+  if (spend == null) return fallback
+  return presentSpend(spend)?.headline ?? none
 }
 
 /** The exact dollar figure behind the headline, for a title: "$9.2513". */
