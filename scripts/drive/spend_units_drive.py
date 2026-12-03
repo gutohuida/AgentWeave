@@ -134,8 +134,9 @@ def dollars(micros):
 
 
 MONEY = r"\$([\d,]+(?:\.\d+)?)"
-CREDITS_FIGURE = re.compile(r"([\d,.]+[KMB]?) AI credits \(≈ " + MONEY + r"\)")
-TOKENS_FIGURE = re.compile(r"([\d,.]+[KMB]?) tokens \(≈ " + MONEY + r"\)")
+# An estimate under a cent reads "<$0.01", never "$0.00" (hub/ui/src/lib/format.ts formatMoney).
+CREDITS_FIGURE = re.compile(r"([\d,.]+[KMB]?) AI credits \(≈ <?" + MONEY + r"\)")
+TOKENS_FIGURE = re.compile(r"([\d,.]+[KMB]?) tokens \(≈ <?" + MONEY + r"\)")
 HOVER_PARTS = re.compile(MONEY + r" · ([\d,.]+[KMB]?) AI credits · ([\d,.]+[KMB]?) tokens")
 ZERO_PART = re.compile(r"\$0\.00\b|(?<![\d.,])0 AI credits|(?<![\d.,])0 tokens")
 
@@ -158,6 +159,7 @@ def self_test():
         (HOVER_PARTS.search("$3.80 · 340 AI credits · 1.8M tokens") is not None, "hover parts"),
         (CREDITS_FIGURE.search("340 AI credits (≈ $3.40)") is not None, "credits figure"),
         (TOKENS_FIGURE.search("1.8M tokens (≈ $2.05)") is not None, "tokens figure"),
+        (TOKENS_FIGURE.search("34.5K tokens (≈ <$0.01)") is not None, "tokens figure under a cent"),
         (ZERO_PART.search("≈ $9.25 · 340 AI credits") is None, "no zero part"),
         (ZERO_PART.search("$0.00") is not None and ZERO_PART.search("0 tokens") is not None, "zero part"),
         (ZERO_PART.search("10 tokens") is None, "10 is not 0"),
@@ -468,6 +470,10 @@ def screens(browser, state):
     cost = page.locator("[data-testid=build-cost]")
     seen["build_cost"] = cost.first.inner_text() if cost.count() else None
     seen["build_hover"] = hover_text(page, cost)
+    # SpendFigure carries the one-line parts summary ("$3.80 · 340 AI credits · 1.8M tokens") as its
+    # accessible name; its visible popover lists the same parts one row per harness (SSEHS-6).
+    figure = page.locator("[data-testid=build-cost] [data-testid=spend-figure]")
+    seen["build_label"] = figure.first.get_attribute("aria-label") if figure.count() else None
     for word, t in state["tasks"].items():
         row = page.locator(f"li#build-task-{t['id']}")
         seen[f"row_{word}"] = row.first.inner_text() if row.count() else None
@@ -527,9 +533,14 @@ def check_hover_parts(state):
     runners = sorted(p.get("runner") for p in (spend or {}).get("parts") or [])
     if runners != ["claude", "codex", "copilot"]:
         problems.append(f"spend.parts names {runners}, not claude, copilot and codex")
-    found = HOVER_PARTS.search(hover)
+    label = state["seen"].get("build_label") or ""
+    found = HOVER_PARTS.search(hover) or HOVER_PARTS.search(label)
     if not found:
-        problems.append(f"the total's hover reads {hover[:200]!r}, not '$… · N AI credits · N tokens'")
+        problems.append(f"neither the total's hover {hover[:200]!r} nor its accessible name {label[:200]!r} "
+                        "reads '$… · N AI credits · N tokens'")
+    elif not (("$" + found.group(1)) in hover and f"{found.group(2)} AI credits" in hover
+              and f"{found.group(3)} tokens" in hover):
+        problems.append(f"the visible hover {hover[:200]!r} does not list each part of {found.group(0)!r}")
     if ZERO_PART.search(hover):
         problems.append(f"the hover prints a zero part: {hover[:200]!r}")
     if found and spend:
@@ -692,9 +703,10 @@ def check_context(state):
     conversation = state["seen"].get("conversation")
     if not conversation:
         raise Setup("the Claude task's run has no conversation to open")
-    _, history = api("GET", f"/projects/{state['pid']}/agents/ClaudeDev/chat/{conversation}")
-    _, usage = api("GET", f"/projects/{state['pid']}/accounting/conversations/{conversation}")
-    billing = next((b.get("claude_billing") for b in (history, usage) if isinstance(b, dict) and "claude_billing" in b), None)
+    # The conversation route's ConversationResponse carries claude_billing (hub/hub/api/v1/agent_chat.py).
+    _, listed = api("GET", f"/projects/{state['pid']}/agent/ClaudeDev/conversations")
+    row = next((c for c in listed if isinstance(c, dict) and c.get("id") == conversation), None)         if isinstance(listed, list) else None
+    billing = (row or {}).get("claude_billing")
     if billing not in ("subscription", "overage"):
         problems.append(f"the conversation read's claude_billing is {billing!r}, not subscription")
     hover = state["seen"].get("context_hover") or ""
