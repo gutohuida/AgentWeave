@@ -864,14 +864,19 @@ def default_model(provider: str) -> Optional[str]:
     return next((m.id for m in entry.models if m.default), None)
 
 
-def undeclared_model_reason(provider: str, model: str) -> str:
+def undeclared_model_reason(
+    provider: str, model: str, entry: Optional[ProviderDescriptor] = None
+) -> str:
     """Why *model* is refused for *provider*, naming what would be accepted (F175, F182).
 
     The one sentence for every site that refuses an undeclared model. A declared alias is itself
     an accepted choice (`ProviderDescriptor.model` resolves it), so it is refused here only when
     it is neither a declared id nor a declared alias, and is named among what would be accepted.
+    *entry* is the descriptor as the caller's project sees it, where that differs from the
+    catalog's (an OpenCode project's Hub-set providers); by default, the catalog's.
     """
-    entry = get_provider(provider)
+    if entry is None:
+        entry = get_provider(provider)
     if entry is None:
         return f"unknown provider {provider!r}; expected one of: {', '.join(sorted(CATALOG))}"
     declared = ", ".join(

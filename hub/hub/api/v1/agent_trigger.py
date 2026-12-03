@@ -1504,7 +1504,7 @@ async def _trigger_agent_directly(
     # openspec/changes/runner-agent-charter-separation/specs/runner-registry/spec.md.
     # With its `provider_config`, which the probe judges and `resolve_agent_env` (below) carries
     # to the Copilot `guard_env` (slice 5 D7).
-    config.update(runner_probe_config(runner_row))
+    config.update(runner_probe_config(runner_row, await session.get(Project, project_id)))
     probe = probe_agent(agent, config)
     runner = probe["runner"]
 

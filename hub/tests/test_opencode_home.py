@@ -615,6 +615,87 @@ async def test_the_sign_ins_route_lists_sources_and_sets_up_a_provider_by_variab
 
 
 @pytest.mark.asyncio
+async def test_a_project_set_provider_s_model_runs_on_a_runner_and_is_judged_by_its_variable(
+    app, auth_headers, add_agent, fake, monkeypatch
+):
+    """Criteria hub-set-provider and launch-verdict-no-provider through the real routes: the
+    picker, runner create/edit and every probe site read the project's Hub-set providers (D6)."""
+    from hub.launchability import get_agent_config
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    model = "openrouter/qwen-4-coder"
+    refused = await app.post(
+        f"{BASE}/runners",
+        json={"name": "qwen", "cli": "opencode", "model": model},
+        headers=auth_headers,
+    )
+    assert refused.status_code == 400, refused.text
+
+    added = await app.post(
+        f"{BASE}/opencode/providers",
+        json={"provider": "openrouter", "api_key_var": "OPENROUTER_API_KEY"},
+        headers=auth_headers,
+    )
+    assert added.status_code == 200, added.text
+    created = await app.post(
+        f"{BASE}/runners",
+        json={"name": "qwen", "cli": "opencode", "model": model},
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+    runner = created.json()
+    moved = await app.patch(
+        f"{BASE}/runners/{runner['id']}",
+        json={"model": "opencode/big-pickle"},
+        headers=auth_headers,
+    )
+    assert moved.status_code == 200, moved.text
+    back = await app.patch(
+        f"{BASE}/runners/{runner['id']}", json={"model": model}, headers=auth_headers
+    )
+    assert back.status_code == 200, back.text
+    await add_agent("builder")
+    bound = await app.patch(
+        f"{BASE}/agents/builder", json={"runner_id": runner["id"]}, headers=auth_headers
+    )
+    assert bound.status_code == 200, bound.text
+
+    async def verdicts():
+        listed = (await app.get(f"{BASE}/runners/launchability", headers=auth_headers)).json()
+        async with async_session_factory() as db:
+            config = await get_agent_config("proj-test", "builder", db)
+        return listed["runners"][runner["id"]], probe_agent("builder", config)
+
+    # Set up in AgentWeave, its variable unset: named as such, not "isn't signed in".
+    for verdict in await verdicts():
+        assert verdict["runnable"] is False
+        assert "set up in AgentWeave with the variable OPENROUTER_API_KEY" in verdict["reason"]
+        assert "isn't signed in" not in verdict["reason"]
+
+    # The variable set: OpenCode's verdict passes, so what remains is only that its turns are
+    # not built yet (`acp-transport`), never the provider.
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-x")
+    for verdict in await verdicts():
+        assert verdict["reason"].startswith("The Hub cannot launch OpenCode runs yet")
+
+    # Removed from the project: the model's provider is signed in nowhere again.
+    await app.delete(f"{BASE}/opencode/providers/openrouter", headers=auth_headers)
+    for verdict in await verdicts():
+        assert "OpenRouter isn't signed in" in verdict["reason"]
+    # And a runner cannot be moved onto it.
+    onto = await app.patch(
+        f"{BASE}/runners/{runner['id']}",
+        json={"model": "opencode/big-pickle"},
+        headers=auth_headers,
+    )
+    assert onto.status_code == 200
+    stale = await app.patch(
+        f"{BASE}/runners/{runner['id']}", json={"model": model}, headers=auth_headers
+    )
+    assert stale.status_code == 400, stale.text
+
+
+@pytest.mark.asyncio
 async def test_the_sign_ins_route_says_when_opencode_is_missing(app, auth_headers):
     body = (await app.get(f"{BASE}/opencode/sign-ins", headers=auth_headers)).json()
     assert body["install"] == {"state": "missing"}

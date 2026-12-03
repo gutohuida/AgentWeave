@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ...auth import get_operator
 from ...db.engine import get_session
 from ...db.models import OperatorCredential, Project
-from ...model_catalog import catalog_source, opencode_provider_with, providers
+from ...model_catalog import catalog_source, providers
 from ...schemas.model_catalog import ModelCatalogResponse, ProviderDescriptorResponse
 
 router = APIRouter(tags=["model-catalog"])
@@ -31,15 +31,11 @@ async def get_model_catalog(
     del operator
     listed = providers()
     if project_id is not None:
-        from ...opencode_home import catalogue_providers, hub_providers
+        from ...opencode_home import project_catalog
 
         project = await session.get(Project, project_id)
-        hub_set = hub_providers(project.opencode_providers if project is not None else None)
-        if hub_set:
-            labels = {p["id"]: p["label"] for p in catalogue_providers()}
-            opencode = opencode_provider_with(
-                [(p.provider, labels.get(p.provider, p.provider)) for p in hub_set]
-            )
+        opencode = project_catalog(project.opencode_providers if project is not None else None)
+        if opencode is not None:
             listed = [opencode if p.provider == "opencode" else p for p in listed]
     return ModelCatalogResponse(
         providers=[

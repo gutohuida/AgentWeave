@@ -282,6 +282,21 @@ def catalogue_providers() -> List[Dict[str, Any]]:
     return out
 
 
+def project_catalog(project_providers: Any) -> Any:
+    """OpenCode's `ProviderDescriptor` as one project sees it: the catalogue's models plus those of
+    the providers the project set up through the Hub (D6), or `None` when it set up none. The one
+    answer the project's model picker and its runner routes both judge a model by."""
+    hub_set = hub_providers(project_providers)
+    if not hub_set:
+        return None
+    from .model_catalog import opencode_provider_with
+
+    labels = {p["id"]: p["label"] for p in catalogue_providers()}
+    return opencode_provider_with(
+        [(p.provider, labels.get(p.provider, p.provider)) for p in hub_set]
+    )
+
+
 def run_env(
     base: Mapping[str, str],
     home: OpenCodeHome,

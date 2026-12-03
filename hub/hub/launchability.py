@@ -776,7 +776,7 @@ async def get_agent_config(project_id: str, agent: str, db: AsyncSession) -> Dic
     exempted here, was deleted (`agents-no-longer-register-themselves`, F136): the exemption
     told an unbound agent to install a binary named after itself.
     """
-    from .db.models import Agent, ProjectSession, Runner
+    from .db.models import Agent, Project, ProjectSession, Runner
 
     result = await db.execute(select(ProjectSession).where(ProjectSession.project_id == project_id))
     row = result.scalars().first()
@@ -787,13 +787,20 @@ async def get_agent_config(project_id: str, agent: str, db: AsyncSession) -> Dic
     )
     agent_row = agent_result.scalars().first()
     runner_row = None
+    project_row = None
     if agent_row is not None and agent_row.runner_id:
         runner_row = await db.get(Runner, agent_row.runner_id)
-    return agent_config_from_rows(session_data, agent, agent_row, runner_row)
+        if runner_row is not None and runner_row.cli == "opencode":
+            project_row = await db.get(Project, project_id)
+    return agent_config_from_rows(session_data, agent, agent_row, runner_row, project_row)
 
 
 def agent_config_from_rows(
-    session_data: Dict[str, Any], agent: str, agent_row: Any, runner_row: Any
+    session_data: Dict[str, Any],
+    agent: str,
+    agent_row: Any,
+    runner_row: Any,
+    project_row: Any = None,
 ) -> Dict[str, Any]:
     """`get_agent_config`'s merge, over rows the caller has already read.
 
@@ -814,7 +821,7 @@ def agent_config_from_rows(
                 # Overwrites rather than defers to session.json: the bound Runner is what
                 # `agent_trigger` actually launches, so anything else here would describe an
                 # agent nobody is going to start.
-                meta.update(runner_probe_config(runner_row))
+                meta.update(runner_probe_config(runner_row, project_row))
         elif "runner" not in meta:
             # Unbound means *nothing anywhere says how to launch this* — not merely "no Runner
             # row". A CLI-configured agent carries its runner in session.json and no `Runner` is
