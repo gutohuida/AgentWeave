@@ -256,7 +256,9 @@ class Db:
 
     def run_credential(self, project_id: str, agent: str, task_id: str, model: str | None) -> str:
         """A running Run of *agent* bound to *task_id*, and its plaintext credential; with *model*,
-        a turn-usage row naming it, as a finished build turn on that model would leave."""
+        a turn-usage row naming it, as a finished build turn on that model would leave. The run is
+        `autonomous`, as a flow's turn is: the column defaults to `operator`, and a run the
+        operator started moves a loose task by hand (`is_free_mover`), needing no class or side."""
         sys.path.insert(0, str(REPO / "hub"))
         # Importing the Hub's models reads its configuration, which names no database by default.
         os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{self.need('minting').as_posix()}"
@@ -271,7 +273,7 @@ class Db:
         engine = create_engine(f"sqlite:///{self.need('minting').as_posix()}")
         with Session(engine) as session:
             session.add(Run(id=run_id, project_id=project_id, agent=agent, task_id=task_id,
-                            status="running", turn_depth=0,
+                            status="running", turn_depth=0, initiator="autonomous",
                             capability_token_hash=hash_run_token(token)))
             session.flush()
             if model:
