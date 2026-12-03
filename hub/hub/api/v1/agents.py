@@ -1193,7 +1193,8 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
             tool="update_task",
             args=(
                 "task_id, status=None, notes=None, requirement_ids=None, spec_document=None, "
-                "failing_pieces=None, reason_class=None, fault_side=None, blocker=None"
+                "failing_pieces=None, reason_class=None, fault_side=None, contest_side=None, "
+                "blocker=None"
             ),
             method="PATCH",
             path="/tasks/{task_id}",
@@ -1205,6 +1206,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "failing_pieces",
                 "reason_class",
                 "fault_side",
+                "contest_side",
                 "blocker",
             ),
             required=(),
@@ -1218,8 +1220,10 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 f"needs reason_class (one of {values(SendBackClass)}), a sentence in notes "
                 f"saying why, and fault_side, whose fault it is (one of {values(FaultSide)}: "
                 "the builder's work, the spec it built against, the harness or checks, a merge "
-                "conflict, or paperwork); it is refused without them. Omit a field to leave it "
-                "alone. "
+                "conflict, or paperwork); it is refused without them. The builder of a sent-back "
+                "task may contest its side with a sentence in contest_side; the classifier "
+                "settles it, and any other profile is refused (not_the_builder). Omit a field to "
+                "leave it alone. "
                 "Who holds a task, its priority and its description are the operator's. A builder "
                 "whose sent-back task cannot proceed without other work completes it with "
                 "blocker naming that work instead of completing it unchanged (refused); it "

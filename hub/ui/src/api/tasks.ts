@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, fetchWithAuth, getJson, patchJson, postJson } from './client'
+import { ApiError, fetchWithAuth, getJson, patchJson, postJson, putJson } from './client'
 import { useConfigStore } from '@/store/configStore'
 import { neutraliseFileMentions } from '@/lib/fileMentions'
 import type { BuildPullRequest, CiRead } from './pullRequests'
@@ -440,7 +440,37 @@ export interface TaskTransition {
    *  (FR-8). Null on every other move, and on a send-back recorded before the Hub kept them. */
   reason_class?: string | null
   reason?: string | null
+  /** Whose fault a send-back was, who decided it and whether it is contested
+   *  (`every-send-back-says-whose-fault-it-was` FR-11). Absent on a move that is not a send-back. */
+  fault?: SendBackFault | null
   created_at: string | null
+}
+
+export type FaultSide = 'work' | 'spec' | 'harness' | 'merge' | 'paperwork' | 'pending'
+
+export interface SendBackFault {
+  side: FaultSide | string
+  decided_by: string
+  basis?: string | null
+  contested: boolean
+  words?: string
+}
+
+/** The operator overrules one send-back's side; the row is then decided by the operator. */
+export function useOverruleSide(taskId: string) {
+  const queryClient = useQueryClient()
+  const { selectedProjectId: projectId } = useConfigStore()
+  return useMutation({
+    mutationFn: ({ transitionId, side, reason }: { transitionId: string; side: string; reason?: string }) =>
+      putJson<{ transition_id: string; fault: SendBackFault }>(
+        `/api/v1/projects/${projectId}/tasks/${taskId}/send-backs/${transitionId}/side`,
+        { side, ...(reason ? { reason } : {}) },
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'task', taskId, 'transitions'] })
+      queryClient.invalidateQueries({ queryKey: ['project', projectId, 'tasks'] })
+    },
+  })
 }
 
 /** Who moved this task, when, and from what (F203).
@@ -880,14 +910,17 @@ export function useUpdateTask() {
       status,
       blocked_reason,
       assignee,
+      fault_side,
     }: {
       id: string
       status: string
       blocked_reason?: string
       assignee?: string
+      fault_side?: string
     }) =>
       patchJson<Task>(`/api/v1/projects/${projectId}/tasks/${id}`, {
         status,
+        ...(fault_side ? { fault_side } : {}),
         ...(blocked_reason ? { blocked_reason } : {}),
         ...(assignee ? { assignee } : {}),
       }),

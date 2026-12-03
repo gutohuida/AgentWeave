@@ -509,3 +509,212 @@ async def test_history_shows_side_who_decided_and_the_contested_mark(app, auth_h
             for r in agent_view.json()["transitions"]
             if r["to_status"] != "revision_needed"
         )
+
+
+# --- task `classifier`: queued for the classifier, contest and overrule (FR-4, FR-6, FR-7) -------
+
+BUILDER_TOKEN = "aw_run_sendback-builder"
+CONTEST = (
+    "The failure is in tests/test_other.py, a file this task never touched; main fails it too."
+)
+
+
+@pytest.fixture
+def queued(monkeypatch):
+    """What `apply_transition` queued for the classifier once its send-back committed."""
+    from hub import send_back_classifier
+
+    seen: list = []
+
+    async def record(project_id, transition_ids, *, trigger):
+        seen.append((project_id, list(transition_ids), trigger))
+
+    monkeypatch.setattr(send_back_classifier, "classify_in_background", record)
+    return seen
+
+
+async def test_pr_ci_failure_is_queued_for_the_classifier(
+    app, auth_headers, reviewer, tmp_path, queued
+):
+    """pr-ci-failure-classified: pending, and queued once the send-back commits."""
+    from hub import send_back_classifier
+
+    task = await _pr_ci_path(app, auth_headers, reviewer, tmp_path)
+    await send_back_classifier.settled()
+    [back] = await _send_backs(task)
+    assert back.reason_class == "defect"
+    assert (await _only_fault(task)).side == FAULT_PENDING
+    assert queued == [("proj-test", [back.id], send_back_classifier.PENDING)]
+
+
+async def test_operator_send_back_queues_the_classifier_only_without_a_side(
+    app, auth_headers, queued
+):
+    """operator-names-or-classifier: a named side is the operator's and is not queued; none is."""
+    from hub import send_back_classifier
+
+    named = await _under_review(app, auth_headers)
+    sent = await app.patch(
+        f"{TASKS}/{named}",
+        json={"status": "revision_needed", "fault_side": "spec", "notes": "FR-2 is wrong."},
+        headers=auth_headers,
+    )
+    assert sent.status_code == 200, sent.text
+    await send_back_classifier.settled()
+    assert queued == []
+
+    unnamed = await _under_review(app, auth_headers)
+    sent = await app.patch(
+        f"{TASKS}/{unnamed}", json={"status": "revision_needed"}, headers=auth_headers
+    )
+    assert sent.status_code == 200, sent.text
+    await send_back_classifier.settled()
+    [back] = await _send_backs(unnamed)
+    assert queued == [("proj-test", [back.id], send_back_classifier.PENDING)]
+
+
+async def test_a_reviewer_side_is_not_queued(app, auth_headers, reviewer, tmp_path, queued):
+    from hub import send_back_classifier
+
+    await _reviewer_path(app, auth_headers, reviewer, tmp_path)
+    await send_back_classifier.settled()
+    assert queued == []
+
+
+@pytest.fixture
+async def builder():
+    from hub.agent_auth import hash_run_token
+    from hub.db.models import Agent, Run
+
+    async with async_session_factory() as session:
+        session.add(Agent(id="ag-sendback-b", project_id="proj-test", name="builder"))
+        session.add(
+            Run(
+                initiator="autonomous",
+                id="run-sendback-b",
+                project_id="proj-test",
+                agent="builder",
+                status="running",
+                turn_depth=0,
+                capability_token_hash=hash_run_token(BUILDER_TOKEN),
+            )
+        )
+        await session.commit()
+    return {"Authorization": f"Bearer {BUILDER_TOKEN}"}
+
+
+async def test_contest_settle_overrule(app, auth_headers, reviewer, builder, monkeypatch):
+    """contest-settle-overrule, the side's half (the model record's is task `record-and-retro`):
+    a reviewer's work side, contested by the builder, settled harness by the classifier, overruled
+    to work by the operator -- each a row naming who made it; a non-builder's contest is refused."""
+    from hub import send_back_classifier
+
+    from .test_send_back_classifier import HAIKU, Worker
+
+    made = await app.post(
+        "/api/v1/projects/proj-test/runners",
+        json={"name": "classifier", "cli": "claude", "model": HAIKU},
+        headers=auth_headers,
+    )
+    patched = await app.patch(
+        "/api/v1/projects/proj-test/manager/jobs/send-back-classifier",
+        json={"enabled": True, "runner_id": made.json()["id"]},
+        headers=auth_headers,
+    )
+    assert patched.status_code == 200, patched.text
+    fake = Worker(lambda _id, material: ("harness", CONTEST) if CONTEST in material else None)
+    monkeypatch.setattr(send_back_classifier, "run_worker", fake)
+
+    task = await _under_review(app, auth_headers)
+    async with async_session_factory() as db:
+        (await db.get(Task, task)).builder = "builder"
+        await db.commit()
+    sent = await app.patch(
+        f"{AGENT_TASKS}/{task}",
+        json={
+            "status": "revision_needed",
+            "reason_class": "broken-check",
+            "fault_side": "work",
+            "notes": NOTES,
+        },
+        headers=reviewer,
+    )
+    assert sent.status_code == 200, sent.text
+    [back] = await _send_backs(task)
+
+    # Not the builder: refused, nothing written.
+    refused = await app.patch(
+        f"{AGENT_TASKS}/{task}", json={"contest_side": "Not mine either."}, headers=reviewer
+    )
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["code"] == "not_the_builder"
+    by_operator = await app.patch(
+        f"{TASKS}/{task}",
+        json={"contest_side": "The operator overrules instead."},
+        headers=auth_headers,
+    )
+    assert by_operator.status_code == 403
+    assert len(await _faults(back.id)) == 1
+
+    # The builder contests; the classifier settles it once that commits.
+    contested = await app.patch(
+        f"{AGENT_TASKS}/{task}", json={"contest_side": CONTEST}, headers=builder
+    )
+    assert contested.status_code == 200, contested.text
+    assert contested.json()["status"] == "revision_needed"
+    await send_back_classifier.settled()
+    rows = await _faults(back.id)
+    assert [(r.side, r.decided_by, r.contested) for r in rows] == [
+        ("work", "reviewer", False),
+        ("work", "builder", True),
+        ("harness", "classifier", False),
+    ]
+    assert rows[1].basis == CONTEST and rows[1].actor_agent == "builder"
+    assert rows[2].basis == CONTEST
+    assert len(fake.calls) == 1 and "the builder contests it" in fake.calls[0]["prompt"]
+
+    # The operator overrules it back to work.
+    overruled = await app.put(
+        f"{TASKS}/{task}/send-backs/{back.id}/side",
+        json={"side": "work", "reason": "The other test file is this task's own fixture."},
+        headers=auth_headers,
+    )
+    assert overruled.status_code == 200, overruled.text
+    fault = overruled.json()["fault"]
+    assert (fault["side"], fault["decided_by"], fault["contested"]) == ("work", "operator", False)
+    assert [h["decided_by"] for h in fault["history"]] == [
+        "reviewer",
+        "builder",
+        "classifier",
+        "operator",
+    ]
+    history = await app.get(f"{TASKS}/{task}/transitions", headers=auth_headers)
+    [row] = [r for r in history.json()["transitions"] if r["to_status"] == "revision_needed"]
+    assert row["fault"]["side"] == "work" and row["fault"]["decided_by"] == "operator"
+
+
+async def test_contest_needs_a_sent_back_task_and_a_sentence(app, auth_headers, builder):
+    created = await app.post(TASKS, json={"title": "Never sent back"}, headers=auth_headers)
+    task = created.json()["id"]
+    never = await app.patch(f"{AGENT_TASKS}/{task}", json={"contest_side": "x"}, headers=builder)
+    assert never.status_code == 409 and never.json()["detail"]["code"] == "no_send_back"
+    blank = await app.patch(f"{AGENT_TASKS}/{task}", json={"contest_side": "  "}, headers=builder)
+    assert blank.status_code == 422
+
+
+async def test_overrule_refuses_an_unknown_side_or_a_transition_not_a_send_back(app, auth_headers):
+    task = await _under_review(app, auth_headers)
+    sent = await app.patch(
+        f"{TASKS}/{task}", json={"status": "revision_needed"}, headers=auth_headers
+    )
+    assert sent.status_code == 200
+    [back] = await _send_backs(task)
+    unknown = await app.put(
+        f"{TASKS}/{task}/send-backs/{back.id}/side", json={"side": "pending"}, headers=auth_headers
+    )
+    assert unknown.status_code == 422
+    missing = await app.put(
+        f"{TASKS}/{task}/send-backs/tt-nope/side", json={"side": "work"}, headers=auth_headers
+    )
+    assert missing.status_code == 404
+    assert len(await _faults(back.id)) == 1
