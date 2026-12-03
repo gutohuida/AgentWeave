@@ -42317,3 +42317,13 @@ The fix has two parts:
 - An Allow applies to the content digest in every checkout of the project. A refusal in a checkout still outranks it.
 
 Trade-off: a branch cut before main *removed* something from its config runs with the older version unasked, because that version was main's once. Tests are in `test_a_changed_runner_configuration_holds_the_next_turn.py`. Two of them fail before the fix; three guard tests confirm that a changed or untracked file is still asked about.
+
+## F1226 — A held review turn opens a new checkout and a new question on every retry, and the old questions stay pending
+
+**Status:** open
+**Source:** found by driving, 2026-12-03, on `:8000` during F1225. SSEHS-7's held QA reviews opened 29 `RunnerConfiguration` requests in about 25 minutes, all for the same digest (`67402ee…`), each naming a different `.agentweave/reviews/QA.run-<id>`. Thirteen were still pending after the fix released the turn, and 1,152 `workspace_fingerprints` rows are recorded `baseline`, one per run checkout ever launched.
+**Theme:** Runner configuration guard (F737) / review checkouts
+**Ready:** yes
+**Tier:** 0
+
+The guard runs after the turn's workspace is final. For a review, that workspace is a per-run checkout, so every retry of a held turn (any Allow re-drains every queued agent, and new input arrives too) makes a new run id, a new checkout and a new question. `_open_question` expires only the stale requests of the *same* workspace key, so the questions for earlier checkouts stay pending for ever. Since F1225, an Allow counts for the content, which ends the loop, but the pile-up and the per-checkout rows remain. Seam: a held turn on a per-run checkout asks once per conversation and content, not once per checkout. A pending question whose checkout no longer exists is expired, and a review checkout's fingerprint row goes when the checkout does.
