@@ -3,6 +3,7 @@ import { getJson, postJson } from './client'
 import { useConfigStore } from '@/store/configStore'
 import { coalescedReads } from '@/lib/coalescedReads'
 import type { CheckState } from '@/lib/checkState'
+import type { Spend } from '@/components/accounting/spend'
 import type { BuildDriver, BuildLevel } from './spec'
 import type { BuildNeedsRead } from '@/components/builds/buildViewModel'
 import { sidebarBuilds } from '@/components/layout/threadsAndBuildsModel'
@@ -44,6 +45,8 @@ export interface ProjectBuildRow {
   spent_usd: number | null
   /** Turns of the build that carry no price; above zero, spent_usd is not a cost, so show "unpriced". */
   unpriced_turns?: number
+  /** The build's spend by harness, with any estimate (spend-units Contract). */
+  spend?: Spend | null
   stop_reason: string | null
   created_at: string | null
   stopped_at: string | null

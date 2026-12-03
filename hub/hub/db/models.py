@@ -1943,6 +1943,13 @@ class TurnUsage(Base):
     # estimated from the turn's last context reading -- an estimate, never a measurement: no
     # measured total, used-token figure or budget reads it. NULL on every other row.
     estimated_input_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # spend-units (migration 0202): a Codex or Copilot turn's dollar estimate, fixed when the
+    # turn is recorded (`pricing.estimate`), and the price it was taken from; NULL for Claude,
+    # for a turn that cannot be priced, and on every row written before it. `billing` is how a
+    # Claude turn's reported dollars were billed (`pricing.claude_billing`); NULL otherwise.
+    estimated_usd_micros: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    price_ref: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    billing: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     observed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
 
     project: Mapped["Project"] = relationship(back_populates="turn_usages")
@@ -2698,6 +2705,10 @@ class WorkerInvocation(Base):
     # Nullable: not every worker call is a Copilot call, and a non-Copilot one reports nothing.
     ai_nano_aiu: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     premium_requests: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    # spend-units (migration 0202), as on `TurnUsage`.
+    estimated_usd_micros: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    price_ref: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    billing: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
 

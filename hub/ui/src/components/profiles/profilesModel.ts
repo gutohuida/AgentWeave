@@ -1,3 +1,4 @@
+import type { Spend } from '@/components/accounting/spend'
 /**
  * The Profiles page's pure rules: what a profile's status says, the order the list keeps, how the
  * filter narrows it, and what its model line reads. No React here, so the rules are tested alone.
@@ -38,6 +39,8 @@ export interface ProfileListItem {
   status: ProfileStatus
   /** Spent so far; `null` is unknown ("unpriced"), never zero. `undefined` is nothing spent yet. */
   spendUsd: number | null | undefined
+  /** The same spend by harness (spend-units Contract): the figure shown, where the ledger serves it. */
+  spend?: Spend | null
   lastActiveAt: string | null
   archived: boolean
 }

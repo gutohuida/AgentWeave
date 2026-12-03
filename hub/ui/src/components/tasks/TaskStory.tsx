@@ -13,7 +13,7 @@ import { hubDate } from '@/lib/hubTime'
 import { useConfigStore } from '@/store/configStore'
 import { openTraces } from '@/store/tracesRequestStore'
 import { evidenceTone, statusTone } from '@/lib/storyTones'
-import { formatAiCreditAmount, formatAiCredits } from '@/components/accounting/accountingDisplay'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
 import { LoadingThread } from '@/components/common/LoadingThread'
 import { baseFromRemoteDetail, baseFromRemoteHead } from '@/lib/baseFromRemote'
 
@@ -38,37 +38,6 @@ const STATUS_LABEL: Record<string, string> = {
 
 /** How long an arrival glows (`aw-fresh` in styles/story.css runs 1.6s). */
 const FRESH_MS = 1700
-
-function money(value: number | null | undefined): string {
-  if (value == null) return '—'
-  if (value > 0 && value < 0.01) return '<$0.01'
-  return `$${value.toFixed(2)}`
-}
-
-/** A run row's cost: dollars where its runner priced the work, Copilot's AI credits where it
- * charged them, both if it reported both; null when nothing was reported. Credits are never
- * converted to dollars. */
-function spend(usd: number | null, nano: number | null): string | null {
-  const credits = formatAiCredits(nano)
-  if (usd == null) return credits
-  return credits ? `${money(usd)} · ${credits}` : money(usd)
-}
-
-/** The summary's Cost cell: the headline on the value line, which never wraps, and its unit and
- * extras on the line under it, so `12.04` / `AI credits · 1 req` fits a narrow cell. */
-function costCell(summary: Story['summary']): { value: string; sub: string | null } {
-  const credits = formatAiCreditAmount(summary.ai_nano_aiu)
-  const sub: string[] = []
-  let value = money(summary.cost_usd)
-  if (summary.cost_usd != null) {
-    if (credits) sub.push(`+ ${credits} AI credits`)
-  } else if (credits) {
-    value = credits
-    sub.push('AI credits')
-  }
-  if (summary.premium_requests) sub.push(`${summary.premium_requests} req`)
-  return { value, sub: sub.length ? sub.join(' · ') : null }
-}
 
 function count(value: number | null | undefined): string {
   if (value == null) return ''
@@ -113,7 +82,6 @@ function Summary({ story }: { story: Story }) {
   // rejected, which it is not.
   const held = summary.evidence.held ?? 0
   const merged = summary.merged[summary.merged.length - 1]
-  const cost = costCell(summary)
   return (
     <div className="aw-story-summary" data-testid={`task-story-summary-${task.id}`}>
       <div>
@@ -124,14 +92,14 @@ function Summary({ story }: { story: Story }) {
           </StatePill>
         </span>
       </div>
-      <div>
+      <div className="aw-story-spend">
         <span className="aw-story-label">Cost</span>
         <span className="aw-story-value" title={count(summary.tokens) || undefined}>
-          {cost.value}
+          <SpendFigure spend={summary.spend} align="start" empty="—" partialMark="compact" />
         </span>
-        {cost.sub ? (
-          <span className="aw-story-sub" title={cost.sub}>
-            {cost.sub}
+        {summary.premium_requests ? (
+          <span className="aw-story-sub">
+            {summary.premium_requests} {summary.premium_requests === 1 ? 'premium request' : 'premium requests'}
           </span>
         ) : null}
       </div>
@@ -329,7 +297,6 @@ function renderEvent(event: StoryEvent, index: number, fresh: boolean, runs: Run
       const running = event.status === 'running'
       const failed = ['failed', 'interrupted', 'stopped'].includes(event.status)
       const parts = [event.model, duration(event.duration_seconds)].filter(Boolean)
-      const cost = spend(event.cost_usd, event.ai_nano_aiu)
       return (
         <TimelineItem
           key={event.id}
@@ -343,7 +310,7 @@ function renderEvent(event: StoryEvent, index: number, fresh: boolean, runs: Run
               {running ? ' is working' : ''}
             </span>
           }
-          aside={cost ? <span title={count(event.tokens) || undefined}>{cost}</span> : undefined}
+          aside={event.spend?.parts.length ? <SpendFigure spend={event.spend} /> : undefined}
           meta={
             <>
               {parts.length ? `${parts.join(' · ')} · ` : ''}

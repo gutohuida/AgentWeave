@@ -26,6 +26,8 @@
   line-height: 1.35;
 }
 
+.aw-spend-partial-mark { flex: none; margin-left: -3px; color: var(--amber); font-weight: 600; }
+
 .aw-spend-popover {
   position: fixed;
   z-index: 60;

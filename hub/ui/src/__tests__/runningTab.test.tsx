@@ -6,6 +6,7 @@ import type { Job, LoopSummary } from '@/api/jobs'
 import type { ProjectBuildRow } from '@/api/projectBuilds'
 import { RunningTab } from '@/components/panel/RunningTab'
 import { groupItems, matchesFilter, runningItems, type RunningItem } from '@/components/panel/runningModel'
+import { claudeSpend } from '@/components/accounting/spendFixture'
 
 /* The side panel's Running tab (`the-side-panel-s-running-tab`): the model over fixtures written in
  * the order the routes return them (builds newest first, as `GET /project/builds` does; loops and
@@ -229,7 +230,7 @@ describe('a row says what is happening (FR-5, FR-6)', () => {
       agent_capacity: capacity,
     })
     const items = runningItems({
-      builds: [build('big', { document_title: 'The big change', loop_id: 'loop-big', tasks_total: 7, tasks_done: 3, spent_usd: 4.2, created_at: ago(2) })],
+      builds: [build('big', { document_title: 'The big change', loop_id: 'loop-big', tasks_total: 7, tasks_done: 3, spent_usd: 4.2, spend: claudeSpend(4.2), created_at: ago(2) })],
       loops: [loop('big', { firing_active: true, current_tasks: [current(4, 'dev', 'working'), current(5, 'qa', 'working', 'under_review'), current(6, 'arch', 'next', 'pending')] })],
       jobs: [],
       now: NOW,

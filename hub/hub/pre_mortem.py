@@ -617,6 +617,9 @@ async def list_for_document(
                 "outcome": data.get("outcome"),
                 "detail": data.get("detail"),
                 "cost_usd_micros": (data.get("usage") or {}).get("cost_usd_micros"),
+                # The firing's call in its own unit, with the estimate `manager.record_firing`
+                # fixed as it was recorded (spend-units D4).
+                "spend": manager.firing_spend([data]),
                 "findings": [
                     {**finding, "answer": given.get(number)}
                     for number, finding in enumerate(data.get("findings") or [], start=1)

@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { agentColorVars } from '@/lib/agentColors'
 import { formatAgo, formatDateTime, formatMoney } from '@/lib/format'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend } from '@/components/accounting/spend'
 import {
   countLine,
   groupProfiles,
@@ -269,7 +271,15 @@ function Row({ item, tabStop, onOpen, onNewThread, now }: { item: ProfileListIte
           title={item.spendUsd === undefined ? 'Nothing spent yet' : item.spendUsd === null ? UNPRICED_NOTE : 'Spent so far'}
           data-unknown={item.spendUsd === null ? 'true' : undefined}
         >
-          {item.spendUsd === undefined ? '—' : item.spendUsd === null ? 'unpriced' : formatMoney(item.spendUsd)}
+          {presentSpend(item.spend) ? (
+            <SpendFigure spend={item.spend} />
+          ) : item.spendUsd === undefined ? (
+            '—'
+          ) : item.spendUsd === null ? (
+            'unpriced'
+          ) : (
+            formatMoney(item.spendUsd)
+          )}
         </span>
         <span className="aw-pf-cell aw-pf-num aw-pf-c-ago tabular">
           {item.lastActiveAt ? (

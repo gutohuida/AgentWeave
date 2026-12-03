@@ -6,6 +6,8 @@ import type { CheckState } from '@/lib/checkState'
 import { stageVisual } from '@/lib/taskStageVisual'
 import { formatAgo, formatCost, formatDateTime, formatDay, formatMoney } from '@/lib/format'
 import '@/styles/overview-dashboard.css'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend, type Spend } from '@/components/accounting/spend'
 import { NeedsItem, type NeedsRow } from './NeedsView'
 import {
   BUDGET_NEAR,
@@ -44,7 +46,9 @@ export interface DashActivity {
   /** When it started (running) or ended. */
   at: string
   usd?: number | null
-  /** What the row says it cost when it is not dollars: credits, tokens, or "not priced". */
+  /** Its spend by harness (spend-units Contract): what the row shows, where the route serves it. */
+  spend?: Spend | null
+  /** What the row says it cost when it has no figure: "not priced". */
   costWords?: string | null
   /** A turn on a task: the task's Hub stage and check state, in the board's words (FR-11). */
   stage?: string | null
@@ -110,6 +114,7 @@ function Tile({
   tone,
   status,
   figure,
+  figureNode,
   figureTitle,
   lines,
   children,
@@ -120,6 +125,9 @@ function Tile({
   /** The state in a word, so colour is never the only carrier. */
   status: string
   figure: string
+  /** What the figure shows, where it is more than text (a spend figure with its hover); `figure`
+   *  stays its accessible name. */
+  figureNode?: React.ReactNode
   figureTitle?: string
   lines: React.ReactNode[]
   children?: React.ReactNode
@@ -132,7 +140,7 @@ function Tile({
         <span className="aw-od-tile-status">{status}</span>
       </span>
       <span className="aw-od-tile-figure tabular" title={figureTitle}>
-        {figure}
+        {figureNode ?? figure}
       </span>
       {lines.map((line, i) => (
         <span key={i} className={i === 0 ? 'aw-od-tile-line' : 'aw-od-tile-line aw-od-tile-line-2'}>
@@ -180,14 +188,14 @@ function Sparkline({ trend, now }: { trend: SpendFigures['trend']; now: Date }) 
           <g key={t.day}>
             <circle cx={x(i)} cy={H - PAD} r={3} fill="none" stroke="var(--text-3)" strokeWidth={1.5} />
             <circle cx={x(i)} cy={H / 2} r={9} fill="transparent">
-              <title>{`${formatDay(t.day, now)}: not priced`}</title>
+              <title>{`${formatDay(t.day, now)}: ${t.label ?? 'not priced'}`}</title>
             </circle>
           </g>
         ) : (
           <g key={t.day}>
             {i === lastIndex ? <circle cx={x(i)} cy={y(t.usd)} r={4} fill="var(--od-series)" stroke="var(--surface)" strokeWidth={2} /> : null}
             <circle cx={x(i)} cy={y(t.usd)} r={8} fill="transparent">
-              <title>{`${formatDay(t.day, now)}: ${formatCost(t.usd)}`}</title>
+              <title>{`${formatDay(t.day, now)}: ${t.label ?? formatCost(t.usd)}`}</title>
             </circle>
           </g>
         ),
@@ -225,12 +233,18 @@ export function OverviewDashboard({ projectName, needs, running, finished, finis
   const today = days && days.length > 0 ? dayAmount(days[days.length - 1]!) : null
   const pricedWeek = days ? days.reduce((sum, d) => sum + (d.usd ?? 0), 0) : null
   const otherDays = days ? days.slice(0, -1).filter((d) => dayAmount(d).unit !== 'usd' && (d.tokens > 0 || d.unpricedTurns > 0 || d.credits != null)) : []
-  const spendFigure = today ? amountWords(today) : spend?.todayUsd != null ? formatMoney(spend.todayUsd) : '\u2014'
+  // The live read's spend by harness (spend-units FR-1, FR-7): the figure leads with each harness's
+  // own unit, a mixed day with its ≈ sum, the parts on hover.
+  const todayView = presentSpend(spend?.todaySpend)
+  const periodView = presentSpend(spend?.periodSpend)
+  const live = spend?.todaySpend !== undefined
+  const spendFigure = live ? todayView?.headline ?? '\u2014' : today ? amountWords(today) : spend?.todayUsd != null ? formatMoney(spend.todayUsd) : '\u2014'
+  const periodWords = live ? (periodView ? periodView.headline : null) : pricedWeek ? formatMoney(pricedWeek) : null
   const spendLines = days
     ? [
-        `today${pricedWeek ? ` \u00b7 ${formatMoney(pricedWeek)} over ${days.length} days` : ''}`,
+        `today${periodWords ? ` \u00b7 ${periodWords} over ${days.length} days` : ''}`,
         ratio != null ? `${Math.round(ratio * 100)}% of the token budget used` : null,
-        otherDays.length > 0 ? otherDays.map((d) => `${formatDay(d.day, now)}: ${amountWords(dayAmount(d))}`).join(' \u00b7 ') : null,
+        !live && otherDays.length > 0 ? otherDays.map((d) => `${formatDay(d.day, now)}: ${amountWords(dayAmount(d))}`).join(' \u00b7 ') : null,
       ]
     : [
         spend ? `today${spend.periodUsd != null ? ` \u00b7 ${formatMoney(spend.periodUsd)} ${spend.periodLabel}` : ''}` : 'Not measured',
@@ -297,6 +311,7 @@ export function OverviewDashboard({ projectName, needs, running, finished, finis
           tone={ratio != null && ratio >= BUDGET_NEAR ? 'red' : 'calm'}
           status={spendStatus}
           figure={spendFigure}
+          figureNode={live && todayView ? <SpendFigure spend={spend?.todaySpend} align="start" /> : undefined}
           figureTitle={today?.unit === 'unknown' || (!today && spend?.todayUsd == null) ? 'No turn today could be priced' : 'Spent today'}
           lines={spendLines.filter((l): l is string => l != null)}
         >
@@ -408,7 +423,13 @@ export function OverviewDashboard({ projectName, needs, running, finished, finis
                         <AgentMark name={a.agent} colorIndex={a.colorIndex} />
                         <span className="aw-od-outcome">{OUTCOME[a.outcome].word}</span>
                         {a.stage ? <TaskStageWord stage={a.stage} check={a.check} size="xs" glyphOnly /> : null}
-                        {a.usd != null ? <span className="tabular">{formatCost(a.usd)}</span> : a.costWords ? <span className="tabular">{a.costWords}</span> : null}
+                        {presentSpend(a.spend) ? (
+                          <SpendFigure spend={a.spend} className="tabular" focusable={false} />
+                        ) : a.usd != null ? (
+                          <span className="tabular">{formatCost(a.usd)}</span>
+                        ) : a.costWords ? (
+                          <span className="tabular">{a.costWords}</span>
+                        ) : null}
                       </span>
                     </span>
                     <span className="aw-od-when tabular" title={formatDateTime(a.at, now)}>

@@ -98,6 +98,31 @@ async def test_accounting_aggregates_by_agent_and_project_without_cross_project_
         "unpriced_turns": 1,
         "ai_nano_aiu": None,
         "premium_requests": None,
+        # A Claude figure whose billing was not recorded is approximate (spend-units FR-14), and
+        # the Codex turn with no figure is counted unpriced on its own part (FR-5).
+        "spend": {
+            "usd_micros": 30_000,
+            "approximate": True,
+            "unpriced_turns": 1,
+            "parts": [
+                {
+                    "runner": "claude",
+                    "usd_micros": 30_000,
+                    "approximate": True,
+                    "ai_nano_aiu": None,
+                    "tokens": None,
+                    "unpriced_turns": 0,
+                },
+                {
+                    "runner": "codex",
+                    "usd_micros": None,
+                    "approximate": False,
+                    "ai_nano_aiu": None,
+                    "tokens": None,
+                    "unpriced_turns": 1,
+                },
+            ],
+        },
     }
     assert data["agents"] == [
         {
@@ -112,6 +137,21 @@ async def test_accounting_aggregates_by_agent_and_project_without_cross_project_
             "unpriced_turns": 0,
             "ai_nano_aiu": None,
             "premium_requests": None,
+            "spend": {
+                "usd_micros": 30_000,
+                "approximate": True,
+                "unpriced_turns": 0,
+                "parts": [
+                    {
+                        "runner": "claude",
+                        "usd_micros": 30_000,
+                        "approximate": True,
+                        "ai_nano_aiu": None,
+                        "tokens": None,
+                        "unpriced_turns": 0,
+                    }
+                ],
+            },
         },
         {
             "agent": "codex",
@@ -125,6 +165,21 @@ async def test_accounting_aggregates_by_agent_and_project_without_cross_project_
             "unpriced_turns": 1,
             "ai_nano_aiu": None,
             "premium_requests": None,
+            "spend": {
+                "usd_micros": None,
+                "approximate": False,
+                "unpriced_turns": 1,
+                "parts": [
+                    {
+                        "runner": "codex",
+                        "usd_micros": None,
+                        "approximate": False,
+                        "ai_nano_aiu": None,
+                        "tokens": None,
+                        "unpriced_turns": 1,
+                    }
+                ],
+            },
         },
     ]
     assert data["budget"] == {
@@ -608,6 +663,22 @@ async def test_conversation_accounting_sums_that_conversation_and_ignores_the_pr
         "unpriced_turns": 60,
         "ai_nano_aiu": None,
         "premium_requests": None,
+        # The turns name no runner, so their part is "unknown"; none has a figure.
+        "spend": {
+            "usd_micros": None,
+            "approximate": False,
+            "unpriced_turns": 60,
+            "parts": [
+                {
+                    "runner": "unknown",
+                    "usd_micros": None,
+                    "approximate": False,
+                    "ai_nano_aiu": None,
+                    "tokens": None,
+                    "unpriced_turns": 60,
+                }
+            ],
+        },
     }
 
 

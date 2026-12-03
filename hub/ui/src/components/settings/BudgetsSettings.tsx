@@ -7,6 +7,8 @@ import { BudgetExhaustionNotice } from '@/components/accounting/BudgetExhaustion
 import { accountingDisplayLabel, formatAiCredits } from '@/components/accounting/accountingDisplay'
 import { formatCount, formatMoney, formatPercent, formatTokens, formatTokensExact } from '@/lib/format'
 import { CommittedInput } from './CommittedInput'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend, type Spend } from '@/components/accounting/spend'
 
 /** Project settings → Budgets: what the project has used, and the one limit on it.
  *
@@ -49,6 +51,13 @@ function extras(line: { ai_nano_aiu?: number | null; premium_requests?: number |
     .join(' · ')
 }
 
+/** A line whose spend figure already leads with its tokens (Codex alone), so the tokens column
+ *  beside it would repeat them. */
+function leadsWithTokens(spend: Spend | null | undefined): boolean {
+  const view = presentSpend(spend)
+  return view?.rows.length === 1 && view.rows[0]!.runner === 'codex'
+}
+
 function workerTokens(line: WorkerUsageLine): number {
   return line.total_tokens ?? 0
 }
@@ -74,6 +83,8 @@ export function BudgetsSettings({
   const project = accounting.project
   const total = project.total_tokens
   const spent = project.api_equivalent_usd_micros
+  // Turns with neither a reported nor an estimated figure (spend-units FR-5).
+  const unpricedTurns = project.spend ? project.spend.unpriced_turns : project.unpriced_turns
   const agents = [...accounting.agents].sort((a, b) => (b.total_tokens ?? 0) - (a.total_tokens ?? 0))
   const workers = accounting.workers ?? []
   const max = Math.max(1, ...agents.map((a) => a.total_tokens ?? 0), ...workers.map(workerTokens))
@@ -91,8 +102,10 @@ export function BudgetsSettings({
         <div className="aw-usage-tiles">
           <div className="aw-usage-tile">
             <span className="aw-usage-label">Spent</span>
-            <span className="aw-usage-value tabular">{spent != null ? formatMoney(spent / 1_000_000) : 'Unavailable'}</span>
-            <span className="aw-usage-sub">{project.unpriced_turns > 0 ? `API-equivalent; ${formatCount(project.unpriced_turns)} turns could not be priced` : 'API-equivalent, all turns'}</span>
+            <span className="aw-usage-value tabular">
+              {project.spend ? <SpendFigure spend={project.spend} align="start" empty="Unavailable" partialMark="none" /> : spent != null ? formatMoney(spent / 1_000_000) : 'Unavailable'}
+            </span>
+            <span className="aw-usage-sub">{unpricedTurns > 0 ? `${formatCount(unpricedTurns)} ${unpricedTurns === 1 ? 'turn' : 'turns'} could not be priced` : 'Every turn priced'}</span>
           </div>
           <div className="aw-usage-tile">
             <span className="aw-usage-label">Tokens</span>
@@ -134,8 +147,10 @@ export function BudgetsSettings({
                 <span className="aw-usage-track">
                   <span className="aw-usage-fill" style={{ width: `${(tokens / max) * 100}%`, background: color.accent }} />
                 </span>
-                <span className="aw-usage-num tabular">{a.total_tokens != null ? formatTokens(tokens) : 'Unavailable'}</span>
-                <span className="aw-usage-num aw-usage-money tabular">{a.api_equivalent_usd_micros != null ? formatMoney(a.api_equivalent_usd_micros / 1_000_000) : '—'}</span>
+                <span className="aw-usage-num tabular">{leadsWithTokens(a.spend) ? null : a.total_tokens != null ? formatTokens(tokens) : 'Unavailable'}</span>
+                <span className="aw-usage-num aw-usage-money tabular">
+                  {a.spend ? <SpendFigure spend={a.spend} empty="—" partialMark="compact" /> : a.api_equivalent_usd_micros != null ? formatMoney(a.api_equivalent_usd_micros / 1_000_000) : '—'}
+                </span>
               </li>
             )
           })}
@@ -157,8 +172,12 @@ export function BudgetsSettings({
                   <span className="aw-usage-track">
                     <span className="aw-usage-fill" style={{ width: `${(tokens / max) * 100}%`, background: 'var(--text-3)' }} />
                   </span>
-                  <span className="aw-usage-num tabular">{w.total_tokens != null ? formatTokens(tokens) : formatAiCredits(w.ai_nano_aiu ?? null) ?? 'Unavailable'}</span>
-                  <span className="aw-usage-num aw-usage-money tabular">{w.api_equivalent_usd_micros != null ? formatMoney(w.api_equivalent_usd_micros / 1_000_000) : '—'}</span>
+                  <span className="aw-usage-num tabular">
+                    {leadsWithTokens(w.spend) ? null : w.total_tokens != null ? formatTokens(tokens) : formatAiCredits(w.ai_nano_aiu ?? null) ?? 'Unavailable'}
+                  </span>
+                  <span className="aw-usage-num aw-usage-money tabular">
+                    {w.spend ? <SpendFigure spend={w.spend} empty="—" partialMark="compact" /> : w.api_equivalent_usd_micros != null ? formatMoney(w.api_equivalent_usd_micros / 1_000_000) : '—'}
+                  </span>
                 </li>
               )
             })}

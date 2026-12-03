@@ -3,6 +3,7 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { TaskStory } from '@/components/tasks/TaskStory'
 import type { TaskStory as Story } from '@/api/tasks'
+import { claudePart, claudeSpend, copilotPart, spendOf } from '@/components/accounting/spendFixture'
 
 /**
  * The task story (slice task-story). The payload below is in the order `GET /tasks/{id}/story`
@@ -16,6 +17,7 @@ const STORY: Story = {
   summary: {
     runs: 2,
     cost_usd: 2.81,
+    spend: claudeSpend(2.81),
     tokens: 23000,
     premium_requests: null,
     ai_nano_aiu: null,
@@ -28,7 +30,7 @@ const STORY: Story = {
     {
       kind: 'run', id: 'run-1', at: '2026-10-16T14:05:00Z', agent: 'Builder', status: 'completed',
       ended_at: '2026-10-16T14:16:00Z', duration_seconds: 660, model: 'claude-sonnet-5-5',
-      runner: 'claude', cost_usd: 1.84, tokens: 12000, premium_requests: null, ai_nano_aiu: null,
+      runner: 'claude', cost_usd: 1.84, tokens: 12000, premium_requests: null, ai_nano_aiu: null, spend: claudeSpend(1.84),
       conversation_id: 'conv-1', error: null,
     },
     {
@@ -123,27 +125,28 @@ describe('the task story', () => {
     expect(summary.textContent).toContain('c6aed11a')
   })
 
-  it('shows a Copilot run in AI credits, never as $0.00, beside the dollars of a Claude run', () => {
+  it('shows a Copilot run in AI credits with its ≈ estimate, and a mixed task as one ≈ sum with the parts on hover', () => {
     const run = STORY.events.find((e) => e.kind === 'run')!
     storyOverride.current = {
       ...STORY,
-      summary: { ...STORY.summary, cost_usd: 1.84, premium_requests: 2, ai_nano_aiu: 280_000_000 },
+      summary: { ...STORY.summary, cost_usd: 1.84, premium_requests: 2, ai_nano_aiu: 340_000_000_000, spend: spendOf(claudePart(1.84), copilotPart(340)) },
       events: [
         ...STORY.events,
         {
           ...run, id: 'run-cp', at: '2026-10-16T14:40:00Z', runner: 'copilot', model: 'gpt-5.4',
-          cost_usd: null, tokens: 3000, premium_requests: 2, ai_nano_aiu: 280_000_000,
+          cost_usd: null, tokens: 3000, premium_requests: 2, ai_nano_aiu: 340_000_000_000, spend: spendOf(copilotPart(340)),
         },
       ],
     }
     try {
       render(<TaskStory taskId="task-1" />)
       const summary = screen.getByTestId('task-story-summary-task-1')
-      expect(summary.textContent).toContain('$1.84')
-      expect(summary.textContent).toContain('+ 0.28 AI credits · 2 req')
+      expect(summary.querySelector('.aw-spend-headline')?.textContent).toBe('≈ $5.24')
+      expect(within(summary).getByRole('tooltip')).toHaveTextContent('$1.84')
+      expect(within(summary).getByRole('tooltip')).toHaveTextContent('340 AI credits')
+      expect(summary.textContent).toContain('2 premium requests')
       const copilot = screen.getByTestId('story-event-run-cp')
-      expect(copilot.textContent).toContain('0.28 AI credits')
-      expect(copilot.textContent).not.toContain('$')
+      expect(copilot.querySelector('.aw-spend-headline')?.textContent).toBe('340 AI credits (≈ $3.40)')
       expect(screen.getByTestId('story-event-run-1').textContent).not.toContain('AI credits')
     } finally {
       storyOverride.current = null
@@ -153,14 +156,32 @@ describe('the task story', () => {
   it('shows a Copilot-only task in AI credits, not as an unknown cost', () => {
     storyOverride.current = {
       ...STORY,
-      summary: { ...STORY.summary, cost_usd: null, ai_nano_aiu: 1_500_000_000 },
+      summary: { ...STORY.summary, cost_usd: null, ai_nano_aiu: 150_000_000_000, spend: spendOf(copilotPart(150)) },
     }
     try {
       render(<TaskStory taskId="task-1" />)
       const summary = screen.getByTestId('task-story-summary-task-1')
-      expect(summary.querySelector('.aw-story-value')?.textContent).toBe('1.50')
-      expect(summary.textContent).toContain('AI credits')
+      expect(summary.querySelector('.aw-spend-headline')?.textContent).toBe('150 AI credits (≈ $1.50)')
       expect(summary.textContent).not.toContain('—')
+    } finally {
+      storyOverride.current = null
+    }
+  })
+
+  it('no-zero-anywhere: a task with no recorded spend shows a dash, never $0.00, 0 AI credits or 0 tokens', () => {
+    const run = STORY.events.find((e) => e.kind === 'run')!
+    storyOverride.current = {
+      ...STORY,
+      summary: { ...STORY.summary, cost_usd: null, tokens: null, ai_nano_aiu: null, spend: spendOf() },
+      events: [{ ...run, cost_usd: null, tokens: null, spend: spendOf() }],
+    }
+    try {
+      render(<TaskStory taskId="task-1" />)
+      const summary = screen.getByTestId('task-story-summary-task-1')
+      expect(summary.querySelector('.aw-story-value')?.textContent).toBe('—')
+      for (const el of [summary, screen.getByTestId('story-event-run-1')]) {
+        expect(el.textContent).not.toMatch(/\$0\.00|\b0 AI credits|\b0 tokens/)
+      }
     } finally {
       storyOverride.current = null
     }

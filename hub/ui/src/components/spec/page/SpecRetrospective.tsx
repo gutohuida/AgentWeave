@@ -11,6 +11,7 @@ import { useManagerItem, type ManagerIconState } from '@/components/manager/useM
 import { useQueryClient } from '@tanstack/react-query'
 import { useConfigStore } from '@/store/configStore'
 import '@/styles/spec-page.css'
+import { spendText, type Spend } from '@/components/accounting/spend'
 
 const TRIGGER_LABEL: Record<string, string> = {
   requested: 'Asked for with Review this build',
@@ -36,8 +37,10 @@ const OUTCOME_LABEL: Record<string, string> = {
   empty: 'Nothing grounded',
 }
 
-function cost(micros: number | null | undefined): string {
-  return micros == null ? 'not reported' : formatUsage({ cost_usd_micros: micros })
+/** A cost in a sentence: the `spend` headline in its harness's own unit (spend-units FR-1), or
+ *  from an older report the reported dollars. */
+function cost(micros: number | null | undefined, spend?: Spend | null): string {
+  return spendText(spend, micros == null ? 'not reported' : formatUsage({ cost_usd_micros: micros }))
 }
 
 /** The document's retrospectives and the action that asks for one (FR-3, FR-9). The manager's icon
@@ -216,7 +219,7 @@ function Facts({ retrospective: r, now }: { retrospective: BuildRetrospective; n
       <Fact term="Trigger" value={TRIGGER_LABEL[r.trigger] ?? r.trigger} />
       <Fact term="Model" value={r.model ?? "The runner's own model"} />
       <Fact term="Parts" value={String(r.parts)} />
-      <Fact term="Cost" value={cost(r.cost_usd_micros)} />
+      <Fact term="Cost" value={cost(r.cost_usd_micros, r.spend)} />
       {r.report ? <Fact term="Claims dropped" value={String(dropped)} /> : null}
     </dl>
   )
@@ -333,9 +336,9 @@ function Report({ report }: { report: RetrospectiveReport }) {
         'Cost',
         <>
           <Findings rows={spent.findings} />
-          <p>Total {cost(spent.totals.cost_usd_micros)} over {spent.totals.runs} {spent.totals.runs === 1 ? 'run' : 'runs'}</p>
-          <Rows title="By profile" rows={spent.per_agent.map((a) => ({ key: a.agent, text: `${a.agent}: ${cost(a.cost_usd_micros)}` }))} />
-          <Rows title="By task" rows={spent.per_task.map((t) => ({ key: t.task_id, text: `${name(t.task_id)}: ${cost(t.cost_usd_micros)}` }))} />
+          <p>Total {cost(spent.totals.cost_usd_micros, spent.totals.spend)} over {spent.totals.runs} {spent.totals.runs === 1 ? 'run' : 'runs'}</p>
+          <Rows title="By profile" rows={spent.per_agent.map((a) => ({ key: a.agent, text: `${a.agent}: ${cost(a.cost_usd_micros, a.spend)}` }))} />
+          <Rows title="By task" rows={spent.per_task.map((t) => ({ key: t.task_id, text: `${name(t.task_id)}: ${cost(t.cost_usd_micros, t.spend)}` }))} />
         </>,
       )}
       {part(

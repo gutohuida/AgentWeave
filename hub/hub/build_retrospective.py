@@ -56,6 +56,7 @@ from . import (
     spec_reconcile,
     vault,
 )
+from . import spend as spend_module
 from .db.engine import async_session_factory
 from .db.models import (
     AgentOutput,
@@ -582,13 +583,19 @@ _TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
 
 
 def _cost_row() -> Dict[str, Any]:
-    return {"runs": 0, "cost_usd_micros": 0, **dict.fromkeys(_TOKEN_FIELDS, 0)}
+    return {
+        "runs": 0,
+        "cost_usd_micros": 0,
+        **dict.fromkeys(_TOKEN_FIELDS, 0),
+        "spend": spend_module.Spend(),
+    }
 
 
 def _add_usage(row: Dict[str, Any], usage: Optional[TurnUsage]) -> None:
     row["runs"] += 1
     if usage is None:
         return
+    row["spend"].add_usage(usage)
     row["cost_usd_micros"] += usage.api_equivalent_usd_micros or 0
     for name in _TOKEN_FIELDS:
         row[name] += getattr(usage, name) or 0
@@ -626,6 +633,9 @@ def figures(record: BuildRecord, now: datetime) -> Dict[str, Any]:
         _add_usage(total, usage)
         if run.task_id in tasks:
             _add_usage(tasks[run.task_id], usage)
+    for row in (*agents.values(), *tasks.values(), total):
+        # The row's `spend` object (spend-units D4): estimates and each harness's own unit.
+        row["spend"] = row["spend"].view()
     review = evidence_review_rows(record)
     return {
         "per_task_time": per_task,
@@ -788,6 +798,7 @@ def _run_record(record: BuildRecord, run: Run) -> Dict[str, Any]:
         "duration_seconds": _seconds(run.started_at, run.ended_at),
         "error": run.error,
         "cost_usd_micros": usage.api_equivalent_usd_micros if usage is not None else None,
+        "spend": spend_module.of_usages([usage]),
         "total_tokens": usage.total_tokens if usage is not None else None,
         "flags": record.flags.get(run.id, []),
         "transcript": record.transcripts.get(run.id),
@@ -2062,6 +2073,9 @@ async def list_for_documents(
                 "duration_ms": data.get("duration_ms"),
                 "usage": data.get("usage"),
                 "cost_usd_micros": data.get("total_cost_usd_micros", own_cost),
+                # The firing's own call in its unit, with its estimate (spend-units D4). A review
+                # read in parts records each part's call on its own firing; this is the last's.
+                "spend": manager.firing_spend([data]),
                 "parts": data.get("parts", 1),
                 "vault_source": data.get("vault_source"),
                 "report": data.get("report"),

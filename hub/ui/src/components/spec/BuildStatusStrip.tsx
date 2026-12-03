@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { readableApiError } from '@/api/client'
 import { useStopBuild, useUpdateBuild, type SpecBuild } from '@/api/spec'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, formatMoney } from '@/lib/format'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
 import { useCheckBuildPullRequest } from '@/api/pullRequests'
 import { MainSyncNotice, PullRequestLine } from '@/components/spec/PullRequestLine'
 
@@ -10,10 +11,6 @@ const DRIVER_LABEL: Record<SpecBuild['driver'], string> = {
   flow: 'the flow',
   lead: 'a lead',
   hand: 'hand',
-}
-
-function dollars(value: number | null): string {
-  return value == null ? '$0.00' : `$${value.toFixed(2)}`
 }
 
 /**
@@ -38,11 +35,8 @@ export function BuildStatusStrip({ build }: { build: SpecBuild }) {
     if (pullRequestBuild) askHost({ buildId: build.id, wait: false })
   }, [pullRequestBuild, build.id, askHost])
 
-  const spend =
-    build.budget_cap_usd != null
-      ? `${dollars(build.spent_usd)} of ${dollars(build.budget_cap_usd)}`
-      : `${dollars(build.spent_usd)}, no cap`
-  const unpriced = build.unpriced_turns ? ` (${build.unpriced_turns} unpriced turns)` : ''
+  // Its cap, beside the spend figure; an unknown spend is "nothing measured yet", never $0.00 (FR-9).
+  const ofCap = build.budget_cap_usd != null ? ` of ${formatMoney(build.budget_cap_usd)}` : ', no cap'
   const window =
     build.window_start || build.window_end
       ? ` · window ${build.window_start ? formatDateTime(build.window_start) : 'now'} to ${
@@ -85,8 +79,10 @@ export function BuildStatusStrip({ build }: { build: SpecBuild }) {
     <div className="aw-spec-message" data-testid="spec-build-status" data-state={build.state}>
       <span className="aw-spec-message-text">
         Build {build.state} · driven by {DRIVER_LABEL[build.driver]} · {build.level} · spent{' '}
-        <span data-testid="spec-build-spend">{spend}</span>
-        {unpriced}
+        <span data-testid="spec-build-spend">
+          <SpendFigure spend={build.spend} align="start" empty="nothing measured yet" />
+          {ofCap}
+        </span>
         {window}
         {people ? ` · ${people}` : ''}
         {build.landing === 'nowhere' ? ' · lands nowhere' : ''}

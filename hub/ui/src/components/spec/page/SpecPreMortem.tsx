@@ -10,6 +10,7 @@ import { environmentDestination, goTo } from '@/lib/navigation'
 import { useConfigStore } from '@/store/configStore'
 import { Section } from './SpecDocumentBody'
 import '@/styles/spec-page.css'
+import { spendText, type Spend } from '@/components/accounting/spend'
 
 const TRIGGER_LABEL: Record<string, string> = {
   requested: 'Asked for with Run a pre-mortem',
@@ -34,8 +35,10 @@ const KIND_LABEL: Record<number, string> = {
   7: 'Shared wording with no owner',
 }
 
-function cost(micros: number | null | undefined): string {
-  return micros == null ? 'not reported' : formatUsage({ cost_usd_micros: micros })
+/** A firing's cost: the `spend` headline in its harness's own unit (spend-units FR-1), or from an
+ *  older Hub the reported dollars. */
+function cost(micros: number | null | undefined, spend?: Spend | null): string {
+  return spendText(spend, micros == null ? 'not reported' : formatUsage({ cost_usd_micros: micros }))
 }
 
 /** The Pre-mortem section of a change document's page, fed from the Hub: its firings (polled, since a
@@ -184,7 +187,7 @@ export function SpecPreMortemSection({
             <Fact term="Made" value={formatDateTime(written.at, now)} />
             <Fact term="Trigger" value={TRIGGER_LABEL[written.trigger] ?? written.trigger} />
             <Fact term="Model" value={written.model ?? "The runner's own model"} />
-            <Fact term="Cost" value={cost(written.cost_usd_micros)} />
+            <Fact term="Cost" value={cost(written.cost_usd_micros, written.spend)} />
           </dl>
           <Findings rows={written.findings} now={now} answered={Boolean(answers)} />
         </article>

@@ -111,7 +111,8 @@
 .aw-work-table th, .aw-work-table td { padding: 7px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
 .aw-work-table thead th { font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--text-2); white-space: nowrap; }
 .aw-work-table tfoot th, .aw-work-table tfoot td { border-top: 2px solid var(--border); border-bottom: 0; font-weight: 600; }
-.aw-work-name { font-weight: 500; color: var(--text); max-width: 16rem; overflow-wrap: anywhere; }
+/* A floor, so a long spend figure beside it cannot squeeze the name to one letter a line. */
+.aw-work-name { font-weight: 500; color: var(--text); min-width: 9rem; max-width: 16rem; overflow-wrap: anywhere; }
 .aw-work-sub .aw-work-name { padding-left: 24px; font-weight: 400; color: var(--text-2); }
 .aw-work-sub td { color: var(--text-2); }
 .aw-work-num strong { display: block; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }

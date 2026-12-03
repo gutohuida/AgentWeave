@@ -13,6 +13,8 @@ import {
   type OverviewBody,
 } from "@/api/overview";
 import { useProjects } from "@/api/projects";
+import { useMinuteClock, useUsagePanelDismissal, useUsageWindows } from "@/api/usageWindows";
+import { UsageWindowsPanel } from "@/components/accounting/UsageWindowsPanel";
 import {
   useQuarantine,
   useRemoveNeverQuarantine,
@@ -116,6 +118,10 @@ function LiveOverview({
       live = false;
     };
   }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { data: usageReading, error: usageError, refetch: refetchUsage } = useUsageWindows();
+  const usageWindows = usageReading ?? null;
+  const usageNow = useMinuteClock();
+  const usagePanel = useUsagePanelDismissal(usageWindows);
   const choose = (tab: OverviewTabId) => {
     setActive(tab);
     openTab(projectId, tab);
@@ -126,6 +132,12 @@ function LiveOverview({
       <div className="aw-ov-live-head">
         <ProjectSetupList place="overview" />
         <MainSyncNotice />
+        {usageWindows && !usagePanel.closed ? (
+          <UsageWindowsPanel reading={usageWindows} now={usageNow} onClose={usagePanel.close} />
+        ) : null}
+        {usageError ? (
+          <QueryErrorNotice failures={[["the Claude usage windows", usageError, refetchUsage]]} />
+        ) : null}
         <OverviewTabs projectId={projectId} active={active} onOpen={choose} />
       </div>
       <div
@@ -210,6 +222,7 @@ function useOverviewItems(
     outcome: f.outcome,
     at: f.at,
     usd: f.usd,
+    spend: f.spend ?? null,
     costWords: finishedCostWords(f),
     onOpen: () =>
       f.task_id

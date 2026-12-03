@@ -19,7 +19,7 @@ from hub import dashboard_query, data_notes, vault
 from hub.api.v1 import agents as agent_routes
 from hub.api.v1.dashboards import drawing_warning
 from hub.db.engine import async_session_factory
-from hub.db.models import Run, Task
+from hub.db.models import Run, Task, TurnUsage, WorkerInvocation
 from hub.mcp_server import mcp
 
 #: Each kind of question, and the phrase in the guidance naming the kind that suits it.
@@ -135,6 +135,23 @@ async def _seed_tasks_and_runs(project_id: str) -> None:
                     ended_at=None if status == "running" else started + timedelta(minutes=5),
                 )
             )
+        await db.flush()
+        for n in range(6):  # one reported (Claude) and one estimated (Codex) model
+            reported = n % 2 == 0
+            db.add(
+                TurnUsage(
+                    id=f"use-guide{n:04d}",
+                    run_id=f"run-guide{n:04d}",
+                    project_id=project_id,
+                    agent="Builder",
+                    status="measured",
+                    runner="claude" if reported else "codex",
+                    model="claude-opus-5-5" if reported else "gpt-5.1-codex",
+                    total_tokens=10,
+                    api_equivalent_usd_micros=1_500_000 if reported else None,
+                    estimated_usd_micros=None if reported else 800_000,
+                )
+            )
         await db.commit()
 
 
@@ -220,3 +237,77 @@ def test_the_reference_tool_fits_one_result_until_tables_are_named(monkeypatch) 
     assert asked[-1] == ("/dashboards/query-reference", {"tables": "turn_usage"})
     assert [t["name"] for t in named["tables"]] == ["turn_usage"]
     assert named["tables"][0]["columns"][0].keys() >= {"name", "type", "meaning"}
+
+
+@pytest.mark.asyncio
+async def test_dashboard_columns_every_priced_row_carries_dollars_model_harness_and_basis(
+    app, bind_project_workspace, tmp_path
+) -> None:
+    """spend-units FR-12 `dashboard-columns`: turns from all three harnesses and a Copilot
+    worker call each return a dollar figure, model, harness and reported/estimated basis, and
+    the note's cost-per-task-by-model example returns one row per model."""
+    root = tmp_path / "project"
+    root.mkdir()
+    project_id = (await bind_project_workspace(root)).id
+    await _seed_tasks_and_runs(project_id)
+    async with async_session_factory() as db:
+        # the helper seeded Claude (even n, reported) and Codex (odd n, estimated); add Copilot
+        db.add(
+            TurnUsage(
+                id="use-guide-copilot",
+                run_id="run-guide0006",
+                project_id=project_id,
+                agent="Builder",
+                status="measured",
+                runner="copilot",
+                model="gpt-5-mini",
+                total_tokens=10,
+                estimated_usd_micros=300_000,
+            )
+        )
+        db.add(
+            WorkerInvocation(
+                id="wrk-guide-copilot",
+                project_id=project_id,
+                kind="checkpoint",
+                prompt_version="v1",
+                cli="copilot",
+                model="gpt-5-mini",
+                outcome="ok",
+                estimated_usd_micros=100_000,
+            )
+        )
+        await db.commit()
+
+    columns_query = """
+select 'turn' as source, runner as harness, model,
+       coalesce(api_equivalent_usd_micros, estimated_usd_micros) as micros,
+       case when api_equivalent_usd_micros is not null then 'reported' else 'estimated' end as basis
+from turn_usage
+where coalesce(api_equivalent_usd_micros, estimated_usd_micros) is not null
+union all
+select 'worker', cli, model, coalesce(cost_usd_micros, estimated_usd_micros),
+       case when cost_usd_micros is not null then 'reported' else 'estimated' end
+from worker_invocations
+where coalesce(cost_usd_micros, estimated_usd_micros) is not null
+"""
+    rows = (await dashboard_query.run_query(project_id, columns_query))["rows"]
+    assert {(r[0], r[1]) for r in rows} == {
+        ("turn", "claude"),
+        ("turn", "codex"),
+        ("turn", "copilot"),
+        ("worker", "copilot"),
+    }
+    assert all(value is not None for row in rows for value in row[1:]), rows
+    assert {r[4] for r in rows} == {"reported", "estimated"}
+
+    entry = vault.read_entry(
+        root, vault.default_private_location(project_id), data_notes.NOTE_ID, 0
+    )
+    bar = next(sql for kind, sql in _examples(entry["content"]) if kind == "bar")
+    result = await dashboard_query.run_query(project_id, bar)
+    assert sorted(r[0] for r in result["rows"]) == [
+        "claude-opus-5-5",
+        "gpt-5-mini",
+        "gpt-5.1-codex",
+    ]

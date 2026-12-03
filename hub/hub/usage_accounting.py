@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import case, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from . import pricing
+from . import spend as spend_module
 from .db.models import Agent, Project, Run, TurnUsage, WorkerInvocation
 from .runner_events import AccountingSample
 from .utils import short_id
@@ -48,6 +50,25 @@ async def record_turn_usage(
         return existing
 
     measured = sample is not None and sample.total_tokens is not None
+    # spend-units D1: priced once, here, and never again (FR-6). Tokens price only a measured
+    # turn, as only a measured turn stores them; credits price whatever charge was kept.
+    priced = (
+        pricing.estimate(
+            runner,
+            sample.model,
+            input_tokens=sample.input_tokens if measured else None,
+            cached_input_tokens=sample.cache_read_tokens if measured else None,
+            output_tokens=sample.output_tokens if measured else None,
+            ai_nano_aiu=sample.ai_nano_aiu,
+        )
+        if sample is not None
+        else None
+    )
+    billing = (
+        pricing.claude_billing(runner, sample.api_key_source, sample.allowance)
+        if sample is not None
+        else pricing.claude_billing(runner, None, None)
+    )
     row = TurnUsage(
         id=f"usage-{short_id()}",
         run_id=run_id,
@@ -77,6 +98,9 @@ async def record_turn_usage(
         ),
         session_totals=sample.session_totals if sample is not None else None,
         estimated_input_tokens=None if measured else estimated_input_tokens,
+        estimated_usd_micros=priced.usd_micros if priced is not None else None,
+        price_ref=priced.price_ref if priced is not None else None,
+        billing=billing,
     )
     db.add(row)
     await db.flush()
@@ -414,9 +438,17 @@ def _aggregate_columns() -> tuple[Any, ...]:
             "estimated_input_tokens"
         ),
         func.sum(TurnUsage.api_equivalent_usd_micros).label("api_equivalent_usd_micros"),
-        func.sum(case((TurnUsage.api_equivalent_usd_micros.is_(None), 1), else_=0)).label(
-            "unpriced_turns"
-        ),
+        # A turn with neither a reported nor an estimated figure (spend-units FR-5).
+        func.sum(
+            case(
+                (
+                    TurnUsage.api_equivalent_usd_micros.is_(None)
+                    & TurnUsage.estimated_usd_micros.is_(None),
+                    1,
+                ),
+                else_=0,
+            )
+        ).label("unpriced_turns"),
         func.sum(TurnUsage.ai_nano_aiu).label("ai_nano_aiu"),
         func.sum(TurnUsage.premium_requests).label("premium_requests"),
     )
@@ -623,6 +655,24 @@ async def accounting_snapshot(
             key=lambda line: line["kind"],
         )
 
+    # The `spend` object beside each figure (spend-units D4): by agent, by worker kind, and the
+    # project's as their sum, so `project` = agents + workers holds for it as for the others.
+    agent_spend = await _turn_spends(db, project_id)
+    worker_spend = await _worker_spends(db, project_id)
+    project_spend = spend_module.Spend()
+    for tally in (*agent_spend.values(), *worker_spend.values()):
+        project_spend.merge(tally)
+    project_summary["spend"] = project_spend.view()
+    for line in agents:
+        line["spend"] = agent_spend.get(line["agent"], spend_module.Spend()).view()
+    mender_spend = spend_module.Spend()
+    for name in mender_names:
+        if name in agent_spend:
+            mender_spend.merge(agent_spend[name])
+    for line in workers:
+        tally = mender_spend if line["kind"] == MENDER_KIND else worker_spend.get(line["kind"])
+        line["spend"] = (tally or spend_module.Spend()).view()
+
     recent_result = await db.execute(
         select(TurnUsage)
         .where(TurnUsage.project_id == project_id)
@@ -650,6 +700,9 @@ async def accounting_snapshot(
             "observed_at": row.observed_at.isoformat(),
             "ai_nano_aiu": row.ai_nano_aiu,
             "premium_requests": row.premium_requests,
+            "estimated_usd_micros": row.estimated_usd_micros,
+            "billing": row.billing,
+            "spend": spend_module.of_usages([row]),
         }
         for row in recent_rows
     ]
@@ -703,6 +756,35 @@ async def accounting_snapshot(
     }
 
 
+async def _turn_spends(
+    db: AsyncSession, project_id: str, *where: Any
+) -> Dict[str, "spend_module.Spend"]:
+    """`{agent: Spend}` over the project's turns (narrowed by *where*)."""
+    result: Dict[str, spend_module.Spend] = {}
+    for row in await db.execute(
+        select(TurnUsage.agent.label("owner"), *spend_module.grouped_columns(TurnUsage))
+        .where(TurnUsage.project_id == project_id, *where)
+        .group_by(TurnUsage.agent, TurnUsage.runner)
+    ):
+        result.setdefault(row.owner, spend_module.Spend()).add_group(row)
+    return result
+
+
+async def _worker_spends(db: AsyncSession, project_id: str) -> Dict[str, "spend_module.Spend"]:
+    """`{worker kind: Spend}` over the project's worker calls."""
+    result: Dict[str, spend_module.Spend] = {}
+    for row in await db.execute(
+        select(
+            WorkerInvocation.kind.label("owner"),
+            *spend_module.grouped_columns(WorkerInvocation),
+        )
+        .where(WorkerInvocation.project_id == project_id)
+        .group_by(WorkerInvocation.kind, WorkerInvocation.cli)
+    ):
+        result.setdefault(row.owner, spend_module.Spend()).add_group(row)
+    return result
+
+
 async def conversation_usage(
     db: AsyncSession, project_id: str, conversation_id: str
 ) -> Dict[str, Any]:
@@ -718,7 +800,18 @@ async def conversation_usage(
         .join(Run, Run.id == TurnUsage.run_id)
         .where(TurnUsage.project_id == project_id, Run.conversation_id == conversation_id)
     )
-    return _summary_from_row(result.one())
+    summary = _summary_from_row(result.one())
+    tally = spend_module.Spend()
+    for row in await db.execute(
+        select(*spend_module.grouped_columns(TurnUsage))
+        .select_from(TurnUsage)
+        .join(Run, Run.id == TurnUsage.run_id)
+        .where(TurnUsage.project_id == project_id, Run.conversation_id == conversation_id)
+        .group_by(TurnUsage.runner)
+    ):
+        tally.add_group(row)
+    summary["spend"] = tally.view()
+    return summary
 
 
 async def project_budget_state(db: AsyncSession, project_id: str) -> Dict[str, Any]:
