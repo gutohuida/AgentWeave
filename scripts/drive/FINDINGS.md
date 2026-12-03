@@ -42273,3 +42273,47 @@ The timed sync retries a push only when its landing reads `unreachable`, `creden
 **Tier:** 0
 
 `_FAILING_BUCKETS = {"fail", "cancel"}` (`hub/hub/pull_requests.py:125-126`) reads every cancelled check as a failure of the work. A check that GitHub cancelled before any step ran, because no runner acquired it, says nothing about the commit. The seam: a cancelled check with no steps, or one whose annotation says it was not acquired by a runner, is the host's outage. It should be re-run, or shown as a CI error, rather than sending the task back. Test: `judge` or `read_ci` given a cancelled check with zero steps answers an error or pending, not `failed`, and `_apply_ci` sends nothing back.
+
+## F1223 — Agents' hand-made checkouts delete main's `hub/ui/node_modules/.bin` through a junction, and the hub-ui check fails with "'eslint' is not recognized"
+
+**Status:** fixed 2026-12-03 for Claude agents in this repo: `.claude/hooks/worktree-remove-guard.py` refuses `git worktree remove` in Bash/PowerShell and points to `scripts/remove_worktree.py`, which unlinks links first (tests/test_worktree_remove_guard.py). Main's `node_modules` was restored with `npm install --no-save`. Codex and Copilot agents do not load Claude hooks and are not covered.
+**Source:** found by driving, 2026-12-03: SSEHS-6 (task-b0c48e99c203), check run chk-05a0c97ae7d2 on `:8000`. Since 2026-11-12 the same `hub-ui` failure appears in about 80 task check runs and 9 main check runs (`task_check_runs` / `main_check_runs` results, read with `mode=ro`), in bursts on 11-12, 11-13, 11-14→11-16, 11-20, 11-28 and 12-02.
+**Theme:** Worktrees / environment
+**Ready:** yes
+**Tier:** 1
+
+The Hub's own removals are safe: `remove_worktree` and `_remove_checkout` call `remove_links_in` first (F1038). The damage comes from checkouts agents make by hand, usually a reviewer's baseline or probe. The agent runs `git worktree add`, junctions `hub/ui/node_modules` in (by hand, or through `worktrees.ensure_review_checkout`), and then runs `git worktree remove --force`. Git 2.49.0.windows.1 deletes through the junction (reproduced 2026-12-03 in a throwaway repo: the target was emptied). The "unlink it first" step agents write is `cmd //c rmdir "…"` from Git Bash. Git Bash mangles the path ("Invalid switch"), and the error goes to `2>/dev/null`, so the junction stays.
+
+Why it is always eslint: the delete walks entries in sorted order and stops at the first file it cannot delete. That file is `@esbuild/win32-x64/esbuild.exe`, held open by any running vite or vitest. So `.bin`, `.package-lock.json` and the `@a…`–`@c…` scopes go, and everything from `@esbuild` on survives. `npm run lint` is the first check that needs `.bin`.
+
+The 2026-12-02 instance: AFCOS-4's reviewer (QA run-06fe1ff53a56) created `.agentweave/reviews/QAprobe.run-qaafcos4foreign` at 21:17:50 with `ensure_review_checkout`, which links `node_modules`. At 21:18:14 it ran `git worktree remove --force` on it, and git answered "failed to delete … Invalid argument". At 21:18:42, SSEHS-6's reviewer found eslint missing. At 21:16 the same reviewer had also run `thread_cleanup.sweep_project` from main's unpatched `hub/` against a trial DB copy. That removed three *live* review checkouts on `:8000`, SSEHS-6's among them.
+
+Test: an agent-facing way to remove a checkout leaves a junction's target intact. Only the Hub's removals are covered today (test_worktree_removal_links).
+
+## F1224 — A PR whose only failure is also failing on master waits as a draft, and nothing asks anyone to fix master
+
+**Status:** open (master's own failure fixed on thread/Architect/conv-f562a0049c9e: `usageWindows.ts` parses `resets_at` through `hubDate`)
+**Source:** found by driving, 2026-12-03: build-5b6c42ed1662 (AFCOS), PR #29 at 9e0b5e0. Its `ui-test` failed in run 46973061593 on `hubTime.test.ts > leaves no raw new Date(value)…`, naming `components/accounting/usageWindows.ts`. Master's tip 34bb4e6 ("Auto-snapshot: Architect's turn", the SSEHS spec mock, pushed straight to master) fails it the same way: CI run 46941260196, and the Hub's own main check at 18:31:53. So `read_ci` answered `failing_on_main` (`hub/hub/pull_requests.py:306`), `_apply_ci` sent nothing back (FR-11, as designed), and the PR stayed a draft. Every PR opened after it carries the same red check.
+**Theme:** PR landing / CI
+**Ready:** yes
+**Tier:** 1
+
+FR-11 is right to spare the task. The gap is that `failing_on_main` has no owner. The build view shows the check as failing on main too, but no task, notice or message asks anybody to fix master. Nothing retries the PR's CI once master is green either: `_ci_plan` polls only while the state is `pending`. The operator read it as "the Hub did not correct itself as it normally does". Seam: when a build's CI reads `failing_on_main`, the operator (or the build's lead) is told which master commit broke which check. Once master's latest commit passes that check, the PR is brought up to date with master and its CI read again.
+
+## F1225 — A change to master's `.claude/settings.json` held every review of an older branch, and Allow could not stick
+
+**Status:** fixed 2026-12-03 on thread/Architect/conv-f562a0049c9e (not yet on `:8000`, which needs a merge and a restart). The SSEHS-7 reviews were unblocked the same day by merging master into its branch (3f8c42a).
+**Source:** found by driving, 2026-12-03. PR #30 added a hook to `.claude/settings.json`. Every QA review of SSEHS-7, a branch cut before that, was then held with "The runner configuration … changed since its last turn: .claude/settings.json (changed)". Nine `RunnerConfiguration` requests were pending across three conversations within four minutes.
+**Theme:** Runner configuration guard (F737)
+**Ready:** n/a
+**Tier:** 0
+
+There were two defects in `runner_config_guard.hold_if_changed`:
+- A fresh checkout was compared with the project directory alone. A branch cut before main's config moved carries main's *older* file, which reads as "brought".
+- An answer was keyed by the workspace path. A review checkout is new for every run, so Allow could never apply to the next attempt: it opened a new checkout and a new question, for ever.
+
+The fix has two parts:
+- A path that differs from the project directory is excused when the checkout holds it exactly as at its merge-base with the project directory's HEAD. Git does the comparison, so autocrlf is not a difference. An untracked or ignored file is never excused.
+- An Allow applies to the content digest in every checkout of the project. A refusal in a checkout still outranks it.
+
+Trade-off: a branch cut before main *removed* something from its config runs with the older version unasked, because that version was main's once. Tests are in `test_a_changed_runner_configuration_holds_the_next_turn.py`. Two of them fail before the fix; three guard tests confirm that a changed or untracked file is still asked about.

@@ -31,9 +31,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,9 +42,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import runner_config
 from .db.models import InboundQueueEntry, PermissionRequest, WorkspaceFingerprint
 from .sse import sse_manager
+from .subprocess_windows import no_console_kwargs
 from .utils import short_id
 
 logger = logging.getLogger(__name__)
+
+_GIT_TIMEOUT_SECONDS = 30
 
 #: The `tool_name` of the operator's question. Not a tool any runner has, so no run's own
 #: permission flow can collide with it.
@@ -94,6 +98,55 @@ async def _requests_for(
         .execution_options(populate_existing=True)
     )
     return [row for row in rows.scalars() if (row.tool_input or {}).get("workspace_key") == key]
+
+
+async def _allowed_in_project(session: AsyncSession, project_id: str, digest: str) -> bool:
+    """Whether the operator allowed exactly this content in any workspace of the project."""
+    rows = await session.execute(
+        select(PermissionRequest).where(
+            PermissionRequest.project_id == project_id,
+            PermissionRequest.tool_name == RUNNER_CONFIG_TOOL,
+            PermissionRequest.status == "allowed",
+        )
+    )
+    return any((row.tool_input or {}).get("digest") == digest for row in rows.scalars())
+
+
+def _git_out(cwd: str, *args: str) -> Optional[str]:
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=_GIT_TIMEOUT_SECONDS,
+            **no_console_kwargs(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def _unchanged_since_base(checkout: str, project_root: str, paths: Sequence[str]) -> Set[str]:
+    """Of *paths* (fingerprint keys), those the checkout holds exactly as at its merge-base with
+    the project directory's HEAD: files its branch never touched. Git compares, so a line-ending
+    conversion on checkout is not a difference; a file git does not track there (untracked or
+    ignored) is never unchanged. Anything git cannot answer leaves every path asked about."""
+    root_head = (_git_out(project_root, "rev-parse", "HEAD") or "").strip()
+    if not root_head:
+        return set()
+    base = (_git_out(checkout, "merge-base", "HEAD", root_head) or "").strip()
+    if not base:
+        return set()
+    specs = [f":(literal,icase){path}" for path in paths]
+    changed = _git_out(checkout, "diff", "--name-only", "--no-renames", base, "--", *specs)
+    untracked = _git_out(checkout, "ls-files", "--others", "--", *specs)
+    if changed is None or untracked is None:
+        return set()
+    touched = {
+        runner_config.key_of(name) for name in (changed + untracked).splitlines() if name.strip()
+    }
+    return {path for path in paths if path not in touched}
 
 
 async def _newer_operator_input(
@@ -185,6 +238,14 @@ async def hold_if_changed(
                 else await asyncio.to_thread(runner_config.fingerprint, project_root)
             )
         brought = {path: value for path, value in current.items() if reference.get(path) != value}
+        if brought:
+            # F1225: a branch cut before main's config moved carries main's *older* files. Those
+            # are not the branch's: only what differs from its merge-base with the project
+            # directory was brought by it.
+            unchanged = await asyncio.to_thread(
+                _unchanged_since_base, workspace_dir, project_root, sorted(brought)
+            )
+            brought = {path: value for path, value in brought.items() if path not in unchanged}
         if not brought:
             _stage_record(
                 session,
@@ -210,7 +271,13 @@ async def hold_if_changed(
 
     requests = await _requests_for(session, project_id, key)
     same = next((r for r in requests if (r.tool_input or {}).get("digest") == digest), None)
-    if same is not None and same.status == "allowed":
+    # F1225: an Allow is for the content, so it holds in every checkout of the project with exactly
+    # these files -- a review checkout is new for every run, and an answer keyed by its path alone
+    # was asked again on the next attempt for ever. A refusal in this checkout still stands.
+    if (same is not None and same.status == "allowed") or (
+        (same is None or same.status != "denied")
+        and await _allowed_in_project(session, project_id, digest)
+    ):
         _stage_record(
             session,
             row,

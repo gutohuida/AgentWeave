@@ -790,3 +790,36 @@ def test_0184_adds_own_worktree_false_for_every_conversation_and_round_trips(tmp
     with sqlite3.connect(db_file) as conn:
         assert "own_worktree" not in _columns(conn, "conversations")
         assert conn.execute(f"SELECT {', '.join(names)} FROM conversations").fetchall() == before
+
+
+@pytest.mark.asyncio
+async def test_the_cleanup_reaps_only_review_checkouts_of_its_own_ended_runs(
+    app, bind_project_workspace, tmp_path
+):
+    """AFCOS-4: a review checkout whose run this database never recorded belongs to another Hub
+    sharing the repository, and may be live; only one whose recorded run has ended is removed."""
+    from hub.db.models import Run
+
+    repo = _init_repo(tmp_path / "repo")
+    await bind_project_workspace(repo)
+    sha = _rev(repo, "main")
+    ensure = _REAL_ENSURE_REVIEW_CHECKOUT
+    ended = ensure(repo, "critic", sha, run_id="run-aaaaaaaaaaa1")
+    running = ensure(repo, "critic", sha, run_id="run-aaaaaaaaaaa2")
+    foreign = ensure(repo, "critic", sha, run_id="run-aaaaaaaaaaa3")
+    async with async_session_factory() as session:
+        session.add(
+            Run(id="run-aaaaaaaaaaa1", project_id="proj-test", agent="critic", status="completed")
+        )
+        session.add(
+            Run(id="run-aaaaaaaaaaa2", project_id="proj-test", agent="critic", status="running")
+        )
+        await session.commit()
+
+    async with async_session_factory() as session:
+        removed = await thread_cleanup.sweep_project(session, "proj-test")
+
+    assert removed["reviews"] == 1
+    assert not ended.exists()
+    assert running.exists()
+    assert foreign.exists()

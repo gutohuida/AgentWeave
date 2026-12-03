@@ -8,7 +8,9 @@ is not on the main branch, the worktree is removed; the branch always stays (D6)
 unmerged work keeps both (`worktrees.release_thread_worktree`).
 
 A review run's own checkout (`worktrees.review_run_path`) is removed when its run ends; one left by a
-Hub that stopped mid-run is removed here once no run with that id is running.
+Hub that stopped mid-run is removed here once this Hub's database records that run as ended. A
+checkout whose run this database never recorded is left alone: it belongs to another Hub sharing the
+repository, and may be in use.
 
 Run from the Hub's maintenance pass (`db_maintenance.run_pass`). Every git step goes through
 `blocking.run_serialized`, with every other worktree change.
@@ -85,15 +87,22 @@ async def sweep_project(session: AsyncSession, project_id: str) -> Dict[str, int
 
     leftovers = await blocking.run(_review_run_checkouts, repo_root)
     if leftovers:
-        running: Set[str] = set(
+        # Only a checkout this Hub's own database recorded a run for, and whose run has ended, is
+        # ours to reap. A run id this database has never seen is another Hub's -- two Hubs on two
+        # databases can share one repository -- and its checkout may be live (AFCOS-4).
+        ended: Set[str] = set(
             (
                 await session.execute(
-                    select(Run.id).where(Run.project_id == project_id, Run.status == "running")
+                    select(Run.id).where(
+                        Run.project_id == project_id,
+                        Run.id.in_([path.name.partition(".")[2] for path in leftovers]),
+                        Run.status != "running",
+                    )
                 )
             ).scalars()
         )
         for path in leftovers:
-            if path.name.partition(".")[2] in running:
+            if path.name.partition(".")[2] not in ended:
                 continue
             try:
                 if await blocking.run_serialized(
