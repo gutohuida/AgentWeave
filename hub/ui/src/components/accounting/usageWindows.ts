@@ -1,4 +1,5 @@
 import { formatDateTime, formatIn } from '@/lib/format'
+import { hubDate } from '@/lib/hubTime'
 
 /** `GET /api/v1/usage-windows` (spec spend-shown-in-each-harness-s-own-unit-with-a-dollar-estimate,
  *  Contract): the newest Claude subscription reading on the Hub, whatever its project. */
@@ -26,7 +27,7 @@ export interface UsageWindowBar {
 }
 
 function barOf(key: UsageWindowBar['key'], label: string, window: UsageWindow, now: Date): UsageWindowBar {
-  const resetsAt = new Date(window.resets_at)
+  const resetsAt = hubDate(window.resets_at)
   const reset = resetsAt.getTime() <= now.getTime()
   const percent = reset ? 0 : Math.max(0, Math.min(100, Math.round(window.utilization * 100)))
   return {
