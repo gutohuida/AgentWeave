@@ -9,6 +9,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ---
+## [2.5.0] - 2026-12-03
+
+The Hub stays fast and bounded as a project's history grows. Pull-request builds land every task
+and say truthfully what landed, and your local main and the remote's stay one main. Copilot can run
+through its SDK with a long context window, a long command no longer ends a Codex or Copilot turn,
+and spend is shown in each harness's own unit with a dollar estimate.
+
+### Added
+
+- **History retention.** **Project settings → History** sets, for traces, test results, agent
+  output and the event log, how many days each stays in the live database and whether older rows
+  are archived or deleted. Defaults: traces and test results 14 days, agent output 90 days (all
+  archived), event log 30 days (deleted). Agents' text output, every test's newest 100 results and
+  everything a checkpoint cites are always kept. The archive is a SQLite file per project, beside
+  the Hub's data unless you choose another folder. The page shows each kind's size and oldest row,
+  and a shorter window shows what it will remove before you confirm it. Deleting a project leaves
+  its archive in place.
+- **Dashboards read archived history.** A dashboard query over traces, test results, agent output
+  or the event log reads the project's live and archived rows as one table, so a saved panel
+  answers the same after its rows are archived.
+- **Main stays in sync with the remote.** With **Keep main in sync with the remote** on (it follows
+  pull request landing until you set it), the Hub fetches the remote's main, brings its commits in
+  and pushes yours, with a lease and never a force-push. A direct landing is checked on the remote's
+  main and pushed before its tasks read landed; a refused push is rebuilt and checked again. When
+  both mains moved, a clean merge is pushed; a conflict changes nothing and the Overview and the
+  build say the two have split, and why.
+- **A pull-request host setting.** **Project settings → Landing → Pull-request host** is *Auto*
+  (pick the host from the remote's address) or *GitHub* (a GitHub Enterprise remote, or one reached
+  through an ssh alias). Every pull-request call goes through that host, which refuses any CLI call
+  outside its allowlist. The Hub still never asks for or stores a host token.
+- **Copilot through its SDK.** A Copilot entry in a profile's pool chooses its transport, **ACP** or
+  **SDK**. An SDK runner uses the Copilot CLI installed on the machine, and its profile has a
+  **Default context window**, **Long** (the default) or **Standard**, that a thread may change
+  before its first turn. The context meter measures against the window the turn really ran with.
+  Changing the transport starts a new Copilot session on the next turn and keeps the thread.
+- **A quiet turn is shown, not killed.** A Codex or Copilot turn with no activity for 60 minutes
+  raises a notice naming the agent and how long it has been quiet. Time spent waiting on you does
+  not count. The notice clears when the turn shows activity or ends, and never stops the run.
+- **Agents follow the code over stale instructions.** Every agent's context opens with a precedence
+  rule: where documentation and code disagree, follow the code and name each inconsistency; what you
+  recorded in the Hub (an approved spec, your messages and answers, project instructions) wins over
+  the code, and the agent raises the conflict with a non-blocking question. Instructions taken from
+  a project's `AGENTS.md` are marked as documentation.
+
+### Changed
+
+- **Spend is shown in each harness's own unit.** Claude in dollars, Copilot in AI credits (from the
+  recorded nano-AIU, no longer a count of premium requests), Codex in total tokens. Copilot and
+  Codex figures carry a dollar estimate in parentheses, marked approximate, fixed when the turn is
+  recorded. A total across harnesses is one approximate dollar figure with each part on hover, and
+  says when it leaves turns unpriced. A build's dollar cap counts the estimates. A Claude figure on
+  a subscription's included allowance is marked approximate. Cost per turn, harness and model is
+  queryable in Dashboards.
+- **A long command does not end a Codex or Copilot turn.** The Hub no longer ends a turn for how
+  long it has run, and no error advises splitting work to fit a time limit.
+- **Pull-request builds land every task without hand repairs.** Every push to the build branch
+  descends from the last one, a landed task stays landed, a merged PR marks every task pushed to it
+  landed, a task with nothing to land counts as done, and a merge-needed send-back names the branch
+  to merge. Opening a build from the side panel asks GitHub about its pull request.
+- **Evidence is recorded only against a commit on its task's branch.**
+- **A half-removed task checkout is recovered** instead of refused; one whose files differ gets a
+  fresh checkout and shows where the old folder was left.
+- **The Hub stays fast as history grows.** Screens read each spec file once and issue the same
+  number of queries however many builds, roadmaps and tasks a project has; the evidence list loads
+  a page at a time; live updates are gathered into at most one request per resource a second; the
+  Running list stops re-reading finished builds; SQLite's page cache is sized for a multi-GB
+  database. Finished conversations the Hub created are archived automatically (readable and
+  unarchivable under **Show archived**).
+
+### Removed
+
+- **The *One commit per build* setting.** A stored value is ignored.
+- **GitHub-named Hub routes and events**: `GET /main/github`, `POST /main/update` and the
+  `main_behind_github` event, replaced by host-neutral ones.
+
+### Fixed
+
+- A CI check name containing a comma, such as `test (ubuntu-latest, 3.11)`, is kept whole, and a
+  listed name that no check carries is named (F1218).
+- The runner-configuration guard no longer holds a review for files unchanged since the
+  merge-base, and an Allow holds for the same content (F1225).
+
+---
 ## [2.4.0] - 2026-11-24
 
 The project UI gets leaner and says more. The top bar drops to six tabs, the Overview opens on a

@@ -78,14 +78,44 @@ send them to your own OpenTelemetry collector. Export is off by default.
 spec's runs' traces opens it showing those runs. In a thread, **Trace of this thread** and **Trace
 of the latest run** open a Trace tab in its side panel.
 
+## History retention
+
+**Project settings → History** decides how long each kind of history stays in the live database,
+in whole days, and what happens to older rows: **archive** or **delete**.
+
+| Kind | Default |
+|---|---|
+| Traces | 14 days, archived |
+| Test results | 14 days, archived |
+| Agent output | 90 days, archived |
+| Event log | 30 days, deleted |
+
+- **Some history is always kept.** Agents' text output, each test's newest 100 results (so its
+  flake rate does not change), and everything a checkpoint cites.
+- **The archive is a SQLite file per project**, beside the Hub's data unless you choose another
+  folder. A row leaves the live database only once the archive holds an identical copy; while the
+  archive cannot be written, nothing of that kind is removed and the page says why.
+- **Dashboards read both.** A dashboard query over these four tables reads live and archived rows
+  as one, so a saved panel answers the same after its rows move.
+- The page shows each kind's row count, size and oldest row. Before a shorter window is saved, it
+  shows how much the next pass will remove and asks you to confirm.
+- Deleting a project leaves its archive in place; the confirmation names its path.
+
 ## Usage, honestly
 
 - Every run records its usage as **measured** (from what the provider reported) or
   **unavailable**. Unavailable is never shown as zero.
-- Money is never computed from a price list. A cost the runner reports is labelled an
-  *API-equivalent estimate*.
-- Copilot **AI credits** and premium requests are kept in Copilot's own units, never converted to
-  money.
+- Spend leads with each harness's own unit: **dollars** for Claude, **AI credits** for Copilot,
+  **total tokens** (cached input included) for Codex. Hover a Codex figure for its fresh input,
+  cached input, output and reasoning tokens.
+- A Copilot or Codex figure carries a dollar estimate after it, marked approximate, for example
+  *340 AI credits (≈ $3.40)*. Copilot is priced at $0.01 a credit; Codex at its model's input,
+  cached-input and output prices. The estimate is fixed when the turn is recorded. A Codex turn
+  with no token breakdown, or on a model with no price, has no estimate and counts as unpriced.
+- A Claude figure is a bill when the turn ran on an API key or paid extra usage, and is marked
+  approximate when it ran on a subscription's included allowance or the Hub cannot tell.
+- A total across harnesses is one approximate dollar figure, with each harness's part on hover,
+  and says when it leaves turns unpriced. A build's dollar cap counts the estimates.
 - The Hub's own background model calls (titles, checkpoints, vault work) are counted, and shown
   as *by the Hub*.
 

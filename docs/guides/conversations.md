@@ -225,3 +225,10 @@ run works in the task's own worktree. **Work on something else** releases the bi
 
 **Archive conversation** in the **More** menu (with **Undo**) moves a thread out of the sidebar. It
 stays readable under **Show archived**. Nothing in AgentWeave's history is deleted by archiving.
+
+Threads the Hub started itself (for flows, builds, reviews and the mender) are archived on their
+own once finished: a task's thread when the task is approved or rejected, any other after 7 days
+with no run and no input. They stay under **Show archived** and can be unarchived.
+
+How long traces, test results, agent output and the event log stay in the live database is set
+under **Project settings → History**; see [Traceability](traceability.md#history-retention).

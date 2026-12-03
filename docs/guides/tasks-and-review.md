@@ -198,20 +198,44 @@ reproduces there**:
 ### Pull request landing
 
 With **Project settings → Landing → Land builds as pull requests** on, a build can put its approved
-work on one GitHub pull request instead of merging into main. It is off until you turn it on, because
-pushing publishes the work, and it needs a GitHub remote and a logged-in GitHub CLI (`gh`): the Hub
-uses no token of its own. The Build dialog then offers *A pull request* under *Lands on*.
+work on one pull request instead of merging into main. It is off until you turn it on, because
+pushing publishes the work, and it needs a remote on a supported host and that host's CLI, signed
+in (for GitHub, `gh`): the Hub never asks for or stores a token of its own. The Build dialog then
+offers *A pull request* under *Lands on*.
 
 The first push opens a draft pull request against your main branch. Each approved task is merged
-onto the build branch and pushed once the landing checks pass. The pull request is marked ready when
-every task is pushed, and returned to draft if one is sent back. The Hub never merges the pull
-request, approves it or changes its base: you merge it on GitHub. Two more settings sit beside it:
+onto the build branch and pushed once the landing checks pass; every push descends from the one
+before it. The pull request is marked ready when every task is pushed, and returned to draft if one
+is sent back. A send-back for a conflict names the branch to merge. The Hub never merges the pull
+request, approves it or changes its base: you merge it on the host. Once it merges, every task
+pushed to it reads landed, and a landed task is never landed again. More settings sit beside it:
 
-- **One commit per build** puts the whole build in a single commit instead of one per task.
+- **Pull-request host**: *Auto* picks the host from the remote's address; *GitHub* treats the
+  remote as GitHub whatever its address, for a GitHub Enterprise or a remote reached by an ssh
+  alias. It cannot change while a pull-request build is open.
+- **Keep main in sync with the remote** (below).
 - **The PR's CI is the full check** pushes without running the landing checks here, and lets the
   checks that count on GitHub decide whether the pull request is ready or the latest task goes back.
   Those are the checks GitHub marks required on the base branch, else the names you list under
-  *CI check names*.
+  *CI check names* (a name such as `test (ubuntu-latest, 3.11)` is kept whole).
+
+### Main stays in sync with the remote
+
+With **Keep main in sync with the remote** on (it follows pull request landing until you set it),
+the Hub keeps your local main and the remote's main one main:
+
+- A direct landing is merged and checked on the remote's main as fetched, then pushed with a lease;
+  its tasks read landed only after the push succeeds. If the remote moved meanwhile, the batch is
+  built and checked again. If the push fails for another reason, the tasks stay approved and the
+  Hub retries.
+- Local commits the remote lacks are pushed, and remote commits (a merged pull request, a push from
+  elsewhere) are brought in, before the next task or build starts and within 5 minutes otherwise.
+  When both moved, a clean merge is pushed; a conflict changes neither, and the Overview and each
+  running build say the two have split, how far, and why.
+- It never force-pushes, and never changes a checkout of main that has uncommitted changes.
+- A remote whose main refuses direct pushes refuses a build that lands directly, with that reason.
+
+A project with no remote, or with the sync off, lands on the local main as before.
 
 ## Review
 
@@ -231,7 +255,8 @@ evidence for. A task cannot enter review while it is still assigned to its autho
 
 **Moving a task to *approved* merges its work into your main branch, locally, in the same
 operation.** What merges is the commits named by its accepted evidence (or, if no evidence governs
-the task, the tip of its branch). Nothing is pushed, and no remote or credential is involved.
+the task, the tip of its branch). Nothing is pushed, and no remote or credential is involved,
+unless you turned on [main sync](#main-stays-in-sync-with-the-remote).
 
 Before you approve, the task dialog tells you exactly what will happen: *"Approving writes to your
 repository: it merges 747084d from agentweave/task/… into main"*, or why it will not.
