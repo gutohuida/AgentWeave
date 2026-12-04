@@ -12,10 +12,12 @@ one-shot calls run in `<root>/<project id>/_worker/`, each with `config/`, `data
 live in `data/`, so a conversation resumes in the same home on its next turn.
 
 **The Hub's config is the posture (D4).** `config/opencode/opencode.json` is rewritten at every
-launch: every permission `ask` (the worker's: every one `deny`, and no MCP), compaction automatic
-at OpenCode's defaults, the Hub's MCP server as `mcp.agentweave`, and each Hub-set provider as
-`provider.<id>` with its key read from `{env:<variable>}` (recorded: OpenCode sends that
-variable's value, and no file holds it). Anything else in that directory is removed first: it is
+launch: every permission `ask` (the worker's: every one `deny`), compaction automatic at
+OpenCode's defaults, the agent's stable context as an `instructions` file (recorded: it reaches the
+model), and each Hub-set provider as `provider.<id>` with its key read from `{env:<variable>}`
+(recorded: OpenCode sends that variable's value, and no file holds it). The Hub's MCP server is
+not in it: over ACP, OpenCode starts the servers `session/new` names and not its config's `mcp`
+entry (recorded by `acp-transport`, `acp-mcp.jsonl`), so `opencode_acp` names it there. Anything else in that directory is removed first: it is
 a config layer OpenCode loads plugins, agents and commands from. The same settings also travel in
 `OPENCODE_CONFIG_CONTENT`, OpenCode's last config layer, so a repository's honoured config cannot
 override them (recorded). OpenCode drops a key it does not know without an error, so the keys are
@@ -61,10 +63,6 @@ MIN_VERSION_TEXT = "2.4.4"
 OPENCODE_BINARY = "opencode"
 #: The name the Hub's MCP server is registered under, as for Claude and Copilot.
 HUB_MCP_SERVER_NAME = "agentweave"
-#: `(agents.MAX_WAITING_SECONDS + 60) * 1000`, as `copilot_home.COPILOT_MCP_TIMEOUT_MS`: OpenCode
-#: reads it as the server's startup, catalog and execution timeouts (recorded), and a shorter one
-#: would cut every `ask_user` short.
-OPENCODE_MCP_TIMEOUT_MS = 660_000
 
 REPO_CONFIG_IGNORED = "ignored"
 REPO_CONFIG_HONOURED = "honoured"
@@ -75,6 +73,10 @@ VIA_OPENCODE = "opencode"
 VIA_AGENTWEAVE = "agentweave"
 
 CONFIG_NAME = "opencode.json"
+#: Where an agent's stable context lives in its home, outside the config directory every launch
+#: empties.
+INSTRUCTIONS_DIR = "instructions"
+INSTRUCTIONS_NAME = "agentweave.md"
 _XDG = (
     ("config", "XDG_CONFIG_HOME"),
     ("data", "XDG_DATA_HOME"),
@@ -206,8 +208,8 @@ def launch_providers(project_providers: Any, provider_config: Any = None) -> Lis
 def render_config(
     *,
     worker: bool,
-    mcp_command: Optional[Sequence[str]] = None,
     providers: Sequence[HubProvider] = (),
+    instructions: Sequence[str] = (),
 ) -> Dict[str, Any]:
     """The settings every OpenCode the Hub starts runs under, written to the home's
     `opencode.json` and passed as `OPENCODE_CONFIG_CONTENT`. Nothing from the user's own config."""
@@ -221,15 +223,8 @@ def render_config(
         "autoupdate": False,
         "share": "disabled",
     }
-    if not worker and mcp_command:
-        config["mcp"] = {
-            HUB_MCP_SERVER_NAME: {
-                "type": "local",
-                "command": [str(part) for part in mcp_command],
-                "enabled": True,
-                "timeout": OPENCODE_MCP_TIMEOUT_MS,
-            }
-        }
+    if not worker and instructions:
+        config["instructions"] = [str(path) for path in instructions]
     if providers:
         config["provider"] = {
             p.provider: {"options": {"apiKey": "{env:" + p.api_key_var + "}"}} for p in providers
@@ -657,14 +652,21 @@ def prepare_agent_launch(
     agent: str,
     *,
     base_env: Mapping[str, str],
-    mcp_command: Optional[Sequence[str]],
+    stable_context: Optional[str] = None,
     repo_config: str = REPO_CONFIG_IGNORED,
     providers: Sequence[HubProvider] = (),
 ) -> PreparedLaunch:
-    """Make the agent's home ready for one turn: its config rewritten (D4), the user's sign-ins
-    copied in (D6), and the environment its `opencode acp` runs with."""
+    """Make the agent's home ready for one turn: its config rewritten (D4), its stable context
+    (charter and briefing) written as the config's `instructions` file, the user's sign-ins copied
+    in (D6), and the environment its `opencode acp` runs with."""
     home = ensure_home(agent_home_path(project_id, agent))
-    config = render_config(worker=False, mcp_command=mcp_command, providers=providers)
+    instructions: List[str] = []
+    if stable_context:
+        target = home.path / INSTRUCTIONS_DIR / INSTRUCTIONS_NAME
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        target.write_text(stable_context, encoding="utf-8")
+        instructions.append(str(target))
+    config = render_config(worker=False, providers=providers, instructions=instructions)
     removed = write_config(home, config)
     copy_sign_ins(home)
     env = run_env(base_env, home, config=config, repo_config=repo_config, providers=providers)

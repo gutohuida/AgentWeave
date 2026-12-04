@@ -4,7 +4,7 @@ FR-1: an OpenCode runner is created and edited through the runner routes, with a
 catalog or a Hub-set provider (`provider_config` `{type: "opencode", provider, api_key_var}`), and
 is usable as a profile's runner and pool entry. FR-6: flags that would set the model or widen the
 posture are refused, naming the flag. FR-13: the project's `opencode_repo_config` setting,
-`ignored` by default. Until the change's adapter lands, the runner reads not runnable, saying why.
+`ignored` by default. With the change's adapter registered, an installed runner is runnable.
 """
 
 from __future__ import annotations
@@ -260,21 +260,21 @@ async def test_an_opencode_runner_is_a_profiles_runner_and_pool_entry(app, auth_
 
 
 @pytest.mark.asyncio
-async def test_until_its_turns_are_built_an_opencode_runner_is_not_runnable(
+async def test_with_its_adapter_registered_an_opencode_runner_is_runnable(
     app, auth_headers, monkeypatch
 ):
     import hub.opencode_home as opencode_home
 
-    # Installed at a version the Hub drives, on a free model: only the missing adapter remains.
+    # Installed at a version the Hub drives, on a free model, and `OpenCodeAdapter` registered
+    # (`acp-transport`): nothing stands between the runner and a turn.
     monkeypatch.setattr(
         opencode_home, "install_verdict", lambda: {"state": "ready", "version": "2.4.4"}
     )
     runner = (await _create(app, auth_headers, model=FREE)).json()
     verdicts = (await app.get(f"{RUNNERS}/launchability", headers=auth_headers)).json()
     verdict = verdicts["runners"][runner["id"]]
-    assert (verdict["runner"], verdict["runnable"]) == ("opencode", False)
-    assert "cannot launch OpenCode runs yet" in verdict["reason"]
-    # A stored widening flag is reported before that, naming the flag.
+    assert (verdict["runner"], verdict["runnable"]) == ("opencode", True), verdict
+    # A stored widening flag still makes it not runnable, naming the flag.
     flagged = probe_agent("x", {"runner": "opencode", "flags": ["--auto"]})
     assert "--auto" in flagged["reason"]
 

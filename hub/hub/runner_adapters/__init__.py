@@ -19,11 +19,13 @@ from .base import AccessAxes, LaunchRequest, RunnerAdapter
 from .claude import ClaudeAdapter
 from .codex import CodexAdapter
 from .copilot import CopilotAdapter
+from .opencode import OpenCodeAdapter
 
 ADAPTERS: Mapping[str, RunnerAdapter] = {
     "claude": ClaudeAdapter(),
     "codex": CodexAdapter(),
     "copilot": CopilotAdapter(),
+    "opencode": OpenCodeAdapter(),
 }
 
 

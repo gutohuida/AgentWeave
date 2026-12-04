@@ -47,19 +47,8 @@ def _ck_runners_cli_clis() -> tuple:
 # --- (a) tuple(ADAPTERS) == RUNNER_CLIS == tuple(CATALOG) == the constraint's own CLIs --------
 
 
-#: Runner CLIs the registries admit before their adapter lands: `opencode` (migration 0204), whose
-#: `OpenCodeAdapter` is `opencode-is-a-fourth-runner`'s `acp-transport` task. That task empties
-#: this, and `launchability._RUNNERS_AWAITING_ADAPTER` with it.
-_AWAITING_ADAPTER = ("opencode",)
-
-
 def test_adapters_matches_registries_in_order():
-    from hub.launchability import _RUNNERS_AWAITING_ADAPTER
-
-    assert set(_AWAITING_ADAPTER) == set(_RUNNERS_AWAITING_ADAPTER)
-    assert not set(_AWAITING_ADAPTER) & set(ADAPTERS)
-    adapted = tuple(cli for cli in RUNNER_CLIS if cli not in _AWAITING_ADAPTER)
-    assert tuple(ADAPTERS) == adapted
+    assert tuple(ADAPTERS) == RUNNER_CLIS
     assert tuple(CATALOG) == RUNNER_CLIS
     assert _ck_runners_cli_clis() == RUNNER_CLIS
 
@@ -72,7 +61,7 @@ def test_catalog_provider_equals_name(cli):
 
 # `compaction_percent` has no base default (design D9); every `ADAPTERS` entry must declare it,
 # or `getattr` below raises `AttributeError` instead of returning the sentinel.
-_EXPECTED_COMPACTION_PERCENT = {"claude": 95, "codex": 95, "copilot": 80}
+_EXPECTED_COMPACTION_PERCENT = {"claude": 95, "codex": 95, "copilot": 80, "opencode": 95}
 
 
 @pytest.mark.parametrize("cli", list(ADAPTERS))
