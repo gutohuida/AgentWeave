@@ -15,6 +15,8 @@ Steps (each prints PASS/FAIL; the exit code is the number of FAILs):
   5 follow-up in the same conversation: same session_id resumed
   6 title generated on an OpenCode runner; turn_usage carries tokens, nothing is $0
   7 ~/.config/opencode and the user's credential files hash the same before and after
+Baseline: run from a checkout before OpenCode support (RUNNER_CLIS without "opencode", e.g.
+32057d9), every check is reached and fails at its own assertion (exit 20).
 `refuse` re-runs a turn, refuses its first card, and asserts the run is not `cancelled` and the
 agent finished in the same run (the refusal is reported to it, not the end of its turn).
 """
