@@ -15,6 +15,7 @@ import { LEANER_TABS } from './leanerMock'
 import { NOTICE_LEVELS } from './specBanner'
 import { SPEC_MOCK_STATES, setSpecMockControls, useSpecMockControls } from './specMock'
 import { setTasksMockControls, useTasksMockControls } from './tasksMock'
+import { useOpenProposalCount } from './settingsProposalsMock'
 
 /** The tabs the mock's top bar lists: the app's own, with Profiles after Tasks (operator, 2026-11-21).
  *  Profiles is not in the app's PROJECT_TABS until the page is wired in. */
@@ -46,6 +47,7 @@ function parseHash(): MockRoute {
   if (kind === 'spec-home') return { kind: 'spec-home' }
   if (kind === 'spec-thread-ui') return { kind: 'spec-thread-ui' }
   if (kind === 'pre-mortem') return { kind: 'pre-mortem' }
+  if (kind === 'settings-proposals') return { kind: 'settings-proposals' }
   if (kind === 'spec-process') return { kind: 'spec-process', view: a === 'page' ? 'page' : 'panel' }
   if (kind === 'first-run-polish') return { kind: 'first-run-polish' }
   if (kind === 'task-stages') return { kind: 'task-stages' }
@@ -89,6 +91,8 @@ function toHash(route: MockRoute): string {
       return 'spec-thread-ui'
     case 'pre-mortem':
       return 'pre-mortem'
+    case 'settings-proposals':
+      return 'settings-proposals'
     case 'spec-process':
       return `spec-process/${route.view}`
     case 'first-run-polish':
@@ -150,6 +154,8 @@ export function MockApp() {
   const Screen = screenFor(route)
   const fill = route.kind === 'tab' && (route.tab === 'tasks' || route.tab === 'spec' || route.tab === 'vault')
   const awaitingReview = tasks.filter((t) => t.status === 'under_review' || t.status === 'completed').length
+  // The Overview badge counts open settings proposals (FR-16), from the store the proposal screens act on.
+  const openProposals = useOpenProposalCount()
   const beforeSrc = (() => {
     const key = beforeKey(route)
     return key ? BEFORE[`./before/${key}.webp`] : undefined
@@ -190,7 +196,7 @@ export function MockApp() {
           tabs={LEANER_TABS}
           active={route.kind === 'tab' ? ((PROJECT_TABS as readonly string[]).includes(route.tab) ? topBarTabFor(route.tab as ProjectTab) : null) : route.kind === 'traces' ? null : route.kind === 'overview-next' || route.kind === 'overview-briefing' || route.kind === 'overview-lanes' || route.kind === 'overview-live' ? 'overview' : null}
           // Overview's count is what its "Needs you" section lists (QA1's question and the unmerged task).
-          counts={{ tasks: awaitingReview, overview: 2 }}
+          counts={{ tasks: awaitingReview, overview: openProposals }}
           onSelectTab={(tab) => go({ kind: 'tab', tab })}
           onSelectProject={() => undefined}
           onOpenPalette={() => undefined}

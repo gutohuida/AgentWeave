@@ -31,6 +31,7 @@ const Roadmap = React.lazy(() => import('./Roadmap'))
 const SpecHome = React.lazy(() => import('./SpecHome'))
 const SpecThreadUi = React.lazy(() => import('./SpecThreadUi'))
 const PreMortem = React.lazy(() => import('./PreMortem'))
+const SettingsProposals = React.lazy(() => import('./SettingsProposals'))
 const FirstRunPolish = React.lazy(() => import('./FirstRunPolish'))
 const TaskStages = React.lazy(() => import('./TaskStages'))
 const BuildView = React.lazy(() => import('./BuildView'))
@@ -56,6 +57,8 @@ export function screenFor(route: MockRoute): ScreenComponent {
       return SpecThreadUi
     case 'pre-mortem':
       return PreMortem
+    case 'settings-proposals':
+      return SettingsProposals
     case 'spec-process':
       return SpecProcess
     case 'first-run-polish':
@@ -122,6 +125,7 @@ export const SCREENS: Array<{ id: string; label: string; route: MockRoute }> = [
   { id: 'task-threads', label: 'Spec · Task threads, three ways', route: { kind: 'task-threads' } },
   { id: 'spec-thread-ui', label: 'Spec · In a thread: phase badge and the created-document offer', route: { kind: 'spec-thread-ui' } },
   { id: 'pre-mortem', label: 'Spec · Pre-mortem section, every state', route: { kind: 'pre-mortem' } },
+  { id: 'settings-proposals', label: 'Settings proposals · card, Overview list and badge', route: { kind: 'settings-proposals' } },
   { id: 'spec-process-panel', label: 'Spec · Pre-mortem answered, at the end of the side panel’s Document tab', route: { kind: 'spec-process', view: 'panel' } },
   { id: 'spec-process-page', label: 'Spec · Pre-mortem at the document’s end, and possible backing facts', route: { kind: 'spec-process', view: 'page' } },
   { id: 'first-run-polish', label: 'First run and the Overview read cleanly', route: { kind: 'first-run-polish' } },

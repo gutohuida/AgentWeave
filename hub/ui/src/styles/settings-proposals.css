@@ -1,0 +1,107 @@
+/* The settings-proposal card (spec agents-propose-settings-changes-the-operator-edits-and-applies):
+   one object in a conversation and on Overview. Tokens only. A row is a four-column grid (setting,
+   now, proposed, remove) that stacks when the card is narrower than the side panel's comfort. */
+
+.aw-sprop {
+  container: aw-sprop / inline-size;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px 10px;
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface);
+  min-width: 0;
+}
+.aw-sprop[data-status="open"] { border-color: color-mix(in oklab, var(--blue) 45%, var(--border)); }
+.aw-sprop[data-status="discarded"] { background: transparent; }
+
+.aw-sprop-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.aw-sprop-head-icon { flex: none; color: var(--text-2); }
+.aw-sprop-title { flex: 0 1 auto; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-sprop-when { flex: none; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.aw-sprop-status {
+  margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px;
+  height: 20px; padding: 0 7px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+  background: var(--surface-2); color: var(--text-2);
+}
+.aw-sprop-status[data-status="open"] { color: var(--blue); background: color-mix(in oklab, var(--blue) 12%, transparent); }
+.aw-sprop-status[data-status="applied"] { color: var(--green); background: color-mix(in oklab, var(--green) 12%, transparent); }
+
+.aw-sprop-summary { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.aw-sprop-from { align-self: flex-start; }
+
+.aw-sprop-cols, .aw-sprop-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(5rem, .8fr) minmax(9rem, 1.3fr) 28px;
+  column-gap: 12px; align-items: start;
+}
+.aw-sprop-cols { font-size: 11px; font-weight: 600; color: var(--text-2); padding: 0 0 2px; border-bottom: 1px solid var(--border); }
+
+.aw-sprop-group { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.aw-sprop-group-name { margin: 4px 0 0; font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+
+.aw-sprop-row { row-gap: 3px; padding: 5px 0 7px; border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent); }
+.aw-sprop-group:last-of-type .aw-sprop-row:last-child { border-bottom: none; }
+.aw-sprop-label { font-size: 13px; font-weight: 500; padding-top: 5px; overflow-wrap: anywhere; }
+.aw-sprop-now { font-size: 13px; color: var(--text-2); padding-top: 5px; overflow-wrap: anywhere; }
+.aw-sprop-row[data-changed="true"] .aw-sprop-now { color: var(--amber); font-weight: 600; }
+.aw-sprop-proposed { min-width: 0; font-size: 13px; }
+.aw-sprop-proposed > span[data-tabular] { display: inline-block; padding-top: 5px; overflow-wrap: anywhere; }
+.aw-sprop-row-action { display: flex; justify-content: flex-end; }
+.aw-sprop-cell-name { display: none; color: var(--text-2); font-weight: 500; }
+.aw-sprop-muted { color: var(--text-2); font-style: italic; }
+
+.aw-sprop-input { width: 100%; min-width: 0; height: 30px; font-size: 13px; }
+textarea.aw-sprop-input { height: auto; resize: vertical; line-height: 1.4; }
+.aw-sprop-input[data-kind="structured"], .aw-sprop-input[data-kind="list"] { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.aw-sprop-input[aria-invalid="true"] { border-color: var(--red); }
+.aw-sprop-switch { display: inline-flex; align-items: center; gap: 8px; padding-top: 4px; color: var(--text-2); }
+
+.aw-sprop-purpose, .aw-sprop-note { grid-column: 1 / -1; margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; }
+.aw-sprop-purpose-by { font-weight: 600; color: var(--text-2); }
+.aw-sprop-note { display: flex; align-items: flex-start; gap: 6px; }
+.aw-sprop-note > svg { flex: none; margin-top: 3px; }
+.aw-sprop-note[data-tone="warn"] { color: var(--text); }
+.aw-sprop-note[data-tone="warn"] > svg { color: var(--amber); }
+.aw-sprop-note[data-tone="error"] { color: var(--red); }
+.aw-sprop-row[data-refused="true"] .aw-sprop-label { color: var(--red); }
+
+.aw-sprop-removed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.aw-sprop-removed li { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
+
+.aw-sprop-link {
+  padding: 1px 4px; border-radius: var(--radius-sm); font: inherit; font-size: 12.5px; color: var(--text-2);
+  text-decoration: underline; text-underline-offset: 2px; background: transparent;
+}
+.aw-sprop-link:hover { color: var(--text); background: var(--row-hover); }
+.aw-sprop-link:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.aw-sprop-link:disabled { opacity: .5; cursor: default; }
+
+.aw-sprop-alert {
+  display: flex; align-items: flex-start; gap: 6px; margin: 0;
+  padding: 7px 10px; border-radius: var(--radius-md); font-size: 12.5px; line-height: 1.45;
+  background: color-mix(in oklab, var(--red) 10%, transparent); color: var(--text);
+}
+.aw-sprop-alert > svg { flex: none; margin-top: 2px; color: var(--red); }
+
+.aw-sprop-foot { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
+.aw-sprop-foot-note { margin-right: auto; font-size: 12px; color: var(--text-2); }
+
+/* Narrow: each row stacks, and the column heads move into the cells. */
+@container aw-sprop (max-width: 479px) {
+  .aw-sprop-cols { display: none; }
+  .aw-sprop-row { grid-template-columns: minmax(0, 1fr) 28px; }
+  .aw-sprop-label { grid-column: 1; grid-row: 1; }
+  .aw-sprop-row-action { grid-column: 2; grid-row: 1; }
+  .aw-sprop-now, .aw-sprop-proposed { grid-column: 1 / -1; padding-top: 0; }
+  .aw-sprop-proposed > span[data-tabular] { padding-top: 0; }
+  .aw-sprop-cell-name { display: inline; }
+  .aw-sprop-proposed > .aw-sprop-cell-name { display: block; margin-bottom: 3px; }
+  .aw-sprop-head { flex-wrap: wrap; row-gap: 4px; }
+  .aw-sprop-title { white-space: normal; }
+}
+
+/* Overview's list of open proposals. */
+.aw-sprop-list { display: flex; flex-direction: column; gap: 8px; }
+.aw-sprop-list-title { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; }
+.aw-sprop-list-count { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.aw-sprop-list-error { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12.5px; color: var(--text); }
+.aw-sprop-list-error > svg { color: var(--red); }

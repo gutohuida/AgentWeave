@@ -385,3 +385,14 @@ Every payload is hand-written (`// mock state`) from the spec's Contract and the
 ```
 http://localhost:5199/mock.html#opencode-runner                    # ready | ?state=missing | old | signed-out
 ```
+## Settings proposals (spec agents-propose-settings-changes-the-operator-edits-and-applies)
+
+`#settings-proposals` shows the card (`src/components/settings-proposals/SettingsProposalCard.tsx`)
+in its five states (fresh; edited with a row removed; Apply refused with nothing saved; applied;
+changed since proposed) plus discarded, then one proposal in a conversation (under the message of
+the turn that proposed it, through `AgentTimeline`'s `turnNotes`) and in Overview's
+`SettingsProposalList`. The conversation, Overview and the top bar's Overview badge share one store
+(`mock/settingsProposalsMock.ts`), so acting in one shows in the others. Fixtures are written in
+the D4 `Proposal` shape (`src/api/settingsProposals.ts`), marked `// mock state`.
+`py -3.11 testbed/ui-judge/settings-proposals/drive.py <port>` shoots every card in dark and light
+and drives edit, remove, refused Apply, Apply, the cross-view sync and the badge.
