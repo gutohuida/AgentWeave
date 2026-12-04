@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import copy
 import logging
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime
 from typing import Annotated, Any, Dict, List, Literal, NoReturn, Optional, Tuple
 
@@ -1063,14 +1065,46 @@ async def _refuse_pr_host_change(session: AsyncSession, project_id: str, value: 
         )
 
 
+@dataclass
+class ProjectSettingsChange:
+    """A project settings save that `validate_project_settings` accepted: what was submitted, the
+    stored settings it merges onto and the merged result. `write_project_settings` fills `changed`
+    and `settings_now`, which `after_project_settings_commit` reports."""
+
+    project_id: str
+    submitted: Dict[str, Any]
+    current: ProjectSettings
+    merged: ProjectSettings
+    main_branch_newly_named: bool
+    changed: Dict[str, Any] = dataclass_field(default_factory=dict)
+    settings_now: Dict[str, Any] = dataclass_field(default_factory=dict)
+
+
 @router.put("/{project_id}/settings", response_model=ProjectSettingsSaved)
 async def update_project_settings(
     body: ProjectSettingsUpdate,  # type: ignore[valid-type]
     project_identity: Tuple[str, str] = Depends(get_operator_project),
     session: AsyncSession = Depends(get_session),
 ) -> ProjectSettingsSaved:
+    """Save the project's settings: validated whole, written, committed, then followed up. The three
+    steps are separate functions so a settings proposal's Apply runs exactly the same ones
+    (`agents-propose-settings-changes-the-operator-edits-and-applies`, D3)."""
     resolved_project_id = project_identity[0]
     project = await _operator_project_row(resolved_project_id, session)
+    change = await validate_project_settings(session, project, body.model_dump(exclude_unset=True))
+    await write_project_settings(session, project, change)
+    await session.commit()
+    warnings = await after_project_settings_commit(session, change)
+    return ProjectSettingsSaved(**change.merged.model_dump(), warnings=warnings)
+
+
+async def validate_project_settings(
+    session: AsyncSession, project: Project, submitted: Dict[str, Any]
+) -> ProjectSettingsChange:
+    """Judge a settings save of *project*: *submitted* is the fields sent, as
+    `ProjectSettingsUpdate.model_dump(exclude_unset=True)` gives them. Raises `HTTPException` with
+    the refusal the Settings screen shows, having written nothing; answers the merged change."""
+    resolved_project_id = project.id
 
     # Merge onto what is stored, rather than replacing from the model's defaults.
     #
@@ -1084,7 +1118,7 @@ async def update_project_settings(
     # `exclude_unset` distinguishes "not sent" from "sent as null", so omission means unchanged
     # and a deliberate clear is still expressible.
     current = await _project_settings(session, project)
-    submitted = body.model_dump(exclude_unset=True)
+    submitted = dict(submitted)
     for ignored in _IGNORED_FIELDS:
         submitted.pop(ignored, None)
     # Turning PR landing off turns 'the PR's CI is the full check' off with it (FR-1); naming both,
@@ -1256,13 +1290,27 @@ async def update_project_settings(
                 },
             )
 
+    return ProjectSettingsChange(
+        project_id=resolved_project_id,
+        submitted=submitted,
+        current=current,
+        merged=merged,
+        main_branch_newly_named=main_branch_newly_named,
+    )
+
+
+async def write_project_settings(
+    session: AsyncSession, project: Project, change: ProjectSettingsChange
+) -> None:
+    """Write a validated change to *project* (and the titles job it drives), without committing."""
     from ... import main_sync
 
+    merged = change.merged
     merged.main_sync = main_sync.apply_setting(
-        project, submitted, pr_landing_now=merged.pr_landing, main_sync_now=merged.main_sync
+        project, change.submitted, pr_landing_now=merged.pr_landing, main_sync_now=merged.main_sync
     )
     settings_now = merged.model_dump()
-    before = current.model_dump()
+    before = change.current.model_dump()
     changed = {
         field: {"was": before[field], "now": value}
         for field, value in settings_now.items()
@@ -1274,14 +1322,23 @@ async def update_project_settings(
     if any(field in changed for field in _TITLE_FIELDS):
         await manager.set_job(
             session,
-            resolved_project_id,
+            change.project_id,
             manager.TITLES,
             enabled=merged.conversation_title_mode == "generate",
             runner_id=merged.conversation_title_runner_id,
         )
-    await session.commit()
+    change.changed = changed
+    change.settings_now = settings_now
 
-    if main_branch_newly_named:
+
+async def after_project_settings_commit(
+    session: AsyncSession, change: ProjectSettingsChange
+) -> List[str]:
+    """What a committed settings save sets off: work waiting for a main branch, the scheduled-work
+    question, the redrain, the history row and the broadcast. Answers the save's warnings."""
+    resolved_project_id = change.project_id
+    merged, changed, settings_now = change.merged, change.changed, change.settings_now
+    if change.main_branch_newly_named:
         await _integrate_what_was_waiting_for_a_branch(session, resolved_project_id)
     if changed.get("allow_agent_jobs", {}).get("now") is True:
         await _settle_the_scheduled_work_question(session, resolved_project_id)
@@ -1300,11 +1357,9 @@ async def update_project_settings(
             {"changed": changed, "settings": settings_now},
         )
     await sse_manager.broadcast(resolved_project_id, "project_settings_updated", settings_now)
-    return ProjectSettingsSaved(
-        **merged.model_dump(),
-        warnings=await _agent_budget_warnings(session, resolved_project_id, merged)
-        + await _threshold_warnings(session, resolved_project_id, merged),
-    )
+    return await _agent_budget_warnings(
+        session, resolved_project_id, merged
+    ) + await _threshold_warnings(session, resolved_project_id, merged)
 
 
 @router.get("/{project_id}/main-notices")
