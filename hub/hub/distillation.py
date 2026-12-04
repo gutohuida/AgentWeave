@@ -251,7 +251,7 @@ async def prepare(project_id: str, source_id: str) -> Plan:
         )
     if text is None:
         adapter = get_adapter(runner.cli)
-        if adapter is None or not adapter.one_shot_reads_files:
+        if adapter is None or not adapter.reads_file(model):
             word = vault.FILE_TYPES[meta["media_type"]][2]
             raise CannotDistilError(
                 f"This {word} has not been read yet, and the vault distillation job's runner is "
@@ -454,7 +454,7 @@ async def stale_reason(project_id: str, *, reads_files: bool) -> Optional[str]:
         return "the vault distillation job has no runner. Choose one on the Manager page."
     if reads_files:
         adapter = get_adapter(runner.cli)
-        if adapter is None or not adapter.one_shot_reads_files:
+        if adapter is None or not adapter.reads_file(job.model or runner.model):
             return (
                 f"the job's runner is a {runner.cli} runner, which cannot read PDFs or images. "
                 "Choose a Claude runner for the job on the Manager page."
@@ -486,6 +486,7 @@ async def _transcribe(plan: Plan, *, trigger: str) -> Optional[str]:
             runner_id=plan.runner_id,
             cwd=folder,
             reading=True,
+            files=[str(path)],
             initiator=initiator_for(trigger),
         )
     if not result.ok or not isinstance(result.parsed, Transcribed):
@@ -882,7 +883,7 @@ async def check_ready(project_id: str, *, reads_files: bool) -> None:
         )
     if reads_files:
         adapter = get_adapter(runner.cli)
-        if adapter is None or not adapter.one_shot_reads_files:
+        if adapter is None or not adapter.reads_file(job.model or runner.model):
             raise CannotDistilError(
                 f"Cannot distil: the batch holds a PDF or an image, and the job's runner is a "
                 f"{runner.cli} runner, which cannot read one. Choose a Claude runner for the job "

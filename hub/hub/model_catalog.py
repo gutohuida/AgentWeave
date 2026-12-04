@@ -714,6 +714,22 @@ def _opencode_cache() -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     return data, None
 
 
+def opencode_model_accepts_images(model: Optional[str]) -> bool:
+    """Whether OpenCode's catalogue lists `<provider>/<model>` as taking images (`modalities.input`
+    names `image`). False for a model it does not list, or when the cache cannot be read: a file is
+    attached only where the model is known to read it."""
+    if not isinstance(model, str) or "/" not in model:
+        return False
+    provider_id, model_id = model.split("/", 1)
+    cache, _reason = _opencode_cache()
+    provider = (cache or {}).get(provider_id)
+    models = provider.get("models") if isinstance(provider, dict) else None
+    entry = models.get(model_id) if isinstance(models, dict) else None
+    modalities = entry.get("modalities") if isinstance(entry, dict) else None
+    inputs = modalities.get("input") if isinstance(modalities, dict) else None
+    return isinstance(inputs, list) and "image" in inputs
+
+
 def _free(entry: Dict[str, Any]) -> bool:
     cost = entry.get("cost")
     return isinstance(cost, dict) and cost.get("input") == 0 and cost.get("output") == 0
