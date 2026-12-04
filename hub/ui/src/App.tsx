@@ -538,6 +538,7 @@ export default function App() {
           setting={destination.kind === 'agent-settings' ? destination.setting : null}
           onOpenIndex={() => navigateTo(projectDestination(pid, 'profiles'))}
           onOpenProfile={(agent, section) => navigateTo(agentSettingsDestination(pid, agent, section))}
+          onOpenProjectSettings={(section, setting) => navigateTo(environmentDestination(pid, section, setting))}
           onOpenTask={openTask}
           onOpenBuild={(buildId) => navigateTo(buildDestination(pid, buildId))}
           onOpenConversation={openConversation}

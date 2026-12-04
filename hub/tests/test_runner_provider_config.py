@@ -164,7 +164,7 @@ async def test_a_claude_runner_cannot_carry_a_provider(app, auth_headers):
         headers=auth_headers,
     )
     detail = await _refused(response)
-    assert "Only a copilot runner" in detail
+    assert "Only a copilot or opencode runner" in detail
     assert await _runner_count() == before
 
 

@@ -19,7 +19,7 @@ class TestCatalogCoverage:
 
     def test_no_unspawnable_provider_is_declared(self):
         for provider in CATALOG:
-            assert provider in ("claude", "codex", "copilot")
+            assert provider in ("claude", "codex", "copilot", "opencode")
 
     def test_every_model_has_an_id_and_label(self):
         for entry in CATALOG.values():

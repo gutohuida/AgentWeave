@@ -39,7 +39,23 @@ from ...utils import short_id
 router = APIRouter(prefix="/runners", tags=["runners"])
 
 
-def _reject_undeclared_model(cli: str, model: Optional[str], current: Optional[str] = None) -> None:
+async def _declared_models(session: AsyncSession, project_id: str, cli: str) -> Any:
+    """The provider entry *cli*'s models are judged against in this project: the catalog's, or for
+    OpenCode the catalog's plus the models of the providers the project set up through the Hub --
+    the same list its model picker offers (`opencode-is-a-fourth-runner` D6)."""
+    if cli == "opencode":
+        from ...opencode_home import project_catalog
+
+        project_row = await session.get(Project, project_id)
+        entry = project_catalog(project_row.opencode_providers if project_row else None)
+        if entry is not None:
+            return entry
+    return get_provider(cli)
+
+
+def _reject_undeclared_model(
+    cli: str, model: Optional[str], current: Optional[str] = None, entry: Any = None
+) -> None:
     """Runner management offers catalog models, not free-typed text (runner-registry spec):
     a model is refused only when it is being newly *set* — an already-stored, unrecognised
     model (from before this catalog existed, or a future CLI release) is left alone.
@@ -51,14 +67,16 @@ def _reject_undeclared_model(cli: str, model: Optional[str], current: Optional[s
     Refusing that would make such a runner uneditable in every other respect as well
     (runner-registry: "A legacy runner can still be saved"). Moving it to a *different*
     undeclared model, and any undeclared model on create, stay refused.
+
+    `entry` is `_declared_models`' answer for the runner's project; the catalog's when omitted.
     """
     if model is None or model == current:
         return
-    provider_entry = get_provider(cli)
+    provider_entry = entry if entry is not None else get_provider(cli)
     if provider_entry is None or provider_entry.model(model) is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=undeclared_model_reason(cli, model),
+            detail=undeclared_model_reason(cli, model, provider_entry),
         )
 
 
@@ -73,10 +91,12 @@ def _checked_provider(
     """A submitted provider, judged with the model and flags the runner will be left with.
 
     Design D7: the provider's model is sent to its API as is, so it must be a Claude API model id
-    (never an alias, never null), and no `--model` in `flags` may override it.
+    (never an alias, never null), and no `--model` in `flags` may override it. An OpenCode
+    runner's must be one of its provider's, `<provider>/<model>` (`opencode-is-a-fourth-runner`,
+    D6).
     """
     _refuse(provider_config_problem(cli, provider_config))
-    _refuse(provider_model_problem(model))
+    _refuse(provider_model_problem(model, provider_config))
     _refuse(provider_flags_problem(flags))
     return normalised_provider_config(provider_config)
 
@@ -95,7 +115,9 @@ async def create_runner(
     if body.provider_config is not None:
         provider_config = _checked_provider(body.cli, body.provider_config, body.model, body.flags)
     else:
-        _reject_undeclared_model(body.cli, body.model)
+        _reject_undeclared_model(
+            body.cli, body.model, entry=await _declared_models(session, project_id, body.cli)
+        )
     runner = Runner(
         id=f"runner-{short_id()}",
         project_id=project_id,
@@ -141,9 +163,10 @@ async def list_runner_launchability(
 ):
     project_id, _ = project
     result = await session.execute(select(Runner).where(Runner.project_id == project_id))
+    project_row = await session.get(Project, project_id)
     return {
         "runners": {
-            runner.id: probe_agent(runner.name, runner_probe_config(runner))
+            runner.id: probe_agent(runner.name, runner_probe_config(runner, project_row))
             for runner in result.scalars().all()
         }
     }
@@ -205,7 +228,9 @@ async def update_runner(
     elif provider_sent:
         # Removing it: the model left behind must be the CLI's own again, or null.
         try:
-            _reject_undeclared_model(runner.cli, model)
+            _reject_undeclared_model(
+                runner.cli, model, entry=await _declared_models(session, project_id, runner.cli)
+            )
         except HTTPException as exc:
             exc.detail = (
                 f"Without its model provider this runner runs on {runner.cli}'s own models, so "
@@ -216,7 +241,7 @@ async def update_runner(
     elif has_provider(runner.provider_config):
         provider_config = runner.provider_config
         if model_sent:
-            _refuse(provider_model_problem(model))
+            _refuse(provider_model_problem(model, runner.provider_config))
         if body.flags is not None:
             _refuse(provider_flags_problem(flags))
     else:
@@ -227,7 +252,12 @@ async def update_runner(
         # the `is not None` gate deliberately — design.md, "The fix distinguishes absent from
         # explicit-null ... for `model` only".
         if model_sent:
-            _reject_undeclared_model(runner.cli, body.model, current=runner.model)
+            _reject_undeclared_model(
+                runner.cli,
+                body.model,
+                current=runner.model,
+                entry=await _declared_models(session, project_id, runner.cli),
+            )
 
     transport_sent = "transport" in body.model_fields_set
     if transport_sent and body.transport is not None and runner.cli != "copilot":

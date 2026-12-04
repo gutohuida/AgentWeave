@@ -320,6 +320,7 @@ class ClaudeAdapter(RunnerAdapter):
         prompt: str,
         system: Optional[str] = None,
         schema: Optional[Dict[str, Any]] = None,
+        files: Optional[Sequence[str]] = None,
     ) -> Optional[List[str]]:
         """The read-only file tools, no MCP server, contained to the working directory."""
         return _worker_argv(

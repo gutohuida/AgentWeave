@@ -49,8 +49,8 @@ def _ck_runners_cli_clis() -> tuple:
 
 def test_adapters_matches_registries_in_order():
     assert tuple(ADAPTERS) == RUNNER_CLIS
-    assert tuple(ADAPTERS) == tuple(CATALOG)
-    assert tuple(ADAPTERS) == _ck_runners_cli_clis()
+    assert tuple(CATALOG) == RUNNER_CLIS
+    assert _ck_runners_cli_clis() == RUNNER_CLIS
 
 
 @pytest.mark.parametrize("cli", list(ADAPTERS))
@@ -61,7 +61,7 @@ def test_catalog_provider_equals_name(cli):
 
 # `compaction_percent` has no base default (design D9); every `ADAPTERS` entry must declare it,
 # or `getattr` below raises `AttributeError` instead of returning the sentinel.
-_EXPECTED_COMPACTION_PERCENT = {"claude": 95, "codex": 95, "copilot": 80}
+_EXPECTED_COMPACTION_PERCENT = {"claude": 95, "codex": 95, "copilot": 80, "opencode": 95}
 
 
 @pytest.mark.parametrize("cli", list(ADAPTERS))

@@ -355,3 +355,52 @@ async def test_a_codex_pre_mortem_is_served_with_its_estimate_and_tokens(app):
         "output": 300_000,
         "reasoning": 100_000,
     }
+
+
+# --- OpenCode (opencode-is-a-fourth-runner, FR-12) -------------------------------------------
+
+
+OPENCODE_PRICED = {
+    "runner": "opencode",
+    "model": "anthropic/claude-sonnet-5-5",
+    "input_tokens": 1_000_000,
+    "cache_read_tokens": 700_000,
+    "output_tokens": 300_000,
+    "reasoning_tokens": 30_000,
+    "total_tokens": 1_300_000,
+    "estimated_usd_micros": 1_840_000,
+    "price_ref": "opencode:reported",
+}
+OPENCODE_FREE = {
+    "runner": "opencode",
+    "model": "opencode/big-pickle",
+    "input_tokens": 400_000,
+    "cache_read_tokens": 300_000,
+    "output_tokens": 20_000,
+    "total_tokens": 420_000,
+}
+
+
+def test_an_opencode_part_leads_with_tokens_and_a_free_turn_has_no_dollars():
+    """FR-12: a priced OpenCode turn is tokens plus an approximate estimate; a free one is tokens
+    only (no `$0`), counted as unpriced the way a Codex turn without an estimate is."""
+    priced = of_usages([_turn(0, **OPENCODE_PRICED)])
+    (part,) = priced["parts"]
+    assert part["runner"] == "opencode"
+    assert part["tokens"]["total"] == 1_300_000
+    assert part["tokens"]["input"] == 300_000 and part["tokens"]["cached_input"] == 700_000
+    assert part["usd_micros"] == 1_840_000 and part["approximate"] is True
+    assert part["ai_nano_aiu"] is None
+
+    free = of_usages([_turn(1, **OPENCODE_FREE)])
+    (part,) = free["parts"]
+    assert part["tokens"]["total"] == 420_000
+    assert part["usd_micros"] is None
+    assert free["usd_micros"] is None
+    assert free["unpriced_turns"] == 1
+
+
+def test_opencode_sorts_after_codex_in_a_mixed_figure():
+    spend = of_usages([_turn(0, **OPENCODE_PRICED), _turn(1, **CODEX_18M), _turn(2, **CLAUDE_380)])
+    assert [p["runner"] for p in spend["parts"]] == ["claude", "codex", "opencode"]
+    assert spend["usd_micros"] == 3_800_000 + 2_050_000 + 1_840_000

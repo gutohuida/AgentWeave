@@ -395,11 +395,18 @@ class RunnerAdapter(ABC):
         prompt: str,
         system: Optional[str] = None,
         schema: Optional[Dict[str, Any]] = None,
+        files: Optional[Sequence[str]] = None,
     ) -> Optional[List[str]]:
         """A worker one-shot that may read files in its working directory and nothing else, or
         None when this CLI cannot (`one_shot_reads_files`). It must carry no flag that skips or
-        widens permissions (reader-contained)."""
+        widens permissions (reader-contained). *files* are the paths the call is given to read,
+        for a CLI that is handed them rather than offered a Read tool (`reads_file`)."""
         return None
+
+    def reads_file(self, model: Optional[str]) -> bool:
+        """Whether a one-shot on *model* can read an image or a PDF it is given
+        (`one_shot_reads_files` unless the adapter judges by the model)."""
+        return self.one_shot_reads_files
 
     def one_shot_failure(self, stdout: str) -> Optional["OneShotFailure"]:
         """Why a one-shot that exited non-zero failed, read from what it printed on stdout, or

@@ -31,6 +31,8 @@ import {
 } from '@/api/runners'
 import type { AgentPoolEntry, PoolEntryWrite } from '@/api/agentPool'
 import { PoolEditor } from './pool/PoolEditor'
+import { OpenCodeNotices } from './pool/OpenCodeAccess'
+import { useOpenCodeSignIns } from '@/api/opencode'
 import { entryLabel } from './pool/poolModel'
 import { Button } from '@/components/ui/button'
 import { SettingsLoading, SettingsNotice, SettingsPage } from '@/components/ui/settings'
@@ -63,6 +65,8 @@ interface AgentSettingsPageProps {
   section: AgentSettingsSection
   /** The setting the location names, to land on. */
   setting?: string | null
+  /** Opens the project's OpenCode sign-ins, from a notice on the Running page. */
+  onOpenOpenCodeSignIns?: () => void
 }
 
 /**
@@ -74,7 +78,7 @@ interface AgentSettingsPageProps {
  * it has run), every setting applying on change with a toast. Retired section ids are resolved to
  * these before they get here (`resolveAgentSettingsSection`).
  */
-export function AgentSettingsPage({ agent, section, setting }: AgentSettingsPageProps) {
+export function AgentSettingsPage({ agent, section, setting, onOpenOpenCodeSignIns }: AgentSettingsPageProps) {
   // `all`, not the default open roster: an archived agent must still resolve here, because this
   // is the only surface that can unarchive it.
   const { data: roster = [], isLoading } = useAgents('all')
@@ -96,7 +100,7 @@ export function AgentSettingsPage({ agent, section, setting }: AgentSettingsPage
   if (!summary) return <Shell>This profile is no longer in the roster.</Shell>
   return (
     <div className="min-w-0" data-testid={`agent-settings-${section}`} ref={rootRef}>
-      <SectionContent agent={summary} section={section} />
+      <SectionContent agent={summary} section={section} onOpenOpenCodeSignIns={onOpenOpenCodeSignIns} />
     </div>
   )
 }
@@ -216,7 +220,36 @@ function AgentSection({ agent }: { agent: AgentSummary }) {
   )
 }
 
-function RunningSection({ agent }: { agent: AgentSummary }) {
+/** What stops this profile's OpenCode entries running, under its pool: OpenCode missing or too old,
+ *  or a model whose provider is not signed in (`opencode-is-a-fourth-runner`, FR-2). Reads the
+ *  project's sign-ins only when the pool holds an OpenCode entry. */
+function OpenCodePoolNotices({ pool, onOpenSources }: { pool: AgentPoolEntry[]; onOpenSources?: () => void }) {
+  const projectId = useConfigStore((state) => state.selectedProjectId)
+  const entries = pool.filter((entry) => entry.cli === 'opencode')
+  const { data, error } = useOpenCodeSignIns(projectId ?? null, entries.length > 0)
+  if (entries.length === 0) return null
+  if (!data) {
+    return error ? (
+      <span className="aw-row-note" role="status">
+        Could not check whether OpenCode is installed and signed in: {readableApiError(error, 'the Hub did not return a reason.')}
+      </span>
+    ) : null
+  }
+  const signedIn = new Set(data.sources.map((source) => source.id))
+  const labels = new Map(data.providers.map((provider) => [provider.id, provider.label]))
+  const needs: Array<{ model: string; provider: string }> = []
+  for (const entry of entries) {
+    const slash = entry.model?.indexOf('/') ?? -1
+    if (!entry.model || slash < 1) continue
+    const provider = entry.model.slice(0, slash)
+    if (!signedIn.has(provider) && !needs.some((need) => need.model === entry.model)) {
+      needs.push({ model: entry.model.slice(slash + 1), provider: labels.get(provider) ?? provider })
+    }
+  }
+  return <OpenCodeNotices install={data.install} needs={needs} onOpenSources={onOpenSources} />
+}
+
+function RunningSection({ agent, onOpenOpenCodeSignIns }: { agent: AgentSummary; onOpenOpenCodeSignIns?: () => void }) {
   const bindModel = useBindAgentModel()
   const waiting = useUpdateAgentWaiting()
   const reviewAgents = useUpdateAgentReviewAgents()
@@ -320,6 +353,7 @@ function RunningSection({ agent }: { agent: AgentSummary }) {
       agent={agent}
       pool={
         agent.pool ? (
+          <>
           <PoolEditor
             agentName={agent.name}
             pool={current}
@@ -345,6 +379,8 @@ function RunningSection({ agent }: { agent: AgentSummary }) {
               )
             }
           />
+          <OpenCodePoolNotices pool={current} onOpenSources={onOpenOpenCodeSignIns} />
+          </>
         ) : undefined
       }
       model={model}
@@ -526,12 +562,12 @@ function WorkspaceSection({ agent }: { agent: AgentSummary }) {
   )
 }
 
-function SectionContent({ agent, section }: { agent: AgentSummary; section: AgentSettingsSection }) {
+function SectionContent({ agent, section, onOpenOpenCodeSignIns }: { agent: AgentSummary; section: AgentSettingsSection; onOpenOpenCodeSignIns?: () => void }) {
   switch (section) {
     case 'agent':
       return <AgentSection agent={agent} />
     case 'running':
-      return <RunningSection agent={agent} />
+      return <RunningSection agent={agent} onOpenOpenCodeSignIns={onOpenOpenCodeSignIns} />
     case 'permissions':
       return <PermissionsSection agent={agent} />
     case 'checkpoints':

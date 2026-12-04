@@ -40,13 +40,13 @@ import os
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal, Optional, Tuple, Type
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Type
 
 from pydantic import BaseModel, ValidationError
 
 from . import pricing
 from .db.engine import async_session_factory
-from .db.models import Runner, WorkerInvocation
+from .db.models import Project, Runner, WorkerInvocation
 from .file_mentions import restore_file_mentions
 from .model_catalog import get_provider, undeclared_model_reason
 from .pty_runner import resolve_executable
@@ -149,7 +149,12 @@ async def _runner_config(runner_id: Optional[str], model: Optional[str]) -> Dict
         runner = await db.get(Runner, runner_id)
     if runner is None:
         return {}
-    return {**runner_probe_config(runner), "model": model}
+    project = None
+    if runner.cli == "opencode":
+        # The worker home's providers are the project's (`opencode_home.prepare_worker_launch`).
+        async with async_session_factory() as db:
+            project = await db.get(Project, runner.project_id)
+    return {**runner_probe_config(runner, project), "model": model}
 
 
 def build_worker_command(
@@ -161,6 +166,7 @@ def build_worker_command(
     reading: bool = False,
     system: Optional[str] = None,
     schema: Optional[Dict[str, Any]] = None,
+    files: Optional[Sequence[str]] = None,
 ) -> Optional[List[str]]:
     """The one-shot invocation in JSON mode, or None when this CLI has no supported one.
 
@@ -175,7 +181,9 @@ def build_worker_command(
     """
     adapter = get_adapter(cli)
     if adapter is not None and reading:
-        return adapter.read_one_shot(model=model, prompt=prompt, system=system, schema=schema)
+        return adapter.read_one_shot(
+            model=model, prompt=prompt, system=system, schema=schema, files=files
+        )
     if adapter is not None:
         return adapter.one_shot(
             "worker",
@@ -445,6 +453,7 @@ async def run_worker(
     reading: bool = False,
     initiator: Initiator,
     system: Optional[str] = None,
+    files: Optional[Sequence[str]] = None,
 ) -> WorkerResult:
     """Run one worker invocation and record it. Returns an outcome; never raises.
 
@@ -479,10 +488,11 @@ async def run_worker(
         # No launchability check precedes a one-shot, so this is it: a damaged provider is not
         # quietly run on the GitHub subscription (slice 5 D7).
         result = WorkerResult("spawn_failed", error=DAMAGED_PROVIDER_REASON)
-    elif has_provider(provider_config) and not is_provider_model(model):
-        # A provider runner's model is a Claude API id the `copilot` catalog does not declare: the
-        # runner registry judges it by the provider rule, and so does this.
-        result = WorkerResult("unknown_model", error=provider_model_problem(model))
+    elif has_provider(provider_config) and not is_provider_model(model, provider_config):
+        # A provider runner's model is a Claude API id the `copilot` catalog does not declare, or
+        # an OpenCode provider's `<provider>/<model>`: the runner registry judges it by the
+        # provider rule, and so does this.
+        result = WorkerResult("unknown_model", error=provider_model_problem(model, provider_config))
     else:
         if not has_provider(provider_config) and not model_is_declared(cli, model):
             # Every worker model is a stored one (a job's, a checkpoint's, a runner's), each
@@ -514,6 +524,7 @@ async def run_worker(
                 reading=reading,
                 system=system,
                 schema=strict_output_schema(output_model),
+                files=files,
             )
             env = one_shot_env(cli, config)
         except FileNotFoundError as exc:
