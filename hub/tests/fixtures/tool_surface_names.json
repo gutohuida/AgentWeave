@@ -153,6 +153,10 @@
   "mend_withdraw_input": [
     "entry_id"
   ],
+  "propose_settings_change": [
+    "entries",
+    "summary"
+  ],
   "read_chapters": [],
   "read_checkpoint": [
     "checkpoint_id"
@@ -161,6 +165,9 @@
     "dashboard_id"
   ],
   "read_model_record": [],
+  "read_settings": [
+    "prefix"
+  ],
   "read_shells": [],
   "read_spec_document": [
     "identifiers",
