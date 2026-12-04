@@ -1515,6 +1515,7 @@ async def _add_lessons(plan: Plan, report: Dict[str, Any], at: datetime) -> Dict
         visibility="tracked",
         dated=day,
         added_by="manager",
+        made_by={"job": vault.LESSON_JOB},
     )
 
 

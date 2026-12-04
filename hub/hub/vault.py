@@ -46,6 +46,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -55,7 +56,7 @@ import threading
 import time
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Protocol, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -517,6 +518,37 @@ def _opening(text: str) -> str:
     return " ".join(lines)[:OPENING_CHARS]
 
 
+#: What the build retrospective records as `made_by` on the source it adds; and, for one it added
+#: before it recorded that, the `added_by` and the name it wrote then.
+LESSON_JOB = "build-retrospective"
+_LESSON_ADDED_BY = "manager"
+_LESSON_NAME_PREFIX = "Build retrospective of "
+
+
+def source_is_lesson(meta: Dict[str, Any]) -> bool:
+    """Whether a source is a build-retrospective lesson, computed on read and never stored. One
+    that records `made_by` says so itself; an older one is the manager's with the retrospective's
+    name. An operator cannot add a source as the manager, so the name alone never marks one of
+    theirs."""
+    made_by = meta.get("made_by")
+    if isinstance(made_by, dict):
+        return made_by.get("job") == LESSON_JOB
+    name = meta.get("name")
+    return (
+        meta.get("added_by") == _LESSON_ADDED_BY
+        and isinstance(name, str)
+        and name.startswith(_LESSON_NAME_PREFIX)
+    )
+
+
+def _fact_is_lesson(fact: "_Fact", records: Dict[str, "_Record"]) -> bool:
+    """A fact every cited source of which is a lesson; one citing any other source is not."""
+    sources = fact.meta["sources"]
+    return bool(sources) and all(
+        s in records and source_is_lesson(records[s].meta) for s in sources
+    )
+
+
 class _Record:
     def __init__(self, meta: Dict[str, Any], text_root: Optional[str]) -> None:
         self.meta = meta
@@ -584,6 +616,7 @@ class _Record:
             # The agent whose run added it by path (`agents-add-files-to-the-vault-by-path`);
             # None for the operator's own uploads and every source written before it.
             "added_by": meta.get("added_by"),
+            "lesson": source_is_lesson(meta),
             "archived": self.archived,
             "archived_at": meta.get("archived_at"),
             "available": text is not None,
@@ -612,9 +645,11 @@ class _Fact:
         *,
         stale: bool = False,
         archived: bool = False,
+        lesson: bool = False,
     ) -> Dict[str, Any]:
         """As the map lists it, with *flags* (disputed, presumed, superseded_by) derived from the
-        contradictions that cite it. *stale*: a source of it changed after it was drawn."""
+        contradictions that cite it. *stale*: a source of it changed after it was drawn. *lesson*:
+        every source it cites is a build-retrospective lesson."""
         meta, claim = self.meta, self.claim
         marks = dict(flags or _UNDISPUTED)
         marks["stale"] = stale and not meta.get("superseded_at")
@@ -628,6 +663,7 @@ class _Fact:
             "kind": "fact",
             "name": claim[:MAX_NAME_CHARS] if claim else "A private fact",
             "type": "fact",
+            "lesson": lesson,
             "archived": archived,
             "visibility": meta["visibility"],
             "created_at": meta["created_at"],
@@ -748,7 +784,11 @@ def build_map(project_root: Path, private_root: Path) -> List[Dict[str, Any]]:
     flags = _all_flags(project_root, private_root)
     facts = _newest_first(
         [
-            fact.listed(flags.get(fact_id), stale=_is_stale(fact, records))
+            fact.listed(
+                flags.get(fact_id),
+                stale=_is_stale(fact, records),
+                lesson=_fact_is_lesson(fact, records),
+            )
             for fact_id, fact in _facts(project_root, private_root).items()
             if not fact.archived(records)
         ]
@@ -764,6 +804,55 @@ def build_map(project_root: Path, private_root: Path) -> List[Dict[str, Any]]:
         listed.append(source)
         listed.extend(under.get(source["id"], []))
     return listed + orphans
+
+
+MAP_PAGE = 50
+
+
+def page_map(
+    entries: List[Dict[str, Any]],
+    *,
+    cursor: Optional[str] = None,
+    kind: Optional[str] = None,
+    type: Optional[str] = None,  # noqa: A002 -- the filter's own name
+    since: Optional[str] = None,
+    source: Optional[str] = None,
+) -> Dict[str, Any]:
+    """One page of *entries* (the map in the order it is shown) for an agent: at most `MAP_PAGE`
+    of those passing the filters, `total` under them, and `next_cursor` for the next page (null on the
+    last). A cursor is the offset the page starts at; reading every page in turn returns each entry
+    once. Raises VaultError (400) for a filter or cursor that is not one."""
+    _check_filters(kind, type, since, source)
+    try:
+        start = int(cursor) if cursor not in (None, "") else 0
+        if start < 0:
+            raise ValueError
+    except ValueError:
+        raise VaultError(f"cursor must be one a map page gave, not {cursor!r}.") from None
+    dates = {
+        e["id"]: (e.get("dated") or e["created_at"][:10]) for e in entries if e["kind"] == "source"
+    }
+
+    def day(entry: Dict[str, Any]) -> str:
+        if entry["kind"] == "source":
+            return dates[entry["id"]]
+        home = next((s for s in entry.get("sources", []) if s in dates), None)
+        return dates[home] if home else entry["created_at"][:10]
+
+    kept = [
+        e
+        for e in entries
+        if (kind is None or e["kind"] == kind)
+        and (type is None or e["type"] == type)
+        and (since is None or day(e) >= since)
+        and (source is None or e["id"] == source or source in e.get("sources", []))
+    ]
+    end = start + MAP_PAGE
+    return {
+        "entries": kept[start:end],
+        "total": len(kept),
+        "next_cursor": str(end) if end < len(kept) else None,
+    }
 
 
 MIN_SEARCH_CHARS = 2
@@ -815,6 +904,216 @@ def _around(line: str, needle: str) -> str:
     at = max(0, line.casefold().find(needle))
     start = max(0, min(at - SEARCH_LINE_CHARS // 3, len(line) - SEARCH_LINE_CHARS))
     return line[start : start + SEARCH_LINE_CHARS]
+
+
+# ---------------------------------------------------------------------------
+# The agents' search
+# ---------------------------------------------------------------------------
+
+SEARCH_HITS = 5
+HIT_TEXT_CHARS = 300
+SEARCH_KINDS = ("source", "fact")
+_TERM_RE = re.compile(r"\w+")
+# A match in a fact's claim, an alias or a source's name weighs this against one only in a
+# source's body.
+_STRONG, _BODY = 2.0, 1.0
+
+
+def _terms(needle: str) -> List[str]:
+    """The query's distinct words of two characters or more, in order; the whole query when it has
+    none (a query of punctuation, or of one-letter words)."""
+    terms: List[str] = []
+    for word in _TERM_RE.findall(needle):
+        if len(word) >= MIN_SEARCH_CHARS and word not in terms:
+            terms.append(word)
+    return terms or [needle]
+
+
+def _aliases(meta: Dict[str, Any]) -> List[str]:
+    aliases = meta.get("aliases")
+    if not isinstance(aliases, list):
+        return []
+    return [alias for alias in aliases if isinstance(alias, str)]
+
+
+class _Candidate(NamedTuple):
+    id: str
+    kind: str
+    type: str
+    text: str
+    date: Tuple[str, str, str]
+    sources: Tuple[str, ...]
+    lesson: bool
+    # (where, case-folded text, strong), searched in order: the first that holds a term is where
+    # it matched.
+    fields: Tuple[Tuple[str, str, bool], ...]
+
+
+_Found = List[Tuple[str, str, bool]]
+
+
+def _candidates(project_root: Path, private_root: Path) -> List[_Candidate]:
+    """Every entry a search may answer: sources whose text is on this machine and facts whose
+    claim is, none of them archived."""
+    records = _records(project_root, private_root)
+    listed: List[_Candidate] = []
+    for record in records.values():
+        meta = record.meta
+        text = None if record.archived else record.text()
+        if text is None:
+            continue
+        listed.append(
+            _Candidate(
+                id=meta["id"],
+                kind="source",
+                type=meta["type"],
+                text=meta["name"],
+                date=(_source_date(meta), meta["created_at"], meta["created_at"]),
+                sources=(meta["id"],),
+                lesson=source_is_lesson(meta),
+                fields=(("name", meta["name"].casefold(), True), ("text", text.casefold(), False)),
+            )
+        )
+    for fact in _facts(project_root, private_root).values():
+        claim = fact.claim
+        if claim is None or fact.archived(records):
+            continue
+        listed.append(
+            _Candidate(
+                id=fact.meta["id"],
+                kind="fact",
+                type="fact",
+                text=claim,
+                date=_fact_order(fact, records),
+                sources=tuple(fact.meta["sources"]),
+                lesson=_fact_is_lesson(fact, records),
+                fields=(
+                    ("text", claim.casefold(), True),
+                    ("alias", "\n".join(_aliases(fact.meta)).casefold(), True),
+                ),
+            )
+        )
+    return listed
+
+
+def _matches(candidate: _Candidate, terms: List[str]) -> _Found:
+    """Each term *candidate* holds, as (term, where, strong)."""
+    found = []
+    for term in terms:
+        for where, text, strong in candidate.fields:
+            if term in text:
+                found.append((term, where, strong))
+                break
+    return found
+
+
+def _check_filters(
+    kind: Optional[str], type: Optional[str], since: Optional[str], source: Optional[str]
+) -> None:
+    if kind is not None and kind not in SEARCH_KINDS:
+        raise VaultError(f"kind must be source or fact, not {kind!r}.")
+    types = TYPES + ("fact",)
+    if type is not None and type not in types:
+        raise VaultError(f"type must be one of {', '.join(types)}, not {type!r}.")
+    if since is not None:
+        try:
+            check_dated(since)
+        except VaultError:
+            raise VaultError(
+                f"since must be a day written YYYY-MM-DD, such as 2026-09-01, not {since!r}."
+            ) from None
+    if source is not None and not _ID_RE.match(source):
+        raise VaultError(f"source must be a source id, src- and 12 hex characters, not {source!r}.")
+
+
+def _passes(
+    candidate: _Candidate,
+    kind: Optional[str],
+    type: Optional[str],
+    since: Optional[str],
+    source: Optional[str],
+) -> bool:
+    return (
+        (kind is None or candidate.kind == kind)
+        and (type is None or candidate.type == type)
+        and (since is None or candidate.date[0] >= since)
+        and (source is None or source in candidate.sources)
+    )
+
+
+_WHERE_WORDS = {"text": "its text", "alias": "an alias", "name": "its name"}
+
+
+def _why(candidate: _Candidate, found: _Found) -> str:
+    """The hit's reason line, from what matched and what the entry is; no model writes it."""
+    places: Dict[str, List[str]] = {}
+    for term, where, _strong in found:
+        places.setdefault(where, []).append(repr(term))
+    said = "; ".join(f"{', '.join(terms)} in {_WHERE_WORDS[w]}" for w, terms in places.items())
+    lesson = ", a build-retrospective lesson" if candidate.lesson else ""
+    if candidate.kind == "fact":
+        what = f"a fact{lesson}, citing {', '.join(candidate.sources)}"
+    else:
+        what = f"a {candidate.type} source{lesson}, dated {candidate.date[0]}"
+    return f"Matched {said}: {what}."
+
+
+def search_entries(
+    project_root: Path,
+    private_root: Path,
+    query: str,
+    *,
+    kind: Optional[str] = None,
+    type: Optional[str] = None,  # noqa: A002 -- the filter's own name
+    since: Optional[str] = None,
+    source: Optional[str] = None,
+) -> Dict[str, Any]:
+    """The agents' search: at most five sources and facts matching *query*, best first, as
+    `{hits, total}`, and `unfiltered_total` when filters were given and nothing passed them.
+
+    An entry matches when it holds any of the query's words, ignoring case, in a source's name or
+    text or a fact's claim or aliases. More distinct words matched comes first; then a rarer word,
+    and a match in a claim, an alias or a name rather than only in a source's body, weigh more;
+    then the newer entry. Being a lesson weighs nothing either way. Archived entries and text held
+    on another machine are never answered. Raises VaultError (400) for a query under two
+    characters, or a filter that is not one."""
+    needle = (query or "").strip().casefold()
+    if len(needle) < MIN_SEARCH_CHARS:
+        raise VaultError(f"A search needs at least {MIN_SEARCH_CHARS} characters.")
+    _check_filters(kind, type, since, source)
+    terms = _terms(needle)
+    candidates = _candidates(project_root, private_root)
+    matched = [(c, found) for c in candidates if (found := _matches(c, terms))]
+    # A rarer word weighs more: a smoothed inverse document frequency over what may be answered.
+    held = {
+        term: sum(1 for _c, f in matched if any(t == term for t, _w, _s in f)) for term in terms
+    }
+    weight = {t: math.log((len(candidates) + 1) / (held[t] + 1)) + 1.0 for t in terms}
+    passed = [(c, found) for c, found in matched if _passes(c, kind, type, since, source)]
+
+    def rank(item: Tuple[_Candidate, _Found]) -> Tuple[Any, ...]:
+        candidate, found = item
+        weighed = sum(weight[t] * (_STRONG if strong else _BODY) for t, _w, strong in found)
+        return (len(found), round(weighed, 9), candidate.date, candidate.id)
+
+    passed.sort(key=rank, reverse=True)
+    hits = []
+    for candidate, found in passed[:SEARCH_HITS]:
+        hit: Dict[str, Any] = {
+            "id": candidate.id,
+            "kind": candidate.kind,
+            "text": candidate.text[:HIT_TEXT_CHARS],
+            "lesson": candidate.lesson,
+            "matched": [{"term": t, "where": where} for t, where, _strong in found],
+            "why": _why(candidate, found),
+        }
+        if candidate.kind == "fact":
+            hit["cites"] = list(candidate.sources)
+        hits.append(hit)
+    answer: Dict[str, Any] = {"hits": hits, "total": len(passed)}
+    if not passed and any(value is not None for value in (kind, type, since, source)):
+        answer["unfiltered_total"] = len(matched)
+    return answer
 
 
 def private_text_is(holder: Optional[str]) -> str:
@@ -886,7 +1185,10 @@ def _read_fact(project_root: Path, private_root: Path, fact_id: str) -> Optional
     flags = _all_flags(project_root, private_root, contradictions, reports)
     records = _records(project_root, private_root)
     entry = fact.listed(
-        flags.get(fact_id), stale=_is_stale(fact, records), archived=fact.archived(records)
+        flags.get(fact_id),
+        stale=_is_stale(fact, records),
+        archived=fact.archived(records),
+        lesson=_fact_is_lesson(fact, records),
     )
     if fact.claim is None:
         entry.update(content=None, next_offset=None, note=_held_elsewhere(entry["holder"]))
@@ -1094,6 +1396,7 @@ def _store(
     extension: str,
     data: bytes,
     added_by: Optional[str] = None,
+    made_by: Optional[Dict[str, Any]] = None,
     entry_id: Optional[str] = None,
     stub: bool = True,
 ) -> Tuple[Dict[str, Any], str]:
@@ -1102,7 +1405,7 @@ def _store(
     *entry_id* and *stub* are for a source the Hub seeds (`seed_source`): its fixed id, and no
     stub of a private one under `knowledge/`."""
     entry_id = entry_id or f"src-{secrets.token_hex(6)}"
-    meta = {
+    meta: Dict[str, Any] = {
         "id": entry_id,
         "name": name,
         "type": type,
@@ -1117,6 +1420,8 @@ def _store(
     }
     if added_by is not None:
         meta["added_by"] = added_by
+    if made_by is not None:
+        meta["made_by"] = made_by
     tracked = tracked_root(project_root)
     body_root = tracked if visibility == "tracked" else str(private_root)
     # The body before its metadata: the .json is what lists an entry, so a failure in between
@@ -1131,6 +1436,8 @@ def _store(
         stub["holder"] = meta["holder"]
         if added_by is not None:
             stub["added_by"] = added_by
+        if made_by is not None:
+            stub["made_by"] = made_by
         storage.write(tracked, f"{SOURCES}/{entry_id}.json", _encode(stub))
     return meta, body_root
 
@@ -1145,10 +1452,11 @@ def add_source(
     visibility: str,
     dated: Optional[str] = None,
     added_by: Optional[str] = None,
+    made_by: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Write a new source and answer it as the map lists it. Checked before anything is written.
     *dated* is the day it was said (YYYY-MM-DD), which decides the newer side of a
-    contradiction."""
+    contradiction. *made_by* names the Hub job that wrote it, as `{"job": ...}`."""
     name = _checked_fields(
         project_root, private_root, name=name, type=type, visibility=visibility, dated=dated
     )
@@ -1174,6 +1482,7 @@ def add_source(
         extension="md",
         data=data,
         added_by=added_by,
+        made_by=made_by,
     )
     return _Record(meta, body_root).listed(content)
 
@@ -2449,8 +2758,8 @@ def _encode(meta: Any) -> bytes:
 def render_turn_index(entries: List[Dict[str, Any]]) -> List[str]:
     """The Knowledge vault section of a turn's context, or nothing for an empty vault.
 
-    One line that says the vault exists, how many entries it holds and which tools read it. It
-    deliberately names no entry, so its cost does not grow with the vault (the operator's choice,
+    One line that says the vault exists, how many entries it holds and which tools read it, search
+    first and the map as a paged browse. It deliberately names no entry, so its cost does not grow with the vault (the operator's choice,
     2026-10-09, over an index of entries capped at 2,000 characters)."""
     if not entries:
         return []
@@ -2459,6 +2768,7 @@ def render_turn_index(entries: List[Dict[str, Any]]) -> List[str]:
     return [
         "### Knowledge vault",
         f"- This project has a knowledge vault with {count} {noun} (meeting transcripts, rules, "
-        "documents): `vault_map()` lists them and `vault_read(entry_id)` reads one. Check it "
-        "before guessing at what the business decided.",
+        "documents, lessons from past builds): `vault_search(query)` finds the entries that "
+        "answer a question, `vault_read(entry_id)` reads one, and `vault_map()` browses them a "
+        "page at a time. Search it before guessing at what the business decided.",
     ]

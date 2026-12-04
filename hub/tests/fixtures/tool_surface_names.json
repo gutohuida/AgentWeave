@@ -321,7 +321,16 @@
   "vault_archive": [
     "entry_id"
   ],
-  "vault_map": [],
+  "vault_fact_uses": [
+    "fact_id"
+  ],
+  "vault_map": [
+    "cursor",
+    "kind",
+    "since",
+    "source",
+    "type"
+  ],
   "vault_read": [
     "entry_id",
     "offset"
@@ -341,5 +350,12 @@
   ],
   "vault_restore": [
     "entry_id"
+  ],
+  "vault_search": [
+    "kind",
+    "query",
+    "since",
+    "source",
+    "type"
   ]
 }
