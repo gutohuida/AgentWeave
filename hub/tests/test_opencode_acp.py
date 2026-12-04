@@ -31,6 +31,10 @@ FIXTURES = Path(__file__).parent / "fixtures" / "opencode"
 
 def recording(name: str, workspace: Path) -> List[Dict[str, Any]]:
     text = (FIXTURES / f"acp-{name}.jsonl").read_text(encoding="utf-8")
+    if sys.platform != "win32":
+        # Recorded on Windows: a path under the workspace is `<WS>\\name`, which on POSIX would
+        # name a file beside the workspace, not inside it, and be judged outside.
+        text = text.replace("<WS>\\\\", "<WS>/")
     ws = str(workspace).replace("\\", "\\\\")
     return [json.loads(line.replace("<WS>", ws)) for line in text.splitlines() if line.strip()]
 
