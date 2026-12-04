@@ -1690,6 +1690,25 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
             ),
         ),
         _Operation(
+            tool="vault_search",
+            args="query, kind=None, type=None, since=None, source=None",
+            method="GET",
+            path="/vault/search-entries",
+            fields=("query", "kind", "type", "since", "source"),
+            required=("query",),
+            text=(
+                "search the project's knowledge vault for the entries that answer a question: at "
+                "most 5 sources and facts matching any of the query's words (at least two "
+                "characters) in a source's name or text or a fact's claim or aliases, best first, "
+                "each with its id, kind, text, the words it matched and where, whether it is a "
+                "lesson from a past build, and the sources a fact cites, with the total that "
+                "matched. Filters: kind (source or fact), type, since (YYYY-MM-DD) and source (a "
+                "src- id); when they leave nothing, unfiltered_total says how many match without "
+                "them. Search here before guessing at what the business decided, then read a hit "
+                "with vault_read."
+            ),
+        ),
+        _Operation(
             tool="vault_map",
             args="",
             method="GET",
@@ -1700,9 +1719,9 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "the project's knowledge vault: meeting transcripts, business rules, documents and "
                 "examples the operator gave the project, in areas ordered by how often profiles have "
                 "read them, then newest first (fetches is how many times profiles have read an "
-                "entry), each with its id, type, name and opening lines. Read it to find what the "
-                "business decided before you guess; an entry marked unavailable is private to "
-                "another machine."
+                "entry), each with its id, type, name, lesson mark and opening lines. To find what "
+                "answers a question, use vault_search first: the map is for browsing; an entry "
+                "marked unavailable is private to another machine."
             ),
         ),
         _Operation(

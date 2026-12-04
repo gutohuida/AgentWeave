@@ -341,5 +341,12 @@
   ],
   "vault_restore": [
     "entry_id"
+  ],
+  "vault_search": [
+    "kind",
+    "query",
+    "since",
+    "source",
+    "type"
   ]
 }
