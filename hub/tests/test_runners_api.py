@@ -214,7 +214,7 @@ async def test_launchability_by_provider_probes_every_catalog_provider_with_no_r
     )
     assert resp.status_code == 200
     providers = resp.json()["providers"]
-    assert set(providers.keys()) == {"claude", "codex", "copilot"}
+    assert set(providers.keys()) == {"claude", "codex", "copilot", "opencode"}
     for verdict in providers.values():
         assert "runnable" in verdict
         assert "reason" in verdict

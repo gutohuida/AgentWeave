@@ -129,7 +129,8 @@
       "session_premium_requests_total": null,
       "session_totals": null,
       "credit_session_new": null,
-      "api_key_source": null
+      "api_key_source": null,
+      "reported_estimate_usd_micros": null
     },
     "session_id": "39ad524c-b7f7-4ae6-a480-2c57ee1180e2"
   },
@@ -204,7 +205,8 @@
         "reasoning_tokens": 0
       },
       "credit_session_new": null,
-      "api_key_source": null
+      "api_key_source": null,
+      "reported_estimate_usd_micros": null
     },
     "session_id": "sess-usage"
   },
@@ -329,7 +331,8 @@
       "session_premium_requests_total": null,
       "session_totals": null,
       "credit_session_new": null,
-      "api_key_source": null
+      "api_key_source": null,
+      "reported_estimate_usd_micros": null
     },
     "session_id": null
   },
