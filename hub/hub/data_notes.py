@@ -147,6 +147,35 @@ not. When the archive cannot be read (its file is missing or damaged, or a table
 the live one has), the query answers from live rows and its result's `archive_note` names each
 table left out and why; otherwise `archive_note` is null.""",
     ),
+    (
+        "A send-back's fault side is its latest send_back_faults row",
+        """Whose fault a send-back was is not on `task_transitions`: it is in `send_back_faults`, one row
+per decision about a send-back, joined by `send_back_faults.transition_id = task_transitions.id`.
+`side` is `work` (the builder's change), `spec` (the specification it was built against),
+`harness` (the checks, tools or environment), `merge` (a conflict with other work), `paperwork`
+(evidence or records only), or `pending` while it awaits a label. `decided_by` is `rule` (the
+Hub, where the side is plain, and every `pending`), `reviewer`, `classifier`, `operator`,
+`backfill` or `builder`; `contested` is 1 on a builder's contest row, which repeats the side it
+contests; `basis` is the sentence or quoted line the side rests on. A side can change (classified,
+contested, overruled), and rows are never updated, so the current side is the row with the highest
+`sequence` for its `transition_id`; joining every row counts a send-back once per decision. A
+send-back recorded before sides existed has no row until it is backfilled.
+
+```sql
+with side as (  -- one row per send-back: its latest decision
+  select f.transition_id, f.side, f.decided_by, f.contested
+  from send_back_faults f
+  where f.sequence = (select max(l.sequence) from send_back_faults l
+                      where l.transition_id = f.transition_id))
+select coalesce(side.side, '(unlabelled)') as "Side",
+       sum(side.contested) as "Contested",
+       count(*) as "Send-backs"
+from task_transitions s left join side on side.transition_id = s.id
+where s.to_status = 'revision_needed'
+group by 1
+order by 3 desc
+```""",
+    ),
 )
 
 #: The worked examples, one per chart kind, as (kind, question, query). Each reads only `tasks` and

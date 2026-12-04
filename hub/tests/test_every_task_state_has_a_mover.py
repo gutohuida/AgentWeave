@@ -122,7 +122,12 @@ async def _move(task_id: str, to_status: str, agent: str):
                 task_id,
                 # A reviewer's send-back names why (FR-9, `every send-back says why`).
                 (
-                    TaskUpdate(status=to_status, reason_class="defect", notes="It is wrong.")
+                    TaskUpdate(
+                        status=to_status,
+                        reason_class="defect",
+                        fault_side="work",
+                        notes="It is wrong.",
+                    )
                     if to_status == "revision_needed"
                     else TaskUpdate(status=to_status)
                 ),

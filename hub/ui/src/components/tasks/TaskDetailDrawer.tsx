@@ -28,6 +28,7 @@ import {
 import { useAgents } from '@/api/agents'
 import { useSpecCoverageMany, useSpecDocuments } from '@/api/spec'
 import { TaskTransitionHistory } from '@/components/tasks/TaskTransitionHistory'
+import { FAULT_SIDE_OPTIONS } from '@/lib/faultSides'
 import { LandingRemedies, LandWait } from '@/components/tasks/LandingRefusal'
 import { TaskLanding } from '@/components/tasks/TaskLanding'
 import { PullRequestLine } from '@/components/spec/PullRequestLine'
@@ -329,6 +330,8 @@ export function TaskDetailDrawer({ task, onClose, onOpenRequirement, initialView
   const open = task !== null
   const people = task ? builderAndReviewer(task) : { builder: null, reviewer: null }
   const [refusal, setRefusal] = useState<string | null>(null)
+  const [sendBackSide, setSendBackSide] = useState('')
+  useEffect(() => setSendBackSide(''), [task?.id])
   // Set when Land was refused by failing checks alone: the operator may land anyway, saying why.
   const [checksOverride, setChecksOverride] = useState(false)
   // The gate's structured refusal behind a refused landing, so each cause is shown with its remedy.
@@ -1328,6 +1331,22 @@ export function TaskDetailDrawer({ task, onClose, onOpenRequirement, initialView
                   )}
                   {(task.status === 'completed' || task.status === 'approved') &&
                     moves.includes('revision_needed') && (
+                      <>
+                      <select
+                        aria-label="Whose fault, if you know"
+                        data-testid={`task-send-back-side-${task.id}`}
+                        value={sendBackSide}
+                        onChange={(e) => setSendBackSide(e.target.value)}
+                        className="text-[11px] rounded px-1 py-0.5"
+                        style={{ border: '1px solid var(--border)', background: 'var(--surface)' }}
+                      >
+                        <option value="">Whose fault: decide for me</option>
+                        {FAULT_SIDE_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
                       <button
                         type="button"
                         data-testid={`task-send-back-${task.id}`}
@@ -1337,7 +1356,11 @@ export function TaskDetailDrawer({ task, onClose, onOpenRequirement, initialView
                         onClick={() => {
                           setRefusal(null)
                           updateTask.mutate(
-                            { id: task.id, status: 'revision_needed' },
+                            {
+                              id: task.id,
+                              status: 'revision_needed',
+                              ...(sendBackSide ? { fault_side: sendBackSide } : {}),
+                            },
                             {
                               onError: (error: unknown) =>
                                 setRefusal(readableApiError(error, 'The Hub refused this send-back.')),
@@ -1347,6 +1370,7 @@ export function TaskDetailDrawer({ task, onClose, onOpenRequirement, initialView
                       >
                         Send back
                       </button>
+                      </>
                     )}
                   {taskMoves.closes?.includes('done_elsewhere') && (
                     <button

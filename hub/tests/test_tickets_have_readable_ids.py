@@ -496,6 +496,8 @@ _ROUTE_BODIES = {
     ("GET", "/tasks/{task_id}/story"): None,
     ("GET", "/tasks/{task_id}/moves"): None,
     ("GET", "/tasks/{task_id}/transitions"): None,
+    # An unknown side is refused (422) only once the task resolved; an unresolved door is 404.
+    ("PUT", "/tasks/{task_id}/send-backs/{transition_id}/side"): {"side": "nobody's"},
     ("POST", "/tasks/{task_id}/dependencies"): {"depends_on": "bps-1"},
     ("DELETE", "/tasks/{task_id}/dependencies/{depends_on}"): None,
     ("POST", "/agent-actions/tasks/{task_id}/hand-out"): {"agent": "dev", "review": False},
