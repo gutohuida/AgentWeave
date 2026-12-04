@@ -53,6 +53,7 @@ from ...db.models import (
     Project,
     Run,
     Runner,
+    SettingsProposal,
 )
 from ...runner_provider import has_provider
 from ...schemas.agents import RunFacts, fit_run_error
@@ -70,7 +71,9 @@ conversations_router = APIRouter(prefix="/conversations", tags=["conversations"]
 # Instance-level: several projects' listings at once, for the rail (`list_sidebar_conversations`).
 instance_conversations_router = APIRouter(prefix="/conversations", tags=["conversations"])
 
-TimelineEntryKind = Literal["operator_input", "agent_output", "inbound_peer", "outbound_peer"]
+TimelineEntryKind = Literal[
+    "operator_input", "agent_output", "inbound_peer", "outbound_peer", "settings_proposal"
+]
 
 
 class TimelineEntry(BaseModel):
@@ -102,6 +105,10 @@ class TimelineEntry(BaseModel):
     #: `delivery_state == "abandoned"` — an operator withdrawal reaches the same `withdrawn`
     #: state and carries no reason, which is what distinguishes the two.
     abandoned_reason: Optional[str] = None
+    #: settings_proposal only: the proposal this entry places in the conversation, at its
+    #: `created_at` (`agents-propose-settings-changes-the-operator-edits-and-applies`, D5). The
+    #: card reads the proposal itself from the project's settings-proposals list.
+    proposal_id: Optional[str] = None
 
 
 ConversationAttention = Literal["running", "waiting", "idle"]
@@ -274,6 +281,17 @@ def _message_to_timeline(msg: Message) -> TimelineEntry:
         timestamp=msg.timestamp,
         participant=msg.recipient,
         subject=msg.subject,
+    )
+
+
+def _proposal_to_timeline(proposal: SettingsProposal) -> TimelineEntry:
+    return TimelineEntry(
+        id=proposal.id,
+        kind="settings_proposal",
+        content=proposal.summary or "",
+        timestamp=proposal.created_at,
+        run_id=proposal.run_id,
+        proposal_id=proposal.id,
     )
 
 
@@ -991,11 +1009,22 @@ async def get_chat_history(
         .order_by(Message.timestamp.asc())
     )
 
-    hop_budget, output_res, delivered_res, outbound_res = await asyncio.gather(
+    # A settings proposal an agent made in this conversation sits among its messages (D5).
+    proposal_q = (
+        select(SettingsProposal)
+        .where(
+            SettingsProposal.project_id == project_id,
+            SettingsProposal.conversation_id == conversation_id,
+        )
+        .order_by(SettingsProposal.created_at.asc())
+    )
+
+    hop_budget, output_res, delivered_res, outbound_res, proposal_res = await asyncio.gather(
         _hop_budget(session, project_id),
         session.execute(output_q),
         session.execute(delivered_q),
         session.execute(outbound_q),
+        session.execute(proposal_q),
     )
 
     entries: List[TimelineEntry] = []
@@ -1005,6 +1034,7 @@ async def get_chat_history(
         for entry in delivered_res.scalars().all()
     )
     entries.extend(_message_to_timeline(m) for m in outbound_res.scalars().all())
+    entries.extend(_proposal_to_timeline(p) for p in proposal_res.scalars().all())
     waiting, abandoned = _split_undelivered(
         await _queued_entries_for(session, project_id, agent, hop_budget, conversation_id)
     )

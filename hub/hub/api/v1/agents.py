@@ -1746,6 +1746,40 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
             ),
         ),
         _Operation(
+            tool="propose_settings_change",
+            args="entries, summary=''",
+            method="POST",
+            path="/settings-proposals",
+            fields=("entries", "summary"),
+            required=(),
+            text=(
+                "ask the operator to change this project's settings, as one object they edit "
+                "and apply: `entries` is a list of "
+                '`{"setting", "value", "purpose"}`, each `setting` a dotted address as '
+                "`read_settings` lists it (`project.checks.<check>.timeout_seconds`, "
+                "`project.generated_files`, `agent.<name>.<field>`, `runner.<id>.<field>`). "
+                "Nothing changes until the operator applies it; they may edit values and remove "
+                "settings, never add one. A purpose is required for every entry; a credential "
+                "is never named. Refused 422 naming the entry and its `code` "
+                "(`unknown_setting`, `credential_setting`, `credential_value`, "
+                "`purpose_missing`, `overlapping_settings`, `no_entries`), recording nothing. "
+                "You are not told the outcome: read the settings to see it."
+            ),
+        ),
+        _Operation(
+            tool="read_settings",
+            args="prefix=''",
+            method="GET",
+            path="/settings",
+            fields=("prefix",),
+            required=(),
+            text=(
+                "the current value of every setting a change may name whose address starts with "
+                "`prefix`, as `{settings: [{setting, label, group, value}]}`; credentials are "
+                "never listed and secret-looking values come back `<redacted>`."
+            ),
+        ),
+        _Operation(
             tool="read_shells",
             args="",
             method="GET",

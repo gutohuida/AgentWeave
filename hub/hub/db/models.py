@@ -4333,3 +4333,33 @@ class OverviewNote(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     cites: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     firing_event_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+
+class SettingsProposal(Base):
+    """A change to the operator's settings an agent (or Hub code) proposes and only the operator
+    applies (`agents-propose-settings-changes-the-operator-edits-and-applies`, D1, migration 0206).
+
+    `entries` is `[{setting, value_at_proposal, proposed_value, purpose}]`, each `setting` a dotted
+    address `settings_registry` resolves. `source` is `agent` (the propose tool; `from_agent`,
+    `run_id` and `conversation_id` say who and where) or `manager` (Hub code; all three null).
+    `status` is `open`, `applied` or `discarded`; `applied_entries` is what Apply saved,
+    `[{setting, value}]`, and `decided_by`/`decided_at` who decided and when.
+    """
+
+    __tablename__ = "settings_proposals"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    from_agent: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    run_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    conversation_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    entries: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="open", nullable=False)
+    applied_entries: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    decided_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    decided_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+    __table_args__ = (Index("ix_settings_proposals_project_status", "project_id", "status"),)

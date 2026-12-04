@@ -20,6 +20,7 @@ import { CommandPalette } from '@/components/palette/CommandPalette'
 import { ProjectManagerModal, type ProjectManagerMode } from '@/components/projects/ProjectManagerModal'
 import { useSpecDocuments } from '@/api/spec'
 import { useTasks } from '@/api/tasks'
+import { useOpenSettingsProposalCount } from '@/api/settingsProposals'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/common/Icon'
 import { useSSE } from '@/hooks/useSSE'
@@ -210,6 +211,9 @@ export default function App() {
   const { data: specDocuments } = useSpecDocuments()
   const { data: taskPage } = useTasks()
   const allTasks = taskPage?.tasks
+  // Settings proposals waiting on the operator: Overview's badge (D8), from the same read as
+  // Overview's list and the conversation's card. Zero shows no badge.
+  const openProposals = useOpenSettingsProposalCount()
   const resolvedConversationId = resolveConversationSelection(
     destination,
     projectConversations?.conversations ?? [],
@@ -774,7 +778,7 @@ export default function App() {
                       ? topBarTabFor(destination.tab)
                       : null
                 }
-                counts={{ tasks: awaitingReview }}
+                counts={{ tasks: awaitingReview, overview: openProposals }}
                 directoryAvailable={currentProject.directory_state === 'available'}
                 onSelectTab={(tab) => openProjectTab(currentProject.id, tab)}
                 onSelectProject={(id) => navigateTo(projectDestination(id))}
