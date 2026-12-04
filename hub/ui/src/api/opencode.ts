@@ -27,10 +27,12 @@ interface WireSource {
 interface WireSignIns {
   install: { state: 'ready'; version: string } | { state: 'missing' } | { state: 'old'; version: string; required: string }
   sources: WireSource[]
-  providers: Array<{ id: string; label: string; env_var: string }>
+  providers: Array<{ id: string; label: string; env_var: string | null }>
 }
 
-function fromWire(wire: WireSignIns): OpenCodeSignIns {
+/** A provider with no usual variable (302.AI in OpenCode 2.4.4) is answered `env_var: null`: it reads as
+ *  an empty suggestion, so the operator names the variable themselves. */
+export function fromWire(wire: WireSignIns): OpenCodeSignIns {
   return {
     install: wire.install,
     sources: wire.sources.map((s) => ({
@@ -41,7 +43,7 @@ function fromWire(wire: WireSignIns): OpenCodeSignIns {
       ...(s.env_var ? { envVar: s.env_var } : {}),
       ...(s.env_var_set != null ? { envVarSet: s.env_var_set } : {}),
     })),
-    providers: wire.providers.map((p) => ({ id: p.id, label: p.label, envVar: p.env_var })),
+    providers: wire.providers.map((p) => ({ id: p.id, label: p.label, envVar: p.env_var ?? '' })),
   }
 }
 

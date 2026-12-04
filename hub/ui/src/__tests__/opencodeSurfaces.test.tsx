@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentSettingsPage } from '@/components/agents/AgentSettingsPage'
 import { PoolEditor } from '@/components/agents/pool/PoolEditor'
+import { fromWire } from '@/api/opencode'
+import { OpenCodeAccess } from '@/components/agents/pool/OpenCodeAccess'
 import { OpenCodeSignInsSection } from '@/components/settings/OpenCodeSignInsSection'
 import { PermissionsSettings } from '@/components/settings/GeneralSettings'
 import type { AgentSummary } from '@/api/agents'
@@ -33,7 +35,8 @@ const remove = vi.fn()
 let current: typeof signIns = signIns
 let roster: AgentSummary[] = []
 
-vi.mock('@/api/opencode', () => ({
+vi.mock('@/api/opencode', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/opencode')>()),
   useOpenCodeSignIns: () => ({ data: current, isLoading: false, error: null }),
   useAddOpenCodeProvider: () => ({ mutate: add, isPending: false, error: null, reset: vi.fn() }),
   useRemoveOpenCodeProvider: () => ({ mutate: remove, isPending: false, error: null, reset: vi.fn() }),
@@ -143,6 +146,30 @@ describe("OpenCode sign-ins on the project's settings", () => {
     await userEvent.click(screen.getByRole('button', { name: /Add$/ }))
     expect(add).toHaveBeenCalledTimes(1)
     expect(add.mock.calls[0]![0]).toEqual({ provider: 'groq', apiKeyVar: 'GROQ_API_KEY' })
+  })
+
+  it('picks a provider the route answers with no usual variable, leaving the variable for the operator', async () => {
+    // The route's real shape: 302.AI has `env_var: null` in OpenCode 2.4.4's catalogue.
+    const wire = fromWire({
+      install: { state: 'ready', version: '2.4.4' },
+      sources: [],
+      providers: [
+        { id: '302ai', label: '302.AI', env_var: null },
+        { id: 'groq', label: 'Groq', env_var: 'GROQ_API_KEY' },
+      ],
+    })
+    const onAdd = vi.fn()
+    render(<OpenCodeAccess install={wire.install} sources={wire.sources} providers={wire.providers} onAddProvider={onAdd} onRemoveProvider={vi.fn()} />)
+    const search = screen.getByRole('combobox', { name: 'Provider to set up' })
+    await userEvent.click(search)
+    await userEvent.type(search, '302')
+    await userEvent.click(within(screen.getByRole('listbox', { name: 'Providers' })).getByText('302.AI'))
+    const variable = screen.getByPlaceholderText('Variable holding the key') as HTMLInputElement
+    expect(variable.value).toBe('')
+    expect((screen.getByRole('button', { name: /Add$/ }) as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.type(variable, 'AI302_KEY')
+    await userEvent.click(screen.getByRole('button', { name: /Add$/ }))
+    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ id: '302ai' }), 'AI302_KEY')
   })
 
   it('shows the install notice when OpenCode is not installed', () => {
