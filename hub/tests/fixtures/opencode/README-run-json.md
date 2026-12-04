@@ -1,7 +1,7 @@
 # `run-json-*.jsonl` — spike `OCFR-9`
 
-Kept apart from this directory's `README.md` (on OCFR-4's branch) so the two branches merge
-cleanly; fold it into that README's list once both have landed.
+Kept apart from this directory's `README.md`, which OCFR-4's branch extends with its `acp-*.jsonl`
+section, so the two branches merge cleanly; fold it into that README once both have landed.
 
 Recorded on **OpenCode v2.4.4** (Windows 11, 2026-12-04) by `record_run_json.py` in this directory:
 
