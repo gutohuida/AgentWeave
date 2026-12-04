@@ -19,7 +19,6 @@ import asyncio
 from typing import Any, Dict, List, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ... import opencode_home
@@ -27,11 +26,12 @@ from ...auth import get_project
 from ...db.engine import get_session
 from ...db.models import Project
 from ...runner_provider import opencode_hub_provider_problem
+from ...schemas.common import RequestModel
 
 router = APIRouter(prefix="/opencode", tags=["opencode"])
 
 
-class OpenCodeProviderIn(BaseModel):
+class OpenCodeProviderIn(RequestModel):
     provider: Any = None
     api_key_var: Any = None
 
