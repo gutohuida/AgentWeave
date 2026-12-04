@@ -11,7 +11,7 @@ and the *name* of the variable holding its key; never the key. NULL, every exist
 value, is none.
 
 Rollback: the downgrade drops the column. The code before this change never reads it; a runner's
-own `provider_config` (0204's) is untouched either way.
+own `provider_config` (0118's) is untouched either way.
 
 Guarded for a missing `projects` (an upgrade starting from an early revision reaches this with only
 that revision's tables) and for a column `create_all` already built.
