@@ -18,5 +18,22 @@
   "note": null,
   "reason_class": "merge-needed",
   "reason": "The work is right; main moved under it, so merge main into the branch and complete again.",
+  "fault": {
+    "side": "merge",
+    "decided_by": "reviewer",
+    "basis": "The work is right; main moved under it, so merge main into the branch and complete again.",
+    "contested": false,
+    "words": "merge fault (decided by the reviewer)",
+    "history": [
+      {
+        "side": "merge",
+        "decided_by": "reviewer",
+        "contested": false,
+        "basis": "The work is right; main moved under it, so merge main into the branch and complete again.",
+        "actor": "reviewer",
+        "at": "2026-10-30T04:00:00+00:00"
+      }
+    ]
+  },
   "created_at": "2026-10-30T04:00:00+00:00"
 }

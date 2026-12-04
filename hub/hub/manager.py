@@ -69,6 +69,7 @@ MENDER = "mender"
 BUILD_RETROSPECTIVE = "build-retrospective"
 PRE_MORTEM = "pre-mortem"
 OVERVIEW_NOTE = "overview-note"
+SEND_BACK_CLASSIFIER = "send-back-classifier"
 
 
 @dataclass(frozen=True)
@@ -202,6 +203,25 @@ JOBS = (
             button="Refresh note",
             where="the Overview's Briefing",
             automatic="when a new visit to the Overview starts and something changed",
+        ),
+    ),
+    JobSpec(
+        key=SEND_BACK_CLASSIFIER,
+        title="Send-back classifier",
+        description=(
+            "Says whose fault a send-back was where nobody has: the Hub's own that is not plain "
+            "(a failing check, a pull request's CI) and yours when you name no side. It reads the "
+            "check output and cites the line it rests on; a label whose line is not in that output "
+            "is thrown away. It also settles a side a builder contests. Fires when a send-back's "
+            "side is pending or contested (automatic), and when you press Label past send-backs, "
+            "which labels every send-back with no side and every one still pending. Needs a "
+            "runner. Off: such sides stay pending and are charged to no model."
+        ),
+        trigger="send_back_pending",
+        firing_choice=FiringChoice(
+            button="Label past send-backs",
+            where="the Manager page",
+            automatic="when a send-back's side is pending or contested",
         ),
     ),
     # The one entry that is an agent, not a one-shot spawn (`stalls.py`): its runner and model

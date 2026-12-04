@@ -532,7 +532,7 @@ def approve(base, task_id):
 
 def send_back(base, task_id):
     code, out = api("PATCH", f"{base}/tasks/{task_id}",
-                    {"status": "revision_needed", "reason_class": "defect",
+                    {"status": "revision_needed", "reason_class": "defect", "fault_side": "work",
                      "notes": "The drive's operator sends this back: the file's line is wrong."})
     if code != 200 or status_of(task_id) != "revision_needed":
         raise Setup(f"the operator's send-back: {code} {status_of(task_id)} {str(out)[:300]}")

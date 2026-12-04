@@ -484,3 +484,79 @@ async def test_a_backtracking_regex_does_not_stall_the_loop(seeded, monkeypatch)
             await run_query(A, BACKTRACKING)
     assert stopped.value.code == "timeout"
     assert probe.worst < STALL_LIMIT, f"the loop stalled {probe.worst * 1000:.0f} ms: {probe.why}"
+
+
+# ------------------------------------------- every-send-back-says-whose-fault-it-was, FR-11
+
+
+async def test_fault_side_is_queryable_from_task_transitions_and_described(seeded):
+    """side-queryable: a query over task_transitions reads each send-back's current side and who
+    decided it, and the data notes' own example runs as written."""
+    from hub import data_notes
+    from hub.db.models import SendBackFault, TaskTransition
+
+    async with async_session_factory() as db:
+        for n, decisions in enumerate(
+            (
+                [("pending", "rule", False), ("harness", "classifier", False)],
+                [("work", "reviewer", False)],
+            )
+        ):
+            transition = f"ttr-dqfault{n}"
+            db.add(
+                TaskTransition(
+                    id=transition,
+                    project_id=A,
+                    task_id=f"task-{A[-4:]}0003",
+                    from_status="under_review",
+                    to_status="revision_needed",
+                    actor_kind="operator",
+                )
+            )
+            for k, (side, decided_by, contested) in enumerate(decisions):
+                db.add(
+                    SendBackFault(
+                        id=f"sbf-dq{n}{k}",
+                        project_id=A,
+                        task_id=f"task-{A[-4:]}0003",
+                        transition_id=transition,
+                        side=side,
+                        decided_by=decided_by,
+                        contested=contested,
+                        basis="a line",
+                    )
+                )
+        # Another project's send-back, which no query of A's may count.
+        db.add(
+            SendBackFault(
+                id="sbf-dqother",
+                project_id=B,
+                task_id=f"task-{B[-4:]}0000",
+                transition_id="ttr-dqother",
+                side="spec",
+                decided_by="operator",
+                basis="b line",
+            )
+        )
+        await db.commit()
+
+    latest = await run_query(
+        A,
+        "select s.id, f.side, f.decided_by from task_transitions s "
+        "join send_back_faults f on f.transition_id = s.id "
+        "where s.to_status = 'revision_needed' and f.sequence = ("
+        "select max(l.sequence) from send_back_faults l where l.transition_id = s.id) "
+        "order by s.id",
+    )
+    assert latest["rows"] == [
+        ["ttr-dqfault0", "harness", "classifier"],
+        ["ttr-dqfault1", "work", "reviewer"],
+    ]
+
+    trap = dict(data_notes.TRAPS)["A send-back's fault side is its latest send_back_faults row"]
+    for word in ("work", "spec", "harness", "merge", "paperwork", "pending", "decided_by"):
+        assert f"`{word}`" in trap, word
+    example = trap.split("```sql\n", 1)[1].split("```", 1)[0]
+    by_side = await run_query(A, example)
+    assert sorted(tuple(row) for row in by_side["rows"]) == [("harness", 0, 1), ("work", 0, 1)]
+    assert "send_back_faults" in {t["name"] for t in query_reference()["tables"]}
