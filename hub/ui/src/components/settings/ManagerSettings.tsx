@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { Icon } from '@/components/common/Icon'
+import { Button } from '@/components/ui/button'
 import { MenuSelect } from '@/components/ui/menu'
 import { SettingsGroup, SettingsPage, SettingsRow } from '@/components/ui/settings'
 import { Switch } from '@/components/ui/switch'
@@ -42,6 +43,21 @@ export interface RunLogView {
   loadingOlder?: boolean
 }
 
+/** A job's own button drawn on its Manager entry (the send-back classifier's Label past send-backs):
+ *  what pressing it did, and how to press it. */
+export interface ManagerJobButton {
+  /** What pressing it does, beside the button. */
+  description: string
+  /** Said once the press is accepted. */
+  startedNote: string
+  pending: boolean
+  /** The press was accepted: the job is working in the background. */
+  started: boolean
+  /** Why the Hub refused the press, in words. */
+  refusal?: string | null
+  onPress: () => void
+}
+
 /** The run a `run=<run_id>` link opened: the run once read, and why it could not be. */
 export interface RunDetailView {
   runId: string
@@ -63,6 +79,7 @@ export function ManagerSettings({
   subjectLabel,
   controlsUnavailable,
   notices,
+  buttons,
   now,
   onChange,
 }: {
@@ -88,6 +105,8 @@ export function ManagerSettings({
   controlsUnavailable?: string | null
   /** A refused save, under the page heading. */
   notices?: React.ReactNode
+  /** The buttons drawn on a job's own entry, by job key: only a job whose button lives on this page. */
+  buttons?: Record<string, ManagerJobButton>
   now: Date
   onChange: (key: string, input: ManagerJobInput, said: string) => void
 }) {
@@ -193,6 +212,7 @@ export function ManagerSettings({
                   }
                 />
               ) : null}
+              {job.firing_choice && buttons?.[job.key] ? <JobButton label={job.firing_choice.button} jobKey={job.key} button={buttons[job.key]} /> : null}
               {blocked ? (
                 <p className="aw-inline-warning">
                   <Icon name="warning" size={13} /> On, but it has no runner, so it will not run.
@@ -215,6 +235,32 @@ export function ManagerSettings({
 
 
 /** `check_now` → "Check now": the trigger as words. */
+/** A job's button as a row of its entry, with what the press did said beneath it rather than hidden. */
+function JobButton({ label, jobKey, button }: { label: string; jobKey: string; button: ManagerJobButton }) {
+  return (
+    <>
+      <SettingsRow
+        label={label}
+        description={button.description}
+        control={
+          <Button variant="outline" size="sm" data-slot={`manager-job-${jobKey}-run`} disabled={button.pending} onClick={button.onPress}>
+            {label}
+          </Button>
+        }
+      />
+      {button.refusal ? (
+        <p className="aw-inline-warning" role="alert" data-testid={`manager-job-${jobKey}-refusal`}>
+          <Icon name="warning" size={13} /> {button.refusal}
+        </p>
+      ) : button.started ? (
+        <p className="aw-history-meta" role="status" data-testid={`manager-job-${jobKey}-started`}>
+          {button.startedNote}
+        </p>
+      ) : null}
+    </>
+  )
+}
+
 function triggerLabel(trigger: string | null | undefined): string {
   if (!trigger) return '—'
   const words = trigger.replace(/[_-]+/g, ' ').trim()

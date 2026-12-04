@@ -35,7 +35,7 @@ from .repo_hygiene import seed_repo_excludes
 from .spec_documents import parse_stored, read_document
 from .spec_manifest import SpecPathError
 from .subprocess_windows import no_console_kwargs
-from .task_transitions import SEND_BACK_CLASSES
+from .task_transitions import FAULT_SIDES, SEND_BACK_CLASSES
 
 logger = logging.getLogger(__name__)
 
@@ -276,6 +276,13 @@ def findings_lines(task: Optional[Task]) -> List[str]:
         "Every `revision_needed` says why: pass `reason_class`, one of "
         + ", ".join(f"`{name}`" for name in SEND_BACK_CLASSES)
         + ", with a sentence of reason in `notes`. A send-back without one is refused.",
+        # FR-3 of `every-send-back-says-whose-fault-it-was`: refused without a side, likewise.
+        "Every `revision_needed` also says whose fault it is: pass `fault_side`, one of "
+        + ", ".join(f"`{name}`" for name in FAULT_SIDES)
+        + ". `work` is the builder's change (its code, tests or drive script); `spec`, the "
+        "specification it was built against; `harness`, the checks, tools or environment; "
+        "`merge`, a conflict with other work; `paperwork`, evidence or records only. A send-back "
+        "without one is refused.",
     ]
 
 
