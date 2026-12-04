@@ -415,6 +415,49 @@ def test_the_users_own_sign_in_is_offered_and_gone_after_sign_out(fake, monkeypa
     assert "anthropic/claude-sonnet-5-5" not in names()
 
 
+def test_opencode_writing_its_sessions_does_not_run_it_again_but_a_sign_in_does(
+    fake, tmp_path, monkeypatch
+):
+    """F1227: the credential store is OpenCode's whole database, which a running OpenCode rewrites
+    every few seconds with its sessions. Only a change to the credential rows reads again; the
+    catalog lookups that read sign-ins on every request otherwise ran `opencode auth list` each
+    time, ~1.4 s on the event loop."""
+    import sqlite3
+
+    store = tmp_path / "user" / "data" / "opencode" / "opencode.db"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(store)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute(
+        "CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT, "
+        "value TEXT, active INTEGER, time_created INTEGER, time_updated INTEGER)"
+    )
+    db.execute("CREATE TABLE session_message (id INTEGER PRIMARY KEY, body TEXT)")
+    db.commit()
+    monkeypatch.setattr(opencode_home, "user_credential_store", lambda: store)
+    reads = lambda: [c for c in fake.calls() if c["argv"][1:3] == ["auth", "list"]]  # noqa: E731
+
+    opencode_home.user_signed_in()
+    for n in range(3):  # OpenCode at work: its database and WAL change, its credentials do not
+        db.execute("INSERT INTO session_message (body) VALUES (?)", ("x" * 5000 * (n + 1),))
+        db.commit()
+        opencode_home.user_signed_in()
+    assert len(reads()) == 1
+
+    fake.sign_in([_row()])
+    db.execute("INSERT INTO credential VALUES ('c1', 'anthropic', 'probe', 's', 1, 1, 1)")
+    db.commit()
+    assert opencode_home.user_signed_in() == (("anthropic", "Anthropic"),)
+    assert len(reads()) == 2
+
+    fake.sign_in([])
+    db.execute("DELETE FROM credential")
+    db.commit()
+    assert opencode_home.user_signed_in() == ()
+    assert len(reads()) == 3
+    db.close()
+
+
 def test_the_users_sign_ins_are_read_outside_any_repository_with_only_their_data_dir(fake):
     """FR-4: the read runs in a Hub-owned directory with project config off, and only
     XDG_DATA_HOME is the user's; their config and plugins are neither read nor run."""

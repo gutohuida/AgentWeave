@@ -5,7 +5,7 @@ Red first: on master a slice approved with `draft_next_slice` queued its draftin
 its last task closed (05:44 on 2026-10-27, while the operator slept), and nothing was offered. The
 acceptance drive's `offer` is the first case; here `-k claimed`, `-k take`, `-k request`, and the
 behaviours the old queueing tests pinned, carried over to the take: each task's outcome (F501),
-the slice author's conversation or a new one (F1047), once per offer, never failing a transition.
+always a new conversation (F1047, then operator 2026-12-04), once per offer, never failing a transition.
 """
 
 import pytest
@@ -155,9 +155,10 @@ async def test_take_queues_once_in_a_new_conversation_with_the_outcomes(
 
 
 @pytest.mark.asyncio
-async def test_take_goes_to_the_author_in_its_open_conversation(
+async def test_take_opens_a_new_conversation_even_when_the_authors_is_open(
     app, auth_headers, planner, scheduled  # noqa: F811
 ):
+    """Operator, 2026-12-04: a take never reuses the roadmap's conversation, open or not."""
     await _agents("planner")
     _, slice_path, task_id = await _built_slice(app, auth_headers, planner)
     await _move(app, auth_headers, task_id, *DONE)
@@ -168,7 +169,16 @@ async def test_take_goes_to_the_author_in_its_open_conversation(
 
     assert taken.status_code == 200, taken.text
     (entry,) = await _queued("planner")
-    assert entry.conversation_id == CONVERSATION
+    assert entry.conversation_id != CONVERSATION
+    assert taken.json()["conversation_id"] == entry.conversation_id
+    async with async_session_factory() as session:
+        fresh = (
+            await session.execute(
+                select(Conversation).where(Conversation.id == entry.conversation_id)
+            )
+        ).scalar_one()
+    assert (fresh.agent, fresh.lifecycle) == ("planner", "open")
+    assert "Slice two" in (fresh.title or "")
 
 
 @pytest.mark.asyncio
