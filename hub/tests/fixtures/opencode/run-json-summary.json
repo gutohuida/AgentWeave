@@ -1,0 +1,71 @@
+{
+  "opencode_version": "opencode v2.4.4",
+  "printing": {
+    "exit_code": 0,
+    "wall_s": 158.1,
+    "stdout_lines": 6,
+    "json_lines": 6,
+    "stderr_lines": 0,
+    "first_stdout_t": 4.875,
+    "last_stdout_t": 157.875,
+    "longest_gap_s": 151.0,
+    "longest_gap_between_file_lines": [
+      2,
+      3
+    ],
+    "event_types": {
+      "step_start/step-start": 2,
+      "tool_use/tool/completed": 1,
+      "step_finish/step-finish": 2,
+      "text/text": 1
+    },
+    "file_lines_carrying_tick_output": [
+      3
+    ]
+  },
+  "printing_ask": {
+    "exit_code": 0,
+    "wall_s": 89.2,
+    "stdout_lines": 21,
+    "json_lines": 21,
+    "stderr_lines": 5,
+    "first_stdout_t": 40.547,
+    "last_stdout_t": 88.907,
+    "longest_gap_s": 15.297,
+    "longest_gap_between_file_lines": [
+      25,
+      26
+    ],
+    "event_types": {
+      "step_start/step-start": 7,
+      "tool_use/tool/error": 5,
+      "step_finish/step-finish": 7,
+      "tool_use/tool/completed": 1,
+      "text/text": 1
+    },
+    "file_lines_carrying_tick_output": []
+  },
+  "printing_logs": {
+    "exit_code": 0,
+    "wall_s": 155.3,
+    "stdout_lines": 6,
+    "json_lines": 6,
+    "stderr_lines": 30,
+    "first_stdout_t": 2.359,
+    "last_stdout_t": 155.063,
+    "longest_gap_s": 151.625,
+    "longest_gap_between_file_lines": [
+      31,
+      32
+    ],
+    "event_types": {
+      "step_start/step-start": 2,
+      "tool_use/tool/completed": 1,
+      "step_finish/step-finish": 2,
+      "text/text": 1
+    },
+    "file_lines_carrying_tick_output": [
+      32
+    ]
+  }
+}
