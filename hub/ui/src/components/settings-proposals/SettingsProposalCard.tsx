@@ -112,7 +112,7 @@ export function SettingsProposalCard({
 
       {place === 'overview' && proposal.conversation_id && onOpenConversation ? (
         <button type="button" data-slot="sprop-open-conversation" className="aw-sprop-link aw-sprop-from" onClick={onOpenConversation}>
-          Open the conversation with {by}
+          Open the thread with {by}
         </button>
       ) : null}
 
