@@ -56,7 +56,7 @@ import threading
 import time
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Protocol, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Protocol, Set, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -937,6 +937,37 @@ def _aliases(meta: Dict[str, Any]) -> List[str]:
     return [alias for alias in aliases if isinstance(alias, str)]
 
 
+MAX_ALIASES = 5
+MAX_ALIAS_CHARS = 60
+
+
+def fact_aliases(claim: str, proposed: Iterable[Any]) -> List[str]:
+    """Of *proposed*, the aliases a fact with *claim* may carry, at most `MAX_ALIASES`, in order:
+    each a short word or phrase, of at most `MAX_ALIAS_CHARS`, holding a word of two characters or
+    more that the claim does not already hold. Search matches a word wherever it occurs in the
+    claim's text, so an alias all of whose words the claim holds would find nothing new; that is
+    what "already in its claim" means. Duplicates, ignoring case and spacing, are dropped. This is
+    the rule whatever a model answered (`agents-can-search-and-navigate-the-vault` FR-8, FR-9)."""
+    folded_claim = " ".join((claim or "").split()).casefold()
+    kept: List[str] = []
+    seen: Set[str] = set()
+    for alias in proposed or []:
+        if not isinstance(alias, str):
+            continue
+        text = " ".join(alias.split())
+        folded = text.casefold()
+        if not text or len(text) > MAX_ALIAS_CHARS or folded in seen:
+            continue
+        words = [w for w in _TERM_RE.findall(folded) if len(w) >= MIN_SEARCH_CHARS]
+        if not any(word not in folded_claim for word in words):
+            continue
+        seen.add(folded)
+        kept.append(text)
+        if len(kept) == MAX_ALIASES:
+            break
+    return kept
+
+
 class _Candidate(NamedTuple):
     id: str
     kind: str
@@ -1141,7 +1172,9 @@ def _lines(citation: Dict[str, Any]) -> str:
 def _card(meta: Dict[str, Any]) -> str:
     """A fact as an agent reads it: the claim, then where each quote is in its source."""
     cited = "\n".join(f'- {c["source"]}, {_lines(c)}: "{c["quote"]}"' for c in meta["citations"])
-    return f"Fact: {meta['claim']}\n\nCited from:\n{cited}\n"
+    aliases = _aliases(meta)
+    also = f"Aliases: {'; '.join(aliases)}\n" if aliases else ""
+    return f"Fact: {meta['claim']}\n{also}\nCited from:\n{cited}\n"
 
 
 def _said(fact_id: Optional[str], facts: Dict[str, _Fact]) -> str:
@@ -1216,6 +1249,7 @@ def _read_fact(project_root: Path, private_root: Path, fact_id: str) -> Optional
         content += "\n" + "\n".join(disputes) + "\n"
     entry.update(
         claim=fact.claim,
+        aliases=_aliases(fact.meta),
         citations=fact.meta["citations"],
         content=content,
         next_offset=None,
@@ -1963,9 +1997,12 @@ def add_fact(
     citations: List[Dict[str, Any]],
     visibility: str,
     made_by: Dict[str, Any],
+    aliases: Optional[Iterable[Any]] = None,
 ) -> Dict[str, Any]:
     """Write one fact and answer its record. A tracked fact citing a private source is refused
-    (roadmap D3); a private fact also leaves a stub, with no claim, under knowledge/facts."""
+    (roadmap D3); a private fact also leaves a stub, with no claim, under knowledge/facts.
+    *aliases* are kept by `fact_aliases`; a fact left with none has no `aliases` key, and a
+    private fact's stub never holds them."""
     claim = (claim or "").strip()
     if not claim:
         raise VaultError("A fact needs a claim.")
@@ -2000,6 +2037,9 @@ def add_fact(
         "holder": holder_name() if visibility == "private" else None,
         "made_by": made_by,
     }
+    kept = fact_aliases(claim, aliases or [])
+    if kept:
+        meta["aliases"] = kept
     tracked = tracked_root(project_root)
     root = tracked if visibility == "tracked" else str(private_root)
     storage.write(root, f"{FACTS}/{fact_id}.json", _encode(meta))
@@ -2120,6 +2160,49 @@ def relocate_fact(
             ]
         },
     )
+
+
+def facts_without_aliases(
+    project_root: Path, private_root: Path
+) -> Tuple[List[Dict[str, Any]], int]:
+    """The facts whose claim this machine holds and that carry no aliases, in id order, each
+    `{id, claim}`; and how many it holds that carry some already."""
+    wanting: List[Dict[str, Any]] = []
+    aliased = 0
+    for fact_id, fact in sorted(_facts(project_root, private_root).items()):
+        if fact.claim is None:
+            continue
+        if _aliases(fact.meta):
+            aliased += 1
+        else:
+            wanting.append({"id": fact_id, "claim": fact.claim})
+    return wanting, aliased
+
+
+def set_fact_aliases(
+    project_root: Path, private_root: Path, fact_id: str, claim: str, proposed: Iterable[Any]
+) -> List[str]:
+    """Give the fact *fact_id* the aliases of *proposed* that `fact_aliases` keeps, and change
+    nothing else in it: only its record is written (a private fact's stub holds no aliases), and
+    only while its claim is still *claim* and it carries none. Answers the aliases written, or
+    `[]` when nothing was (none kept, the fact gone, its claim changed, or aliased meanwhile)."""
+    if not _FACT_ID_RE.match(fact_id):
+        raise VaultError(f"not a fact id: {fact_id!r}")
+    kept = fact_aliases(claim, proposed)
+    if not kept:
+        return []
+    private = str(private_root)
+    for root in (private, tracked_root(project_root)):
+        meta = _fact_meta(storage.read(root, f"{FACTS}/{fact_id}.json"), fact_id)
+        if meta is None or "claim" not in meta:
+            continue
+        if (meta["visibility"] == "private") != (root == private):
+            continue  # a private fact's record is only ever the one held here, as `_facts` reads
+        if meta["claim"] != claim or _aliases(meta):
+            return []
+        storage.write(root, f"{FACTS}/{fact_id}.json", _encode({**meta, "aliases": kept}))
+        return kept
+    return []
 
 
 def now() -> str:
