@@ -1757,7 +1757,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "and apply: `entries` is a list of "
                 '`{"setting", "value", "purpose"}`, each `setting` a dotted address as '
                 "`read_settings` lists it (`project.checks.<check>.timeout_seconds`, "
-                "`project.generated_files`, `agent.<name>.<field>`, `runner.<id>.<field>`). "
+                "`project.main_branch`, `agent.<name>.<field>`, `runner.<id>.<field>`). "
                 "Nothing changes until the operator applies it; they may edit values and remove "
                 "settings, never add one. A purpose is required for every entry; a credential "
                 "is never named. Refused 422 naming the entry and its `code` "
@@ -3799,8 +3799,48 @@ async def patch_agent(
 
     Only fields present in the body are modified. Config is merged
     (existing keys preserved unless overridden).
+
+    Validated, written, committed, then followed up, each step its own function so a settings
+    proposal's Apply runs the same ones (`agents-propose-settings-changes-the-operator-edits-and-
+    applies`, D3).
     """
     project_id, _ = project
+    agent_row, session_data = await validate_agent_patch(session, project_id, name, body)
+    follow_up = await write_agent_patch(session, project_id, agent_row, session_data, body)
+    await session.commit()
+    await after_agent_patch_commit(session, project_id, agent_row, follow_up)
+    return {
+        "id": agent_row.id,
+        "name": agent_row.name,
+        "description": agent_row.description,
+        "config": agent_row.config,
+        "runner_id": agent_row.runner_id,
+        "pool": await pool_out(session, agent_row),
+        "charter_id": agent_row.charter_id,
+        "permission_timeout_seconds": agent_row.permission_timeout_seconds,
+        "question_timeout_seconds": agent_row.question_timeout_seconds,
+        "default_permission_mode": agent_row.default_permission_mode,
+        "reach_grants": agent_row.reach_grants,
+        **{field: getattr(agent_row, field) for field in CHECKPOINT_OVERRIDE_FIELDS},
+        **{field: getattr(agent_row, field) for field in GRANT_FIELDS},
+    }
+
+
+class AgentPatchFollowUp(NamedTuple):
+    """What a committed agent change sets off: which fields it named, and whether a runner was
+    newly bound."""
+
+    named: frozenset
+    runner_newly_bound: bool
+
+
+async def validate_agent_patch(
+    session: AsyncSession, project_id: str, name: str, body: dict
+) -> "Tuple[Agent, Any]":
+    """The refusals that need nothing written: an unknown field, a field the last session sync
+    owns, an agent that does not exist. Answers the agent's row and the session data. Each field's
+    own value is judged as `write_agent_patch` stages it, because several (the pool, a checkpoint
+    override) are judged against the state the earlier fields leave."""
 
     # Every key this handler honours, and it refuses the rest before touching anything (F117).
     # The body is an untyped dict (`NO_CONTRACT_BY_DESIGN`), so this is the only vocabulary check:
@@ -3856,6 +3896,16 @@ async def patch_agent(
     agent_row = result.scalars().first()
     if not agent_row:
         raise HTTPException(status_code=404, detail=f"Agent '{name}' not found")
+    return agent_row, session_data
+
+
+async def write_agent_patch(
+    session: AsyncSession, project_id: str, agent_row: Agent, session_data: Any, body: dict
+) -> AgentPatchFollowUp:
+    """Stage *body* onto *agent_row*, judging each value as it goes, without committing. A refusal
+    raises `HTTPException` with nothing committed, so the caller's rollback (the request's session
+    closing, or Apply's) keeps none of it."""
+    name = agent_row.name
 
     # Update top-level fields if provided
     if "description" in body:
@@ -3982,13 +4032,21 @@ async def patch_agent(
             setattr(agent_row, grant, value)
 
     agent_row.updated = datetime.now(timezone.utc)
-    await session.commit()
+    return AgentPatchFollowUp(named=frozenset(body), runner_newly_bound=runner_newly_bound)
 
-    if "runner_id" in body or "charter_id" in body:
+
+async def after_agent_patch_commit(
+    session: AsyncSession, project_id: str, agent_row: Agent, follow_up: AgentPatchFollowUp
+) -> None:
+    """The Copilot home, the set-up items and the redrain a committed agent change sets off."""
+    name = agent_row.name
+    runner_newly_bound = follow_up.runner_newly_bound
+
+    if "runner_id" in follow_up.named or "charter_id" in follow_up.named:
         # D4 (b): before the re-drain below, so a turn it starts finds the file current.
         await write_copilot_home_after_commit(session, project_id, agent_row)
 
-    if "runner_id" in body:
+    if "runner_id" in follow_up.named:
         # Choosing a model can resolve, or raise, the agent's can-run set-up item.
         await publish_setup_changed(project_id)
 
@@ -4011,22 +4069,6 @@ async def patch_agent(
         from ...turn_scheduler import schedule_accepted
 
         await schedule_accepted(project_id, name)
-
-    return {
-        "id": agent_row.id,
-        "name": agent_row.name,
-        "description": agent_row.description,
-        "config": agent_row.config,
-        "runner_id": agent_row.runner_id,
-        "pool": await pool_out(session, agent_row),
-        "charter_id": agent_row.charter_id,
-        "permission_timeout_seconds": agent_row.permission_timeout_seconds,
-        "question_timeout_seconds": agent_row.question_timeout_seconds,
-        "default_permission_mode": agent_row.default_permission_mode,
-        "reach_grants": agent_row.reach_grants,
-        **{field: getattr(agent_row, field) for field in CHECKPOINT_OVERRIDE_FIELDS},
-        **{field: getattr(agent_row, field) for field in GRANT_FIELDS},
-    }
 
 
 @router.get("/agent-context")
