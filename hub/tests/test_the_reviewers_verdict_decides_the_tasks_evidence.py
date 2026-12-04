@@ -271,6 +271,7 @@ async def test_sending_back_holds_the_tasks_evidence(
         json={
             "status": "revision_needed",
             "reason_class": "defect",
+            "fault_side": "work",
             "notes": "feature.py prints the wrong word",
         },
         headers=reviewer,

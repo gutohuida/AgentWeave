@@ -58,11 +58,20 @@ vi.mock('@/components/traces/TraceDrawer', () => ({
 
 let rows: typeof ROWS = ROWS
 
+const overruled = vi.hoisted(() => vi.fn())
+
 vi.mock('@/api/tasks', () => ({
   useTaskTransitions: () => ({
     data: { transitions: rows },
     isLoading: false,
     isError: false,
+  }),
+  useOverruleSide: () => ({
+    isPending: false,
+    mutate: (vars: unknown, opts?: { onSuccess?: () => void }) => {
+      overruled(vars)
+      opts?.onSuccess?.()
+    },
   }),
 }))
 
@@ -166,6 +175,42 @@ describe('a task’s transition history', () => {
       'no reason recorded',
     )
     expect(screen.queryByTestId('task-transition-reason-ttr-1')).toBeNull()
+  })
+
+  it('reads the side in words with who decided it and the contested mark, no raw enum', () => {
+    const fault = { side: 'harness', decided_by: 'classifier', contested: true, basis: 'The check env failed.' }
+    rows = [ROWS[0], { ...sendBack, fault }] as unknown as typeof ROWS
+    render(<TaskTransitionHistory taskId="task-1" open />)
+    const side = screen.getByTestId(`task-transition-side-${sendBack.id}`).textContent ?? ''
+
+    expect(side).toContain('Checks or tools’ fault')
+    expect(side).toContain('decided by the classifier')
+    expect(side).not.toContain('harness')
+    expect(side).not.toContain('classifier ')
+    expect(screen.getByTestId(`task-transition-contested-${sendBack.id}`)).toBeTruthy()
+  })
+
+  it('shows an undecided side as such, and offers no contested mark', () => {
+    rows = [{ ...sendBack, fault: { side: 'pending', decided_by: 'rule', contested: false } }] as unknown as typeof ROWS
+    render(<TaskTransitionHistory taskId="task-1" open />)
+    expect(screen.getByTestId(`task-transition-side-${sendBack.id}`).textContent).toContain('Not yet decided')
+    expect(screen.queryByTestId(`task-transition-contested-${sendBack.id}`)).toBeNull()
+  })
+
+  it('lets the operator change the side, sending the stored name', () => {
+    overruled.mockClear()
+    rows = [sendBack] as unknown as typeof ROWS
+    render(<TaskTransitionHistory taskId="task-1" open />)
+    fireEvent.click(screen.getByTestId(`task-transition-change-side-${sendBack.id}`))
+    fireEvent.change(screen.getByLabelText('Whose fault'), { target: { value: 'spec' } })
+    fireEvent.click(screen.getByTestId(`task-transition-side-save-${sendBack.id}`))
+    expect(overruled).toHaveBeenCalledExactlyOnceWith({
+      transitionId: sendBack.id,
+      side: 'spec',
+      reason: 'You set it to: The specification.',
+    })
+    // The reason is in words, so the row never has to show a stored side name.
+    expect(overruled.mock.calls[0][0].reason).not.toContain('side to')
   })
 
   it('renders nothing for a task whose history predates the table', () => {
