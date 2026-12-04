@@ -31,6 +31,7 @@ import {
   ProjectBasicsSettings,
 } from '../GeneralSettings'
 import { MakeRepositoryOffer } from '../MakeRepositoryOffer'
+import { OpenCodeSignInsSection } from '../OpenCodeSignInsSection'
 import { catalogModelOptions, runnerChoiceOptions } from '../settingsOptions'
 
 /** The sections General split into; each one reads and saves through this container's hooks. */
@@ -182,6 +183,7 @@ export function GeneralSection({ part = 'general' }: { part?: ProjectPart }) {
         contextWindow={contextWindow}
         ceilingNotes={projectCeilingNotes(settings.checkpoint_threshold_mode, settings.checkpoint_threshold_value, agents)}
         agentsUnreadable={agentsFailed}
+        openCodeAccess={part === 'general' && projectId ? <OpenCodeSignInsSection projectId={projectId} /> : undefined}
         relocating={relocate.isPending}
         repositoryOffer={
           <MakeRepositoryOffer

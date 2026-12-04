@@ -104,6 +104,12 @@ let usualDurationsError: Error | null = null
 let usualDurations: Record<string, { median_seconds: number; longest_seconds: number; passes: number } | null> | undefined
 
 vi.mock('@/api/history', () => ({ useHistorySettings: () => ({ data: undefined }) }))
+// The OpenCode sign-ins section on the Project page has its own tests (opencodeSurfaces.test.tsx).
+vi.mock('@/api/opencode', () => ({
+  useOpenCodeSignIns: () => ({ data: { install: { state: 'ready', version: '2.4.4' }, sources: [], providers: [] }, isLoading: false }),
+  useAddOpenCodeProvider: () => ({ mutate: vi.fn(), isPending: false, error: null, reset: vi.fn() }),
+  useRemoveOpenCodeProvider: () => ({ mutate: vi.fn(), isPending: false, error: null, reset: vi.fn() }),
+}))
 vi.mock('@/api/agents', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agents')>()),
   useAgents: () => ({ data: projectAgents, isLoading: false, isError: projectAgentsFailed }),
