@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..db.models import RUNNER_CLIS, RUNNER_TRANSPORTS
 from ..model_catalog import get_provider
-from ..runner_provider import is_provider_model
+from ..runner_provider import OPENCODE_PROVIDER_FIELDS, OPENCODE_PROVIDER_TYPE, is_provider_model
 from .common import RequestModel, VisibleName
 
 TRANSPORT_NOT_COPILOT = "Only a Copilot runner has a transport to choose."
@@ -75,6 +75,15 @@ class ProviderConfig(BaseModel):
     api_key_var: str
 
 
+class OpenCodeProviderConfig(BaseModel):
+    """An OpenCode runner's stored provider (`opencode-is-a-fourth-runner`, D6): which of
+    OpenCode's providers, and the *name* of the variable holding its key."""
+
+    type: str
+    provider: str
+    api_key_var: str
+
+
 class RunnerResponse(BaseModel):
     id: str = Field(max_length=64)
     project_id: str = Field(max_length=64)
@@ -82,7 +91,7 @@ class RunnerResponse(BaseModel):
     cli: str = Field(max_length=16)
     model: Optional[str] = None
     flags: Optional[List[str]] = None
-    provider_config: Optional[ProviderConfig] = None
+    provider_config: Optional[OpenCodeProviderConfig | ProviderConfig] = None
     # `acp` or `sdk` for a Copilot runner (a stored NULL reads as `acp`); null for every other CLI.
     transport: Optional[str] = None
     created_at: datetime
@@ -102,9 +111,14 @@ class RunnerResponse(BaseModel):
         # launchability reports the runner unlaunchable (design D7).
         if not isinstance(value, dict):
             return None
-        if not all(isinstance(value.get(k), str) for k in ProviderConfig.model_fields):
+        fields = (
+            OPENCODE_PROVIDER_FIELDS
+            if value.get("type") == OPENCODE_PROVIDER_TYPE
+            else tuple(ProviderConfig.model_fields)
+        )
+        if not all(isinstance(value.get(k), str) for k in fields):
             return None
-        return {k: value[k] for k in ProviderConfig.model_fields}
+        return {k: value[k] for k in fields}
 
     @model_validator(mode="after")
     def _read_transport(self) -> "RunnerResponse":
@@ -117,8 +131,11 @@ class RunnerResponse(BaseModel):
     @model_validator(mode="after")
     def _flag_unrecognised_model(self) -> "RunnerResponse":
         if self.provider_config is not None:
-            # A provider runner's model comes from the Claude API ids, not its CLI's catalog.
-            self.model_unrecognised = not is_provider_model(self.model)
+            # A provider runner's model comes from its provider (the Claude API ids, or an
+            # OpenCode provider's `<provider>/<model>`), not its CLI's catalog.
+            self.model_unrecognised = not is_provider_model(
+                self.model, self.provider_config.model_dump()
+            )
             return self
         if self.model is None:
             return self

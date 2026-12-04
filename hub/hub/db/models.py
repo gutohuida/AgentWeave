@@ -130,6 +130,25 @@ class Project(Base):
     pr_host: Mapped[str] = mapped_column(
         String(32), default="auto", server_default="auto", nullable=False
     )
+    # Whether a repository's own OpenCode configuration (its opencode.json and .opencode/) applies
+    # to this project's OpenCode agent runs (`opencode-is-a-fourth-runner`, FR-13, D7, migration
+    # 0203): `ignored`, the default, or `honoured`. The constraint is the column's own, so 0203's
+    # downgrade can drop the column with a plain `DROP COLUMN`.
+    opencode_repo_config: Mapped[str] = mapped_column(
+        String(8),
+        CheckConstraint(
+            "opencode_repo_config IN ('ignored', 'honoured')",
+            name="ck_projects_opencode_repo_config",
+        ),
+        default="ignored",
+        server_default="ignored",
+        nullable=False,
+    )
+    # The OpenCode providers set up through the Hub for this project (`opencode-is-a-fourth-runner`
+    # D6, migration 0205): `[{provider, api_key_var}]`, an OpenCode provider id and the *name* of
+    # the variable in the Hub's environment holding its key. The key itself is stored nowhere.
+    # NULL is none. Written only by `opencode_signin`'s add and remove.
+    opencode_providers: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     # Whether the Hub keeps the local main and the remote's main at one commit (`local-and-github-
     # main-stay-in-sync`, D9, migration 0199): fetch, bring in, send out (`main_sync`). Migrated to
     # `pr_landing`'s value; turning PR landing on later turns it on too, unless the operator set it
@@ -424,7 +443,11 @@ class Agent(Base):
     )
 
 
-RUNNER_CLIS = ("claude", "codex", "copilot")
+RUNNER_CLIS = ("claude", "codex", "copilot", "opencode")
+# The CLIs a new project is given a default runner for, each on its CLI's own sign-in and default
+# model. OpenCode is not among them (`opencode-is-a-fourth-runner`): its runner names a model of a
+# provider it can reach, which the operator chooses when they add it to a pool.
+SEEDED_RUNNER_CLIS = ("claude", "codex", "copilot")
 # How a Copilot runner reaches Copilot (`copilot-runs-through-its-sdk...` D1): over ACP, or through
 # GitHub's Copilot SDK. Only a Copilot runner may hold one; NULL reads as `acp`.
 RUNNER_TRANSPORTS = ("acp", "sdk")
@@ -466,7 +489,8 @@ class Runner(Base):
     __table_args__ = (
         # Written from RUNNER_CLIS so the tuple and the constraint cannot drift: a CLI the schema
         # admits and the database refuses surfaces as `POST /runners`' 409 "already exists"
-        # (its IntegrityError branch), a false sentence. Migration 0112 widened it for copilot.
+        # (its IntegrityError branch), a false sentence. Migration 0112 widened it for copilot, 0204
+        # for opencode.
         CheckConstraint(
             "cli IN (" + ", ".join(f"'{cli}'" for cli in RUNNER_CLIS) + ")",
             name="ck_runners_cli",
