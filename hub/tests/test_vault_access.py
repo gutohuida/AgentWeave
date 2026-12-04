@@ -8,7 +8,6 @@ calls the agent route directly.
 """
 
 import asyncio
-import re
 import time
 from pathlib import Path
 from typing import List
@@ -241,8 +240,11 @@ async def test_the_most_read_area_leads_its_source_first_then_its_most_read_fact
 
     assert _ids(entries) == [a, a1, a2, b, b1, c]
     assert {e["id"]: e["fetches"] for e in entries} == {a: 0, a1: 2, a2: 0, b: 1, b1: 0, c: 0}
+    # The agents' map pages the map's fixed order, which no read moves (agents-can-search-and-
+    # navigate-the-vault FR-5): the same entries and counts, not the read-count order.
     agents = (await app.get(f"{AGENT_ACTIONS}/vault/map", headers=headers)).json()["entries"]
-    assert agents == entries
+    assert sorted(_ids(agents)) == sorted(_ids(entries))
+    assert {e["id"]: e["fetches"] for e in agents} == {e["id"]: e["fetches"] for e in entries}
 
 
 @pytest.mark.asyncio
@@ -307,10 +309,10 @@ def test_the_tool_description_and_the_instruction_line_name_the_ordering_and_fet
     tool = " ".join(mcp_server.vault_map.__doc__.split())
     line = " ".join(next(op.text for op in _operations() if op.tool == "vault_map").split())
     for text in (tool, line):
-        assert "fetches" in text
-        # The tool's description says profiles (FR-11 of profiles-threads-and-builds-everywhere).
-        assert re.search(r"how often (agents|profiles) have read", text)
-        assert "newest first" in text  # as the tie-break, after the reads
+        assert "newest first" in text
+    # The map's `fetches` is still on each entry; the agents' order no longer follows it.
+    assert "fetches" in tool
+    assert "reads never change" in line or "does not change as entries are read" in tool
     assert "what the business has told this project, newest first." not in tool
 
 
