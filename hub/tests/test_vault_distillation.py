@@ -567,3 +567,75 @@ async def test_facts_are_in_the_map_and_read_as_cards(app, auth_headers, worker,
     stub = await app.get(f"{BASE}/vault/entries/fct-0123456789ab", headers=auth_headers)
     assert stub.status_code == 200 and stub.json()["content"] is None
     assert "colleague-laptop" in stub.json()["note"]
+
+
+# ---------------------------------------------------------------------------
+# distilled-aliases (`agents-can-search-and-navigate-the-vault` FR-8)
+# ---------------------------------------------------------------------------
+
+
+class _AliasWorker(_Worker):
+    """Answers (claim, [quotes], [aliases]) triples."""
+
+    async def __call__(self, **kwargs) -> WorkerResult:
+        self.calls.append(kwargs)
+        answer = self.answers.pop(0) if self.answers else []
+        parsed = distillation.Distilled(
+            facts=[
+                distillation.FactDraft(claim=claim, quotes=quotes, aliases=aliases)
+                for claim, quotes, aliases in answer
+            ]
+        )
+        return WorkerResult("ok", parsed=parsed)
+
+
+@pytest.mark.asyncio
+async def test_distilled_aliases(app, auth_headers, monkeypatch, tmp_path) -> None:
+    """distilled-aliases: each stored fact has 1-5 aliases, none in its claim; vault_read shows
+    them; search finds the fact by its alias; the prompt version moved on."""
+    from .test_vault_readers import AGENT_ACTIONS, _run_headers
+
+    seven = ["reimbursement", "money back", "payout cap", "ceiling", "max", "threshold", "quota"]
+    fake = _AliasWorker(
+        [
+            (
+                "The refund limit without approval is 437 euros.",
+                ["the refund limit is 437 euros."],
+                seven,
+            ),
+            (
+                "Goods may be returned within 30 days.",
+                ["customers may return goods within 30 days of purchase."],
+                ["returned goods", "return window"],  # the first is already in the claim
+            ),
+        ]
+    )
+    monkeypatch.setattr(distillation, "run_worker", fake)
+    await _enable(app, auth_headers, runner_id=await _runner(app, auth_headers))
+    await _upload(app, auth_headers)
+
+    assert distillation.PROMPT_VERSION != "vault-distillation-1"
+    assert fake.calls[0]["prompt_version"] == distillation.PROMPT_VERSION
+    assert "aliases" in fake.calls[0]["prompt"]
+    facts = {fact["claim"]: fact for fact in _facts(tmp_path / "knowledge" / "facts")}
+    refund = facts["The refund limit without approval is 437 euros."]
+    returns = facts["Goods may be returned within 30 days."]
+    assert refund["aliases"] == seven[:5]
+    assert returns["aliases"] == ["return window"]
+    for fact in facts.values():
+        assert 1 <= len(fact["aliases"]) <= 5
+        assert all(alias.casefold() not in fact["claim"].casefold() for alias in fact["aliases"])
+
+    headers = await _run_headers("run-aliases", "alpha")
+    read = await app.get(f"{AGENT_ACTIONS}/vault/entries/{refund['id']}", headers=headers)
+    assert read.status_code == 200, read.text
+    assert read.json()["aliases"] == seven[:5]
+    assert "Aliases: reimbursement; money back" in read.json()["content"]
+
+    found = await app.get(
+        f"{AGENT_ACTIONS}/vault/search-entries", params={"query": "reimbursement"}, headers=headers
+    )
+    assert found.status_code == 200, found.text
+    [hit] = found.json()["hits"]
+    assert hit["id"] == refund["id"]
+    assert hit["matched"] == [{"term": "reimbursement", "where": "alias"}]
