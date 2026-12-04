@@ -528,8 +528,9 @@ _LESSON_NAME_PREFIX = "Build retrospective of "
 def source_is_lesson(meta: Dict[str, Any]) -> bool:
     """Whether a source is a build-retrospective lesson, computed on read and never stored. One
     that records `made_by` says so itself; an older one is the manager's with the retrospective's
-    name. An operator cannot add a source as the manager, so the name alone never marks one of
-    theirs."""
+    name. Every add since records `made_by` (the agent or the operator, `vault_intake.add_all`), so
+    the older rule reaches only sources with none: an agent named `manager` adding a file named
+    like a retrospective is not marked, and the name alone never marks the operator's."""
     made_by = meta.get("made_by")
     if isinstance(made_by, dict):
         return made_by.get("job") == LESSON_JOB
@@ -1407,7 +1408,8 @@ def add_source(
 ) -> Dict[str, Any]:
     """Write a new source and answer it as the map lists it. Checked before anything is written.
     *dated* is the day it was said (YYYY-MM-DD), which decides the newer side of a
-    contradiction. *made_by* names the Hub job that wrote it, as `{"job": ...}`."""
+    contradiction. *made_by* names who wrote it: a Hub job as `{"job": ...}`, an agent as
+    `{"agent": ...}`, the operator as `{"operator": true}`."""
     name = _checked_fields(
         project_root, private_root, name=name, type=type, visibility=visibility, dated=dated
     )
@@ -1529,6 +1531,7 @@ def add_file(
     visibility: str,
     dated: Optional[str] = None,
     added_by: Optional[str] = None,
+    made_by: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Write a new PDF or image source and answer it as the map lists it. It has no text until it
     is read (`distillation.py` transcribes it): 415 for another media type, 400 for bytes that do
@@ -1558,6 +1561,7 @@ def add_file(
         extension=known[0],
         data=data,
         added_by=added_by,
+        made_by=made_by,
     )
     return _Record(meta, body_root).listed(None)
 

@@ -150,3 +150,52 @@ def test_lesson_is_not_stored(tmp_path) -> None:
         for path in (tmp_path / "knowledge" / directory).glob("*.json"):
             assert "lesson" not in json.loads(path.read_text(encoding="utf-8")), path
     assert vault.read_entry(tmp_path, private, ids["new_lesson"])["lesson"] is True
+
+
+@pytest.mark.asyncio
+async def test_an_agent_named_manager_adding_a_retrospective_lookalike_is_not_a_lesson(
+    app, auth_headers, tmp_path
+) -> None:
+    """'manager' is a name an agent profile may hold, and the older rule reads `added_by`
+    'manager' plus the name: every add by path records `made_by`, so neither door's source is
+    read as a retrospective's."""
+    from .test_vault_paths import _run_headers as _path_run_headers
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "Build retrospective of x.md").write_bytes(b"The landing order matters.\n")
+    (workspace / "Build retrospective of y.md").write_bytes(b"The landing order is fixed.\n")
+    headers = await _path_run_headers("run-manager", "manager", workspace)
+
+    by_agent = await app.post(
+        f"{AGENT_ACTIONS}/vault/paths",
+        json={"paths": ["Build retrospective of x.md"], "distil": False},
+        headers=headers,
+    )
+    assert by_agent.status_code == 200, by_agent.text
+    by_operator = await app.post(
+        f"{BASE}/vault/paths",
+        json={"paths": [str(workspace / "Build retrospective of y.md")], "distil": False},
+        headers=auth_headers,
+    )
+    assert by_operator.status_code == 200, by_operator.text
+    agent_source = by_agent.json()["results"][0]["source"]
+    operator_source = by_operator.json()["results"][0]["source"]
+    assert agent_source["added_by"] == "manager"
+    assert agent_source["name"].startswith("Build retrospective of ")
+
+    private = vault.default_private_location("proj-test")
+    stored = tmp_path / "knowledge" / "sources"
+    for source, made_by in (
+        (agent_source, {"agent": "manager"}),
+        (operator_source, {"operator": True}),
+    ):
+        assert vault.read_entry(tmp_path, private, source["id"])["lesson"] is False
+        meta = json.loads((stored / f"{source['id']}.json").read_text("utf-8"))
+        assert meta.get("made_by") == made_by
+
+    for hit in vault.search_entries(tmp_path, private, "landing")["hits"]:
+        assert hit["lesson"] is False, hit
+    got = await app.get(f"{AGENT_ACTIONS}/vault/entries/{agent_source['id']}", headers=headers)
+    assert got.status_code == 200, got.text
+    assert got.json()["lesson"] is False

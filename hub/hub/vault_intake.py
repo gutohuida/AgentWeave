@@ -335,7 +335,12 @@ def add_all(
     added_by: Optional[str],
 ) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
     """Add every file of *batch* that is not refused or a duplicate. Answers the results, one per
-    item in order, and the text of each text source added (by id), for the cost estimate."""
+    item in order, and the text of each text source added (by id), for the cost estimate.
+
+    Each source records `made_by`, the agent's name or the operator, so that none can be read as a
+    build retrospective's from before it recorded one (`vault.source_is_lesson`): an agent may be
+    named `manager`, and a file may be named like a retrospective."""
+    made_by: Dict[str, Any] = {"agent": added_by} if added_by is not None else {"operator": True}
     digests = vault.source_digests(project_root, private_root)
     results: List[Dict[str, Any]] = []
     texts: Dict[str, str] = {}
@@ -374,6 +379,7 @@ def add_all(
                     visibility=visibility,
                     dated=dated,
                     added_by=added_by,
+                    made_by=made_by,
                 )
                 texts[entry["id"]] = content
             else:
@@ -387,6 +393,7 @@ def add_all(
                     visibility=visibility,
                     dated=dated,
                     added_by=added_by,
+                    made_by=made_by,
                 )
         except vault.VaultError as exc:
             results.append({"path": shown, "status": "refused", "reason": str(exc)})
