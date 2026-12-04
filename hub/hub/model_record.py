@@ -13,6 +13,11 @@ when a message started it, only `task_id`. So a review turn is marked by what it
 moved the task to `approved`, `revision_needed` or `rejected` gave a verdict, and a run delivered an
 entry naming `review_task_id` is a review. Both are the checker's, not the builder's, and are left out.
 
+Faults (`every-send-back-says-whose-fault-it-was` FR-8, FR-9): only a send-back whose settled side
+is `work` is the builder's (`work_faults`); the other sides are counted beside it in `fault_sides`.
+A spec fault goes to the model of the last run that saved the document before its first approval
+(`spec_faults_authored`), never to the builder.
+
 A task counts, with its send-backs, under the model of the run behind its latest move to
 `completed` (the run that finished the build), else under the latest remaining build turn that
 names a model; the other models its build turns ran under are listed in `models_seen`. Each turn's count and cost go under the model that ran *that turn*. A finished turn
@@ -29,6 +34,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from . import send_back_faults
 from .db.models import (
     EvidenceReview,
     InboundQueueEntry,
@@ -38,7 +44,17 @@ from .db.models import (
     TaskTransition,
     TurnUsage,
 )
-from .task_transitions import SEND_BACK_CLASSES, SEND_BACK_EVIDENCE_ONLY
+from .task_transitions import (
+    FAULT_PENDING,
+    FAULT_SPEC,
+    FAULT_WORK,
+    SEND_BACK_CLASSES,
+    SEND_BACK_EVIDENCE_ONLY,
+)
+
+#: The sides reported beside a model's work faults, then `contested`: a contested send-back is not
+#: settled, so it is counted there and under no side.
+OTHER_SIDES = ("spec", "harness", "merge", "paperwork", FAULT_PENDING)
 
 UNKNOWN_MODEL = "unknown"
 _VERDICTS = ("approved", "revision_needed", "rejected")
@@ -76,6 +92,10 @@ def _row() -> Dict[str, Any]:
         "tasks_built": 0,
         "tasks_approved": 0,
         "send_backs": {"total": 0, **dict.fromkeys(SEND_BACK_CLASSES, 0), "unclassified": 0},
+        "work_faults": 0,
+        "fault_sides": {**dict.fromkeys(OTHER_SIDES, 0), "contested": 0},
+        "spec_faults_authored": 0,
+        "operator_spec_faults": 0,
         "reviewer_verified_acceptances": 0,
         "turns": 0,
         "priced_turns": 0,
@@ -205,6 +225,20 @@ async def model_record(session: AsyncSession, project_id: str) -> Dict[str, Any]
         )
         row["reviewer_verified_acceptances"] += verified.get(task_id, 0)
 
+    current = await send_back_faults.current_by_transition(session, [m.id for m in moves])
+    spec_moves = [
+        m
+        for m in moves
+        if m.id in current
+        and current[m.id].side == FAULT_SPEC
+        and not current[m.id].contested
+        and tasks[m.task_id].spec_document_id
+        and m.task_id in model_of
+    ]
+    authors = await send_back_faults.spec_authors(
+        session, [tasks[m.task_id].spec_document_id for m in spec_moves]
+    )
+    spec_faults: List[Dict[str, Any]] = []
     for move in moves:
         model = model_of.get(move.task_id)
         if model is None:
@@ -216,9 +250,38 @@ async def model_record(session: AsyncSession, project_id: str) -> Dict[str, Any]
             for entry in models[model]["tasks"]:
                 if entry["task_id"] == move.task_id:
                     entry["evidence_only_send_backs"] += 1
+        # A send-back with no fault row has no settled side: it reads as pending.
+        fault = current.get(move.id)
+        side = fault.side if fault is not None else FAULT_PENDING
+        if fault is not None and fault.contested:
+            models[model]["fault_sides"]["contested"] += 1
+        elif side == FAULT_WORK:
+            models[model]["work_faults"] += 1
+        else:
+            models[model]["fault_sides"][side] += 1
+        if move in spec_moves:
+            document_id = tasks[move.task_id].spec_document_id
+            author = authors.get(document_id, {})
+            author_model = author.get("model")
+            if author_model:
+                author_row = models.setdefault(author_model, _row())
+                author_row["spec_faults_authored"] += 1
+                if author.get("approved"):
+                    author_row["operator_spec_faults"] += 1
+            spec_faults.append(
+                {
+                    "transition_id": move.id,
+                    "task_id": move.task_id,
+                    "document_id": document_id,
+                    "authored_by_model": author_model,
+                    "authored_by_run": author.get("run_id"),
+                    "operator_approved_document": bool(author.get("approved")),
+                }
+            )
 
     return {
         "models": [{"model": name, **models[name]} for name in sorted(models)],
+        "spec_faults": spec_faults,
         "sample": {
             "tasks_built": sum(r["tasks_built"] for r in models.values()),
             "turns": sum(r["turns"] for r in models.values()),
@@ -234,6 +297,11 @@ async def model_record(session: AsyncSession, project_id: str) -> Dict[str, Any]
             "review and verdict turns are excluded, and "
             "each turn's cost is under the model that ran it. Per task, evidence_only_send_backs "
             "counts its send-backs classed evidence-only, and reviewer_verified_acceptances the "
-            "evidence its reviewer accepted with its own reproduction."
+            "evidence its reviewer accepted with its own reproduction. work_faults counts only the "
+            "send-backs whose settled side is work; fault_sides counts the others on the tasks the "
+            "model built (a contested one under contested alone, a send-back with no recorded side "
+            "as pending). A spec fault is charged to spec_faults_authored of the model of the last "
+            "run that saved the document before its first approval, never to the builder; "
+            "operator_spec_faults is those of an operator-approved document."
         ),
     }

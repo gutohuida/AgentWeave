@@ -92,7 +92,7 @@
           "reason_class": "defect",
           "reason": "hello.txt needs a second line reading `world`. Add it and change nothing else.",
           "cause": "defect",
-          "cause_from": "reviewer",
+          "cause_from": "side",
           "explanation": "hello.txt needs a second line reading `world`. Add it and change nothing else.",
           "cites": [
             "ttr-2dd8e1645b5d"

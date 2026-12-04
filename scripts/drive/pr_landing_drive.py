@@ -414,7 +414,7 @@ def drive(state):
           f"commits {n_first}->{len(pr['commits'])}")
     # ready-ac1
     states = [one.gh_pr("isDraft")["isDraft"]]
-    one.set_status("t2", "revision_needed", reason_class="defect", notes="drive: sent back")
+    one.set_status("t2", "revision_needed", reason_class="defect", fault_side="work", notes="drive: sent back")
     poll(lambda: one.gh_pr("isDraft")["isDraft"], 120, 3)
     states.append(one.gh_pr("isDraft")["isDraft"])
     one.work("t2", f"drive-{STAMP}-a-t2-again")

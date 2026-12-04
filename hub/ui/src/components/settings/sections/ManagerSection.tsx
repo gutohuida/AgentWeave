@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useProjectConversations } from '@/api/agentChat'
 import { readableApiError } from '@/api/client'
-import { isNoManager, useManagerJobs, useManagerRun, useManagerRunLog, useUpdateManagerJob } from '@/api/manager'
+import { isNoManager, managerRefusal, useLabelPastSendBacks, useManagerJobs, useManagerRun, useManagerRunLog, useUpdateManagerJob } from '@/api/manager'
 import { useModelCatalog } from '@/api/modelCatalog'
 import { useRunners } from '@/api/runners'
 import { useVaultMap } from '@/api/vault'
@@ -66,6 +66,7 @@ export function ManagerSection({
   const { data: runners = [], error: runnersError } = useRunners()
   const { data: catalog, error: catalogError } = useModelCatalog()
   const update = useUpdateManagerJob()
+  const labelPast = useLabelPastSendBacks()
   const { data: vaultEntries, error: vaultError } = useVaultMap()
   const { data: conversations } = useProjectConversations(projectId ?? null)
   const entryNames = new Map((vaultEntries ?? []).map((entry) => [entry.id, entry.name]))
@@ -139,6 +140,16 @@ export function ManagerSection({
       modelPart={(runner) => runnerModelPart(runner, catalog)}
       subjectLabel={(item) => runSubject(item, entryNames, conversationTitles)}
       controlsUnavailable={controlsUnavailable}
+      buttons={{
+        'send-back-classifier': {
+          description: 'Labels every past send-back that has no side yet, and every one still pending. One already labelled is left as it is.',
+          startedNote: 'Labelling past send-backs. Its run appears in the run log below when it ends.',
+          pending: labelPast.isPending,
+          started: labelPast.isSuccess,
+          refusal: labelPast.error ? managerRefusal(labelPast.error, 'Past send-backs could not be labelled.') : null,
+          onPress: () => labelPast.mutate(),
+        },
+      }}
       now={new Date()}
       notices={
         <>
