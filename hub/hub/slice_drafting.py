@@ -14,8 +14,8 @@ with its roadmap link set, and makes it the drafting conversation's document
 (`every-spec-entry-point-leads-into-the-journey`, D1). It then queues one drafting turn bound to
 that document, as the operator, to the agent the operator chooses (by default the roadmap's author),
 carrying the roadmap, the slice, each prior slice's document, tasks' outcomes (F501) and a link to
-its retrospective, or the fact that none has been written. It goes in the conversation where the roadmap was written while that is still open and the
-chosen agent is its author; otherwise in a new one named for the slice (F1047). A second take
+its retrospective, or the fact that none has been written. It always goes in a new conversation
+named for the slice (operator, 2026-12-04; before it, the roadmap's open conversation, F1047). A second take
 queues nothing. Declining (`decline_offer`) hides the offer in every view.
 """
 
@@ -35,7 +35,7 @@ from . import (
     spec_lifecycle,
     spec_service,
 )
-from .conversations import get_open_conversation, name_conversation, new_conversation
+from .conversations import name_conversation, new_conversation
 from .db.models import Run, SpecDocument, SpecDocumentEvent, Task
 from .inbound_queue import new_entry
 from .spec_payload import SCHEMA_VERSION
@@ -488,25 +488,12 @@ async def take_offer(
         outcomes=await _task_outcomes(session, tasks),
         document=document.path,
     )
-    conversation_id = offer["conversation_id"] if chosen == offer["agent"] else None
-    conversation = (
-        None
-        if conversation_id is None
-        else await get_open_conversation(
-            session, project_id=roadmap.project_id, agent=chosen, conversation_id=conversation_id
-        )
-    )
-    if conversation is None:
-        # F1047: the conversation the roadmap was written in is archived (or is not the chosen
-        # agent's): the turn opens a conversation of its own, named for the slice.
-        conversation = new_conversation(
-            project_id=roadmap.project_id, agent=chosen, origin="operator"
-        )
-        name_conversation(
-            conversation, f"Draft {offer['next_slice'].get('title') or 'the next slice'}"
-        )
-        session.add(conversation)
-        conversation_id = conversation.id
+    # Every take opens a conversation of its own, named for the slice (operator, 2026-12-04):
+    # reusing the roadmap's conversation buried the slice's drafting in an older thread.
+    conversation = new_conversation(project_id=roadmap.project_id, agent=chosen, origin="operator")
+    name_conversation(conversation, f"Draft {offer['next_slice'].get('title') or 'the next slice'}")
+    session.add(conversation)
+    conversation_id = conversation.id
     # The drafting conversation works the slice's document (D3): its own, from the take on.
     await conversation_document.set_by_path(session, conversation, document.path)
     entry = new_entry(
