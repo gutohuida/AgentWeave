@@ -42329,3 +42329,13 @@ Trade-off: a branch cut before main *removed* something from its config runs wit
 Python 3.11's proactor serving loop (`asyncio/proactor_events.py`, `_start_serving`) closes the listening socket on *any* `OSError` from an accept. `AcceptEx` fails with `ERROR_NETNAME_DELETED` when the connecting client resets before the accept completes, which the app window does on load as it cancels some of the many requests it opens at once (here: the stale project `proj-b87c20b1` 404ing while it switched to Terra). Not caused by the OpenCode code; today's load made the race likely.
 
 The fix wraps `IocpProactor.accept`, so an accept that fails because the client went away (WinError 64, 995, 1236, 10054) is issued again. The serving loop only sees an accepted connection, a cancellation, or an error that is not about the client. A failed attempt's accept socket is not closed (the stdlib does not close it either); the cost is one handle per reset.
+
+## F1227 — With OpenCode running, every model-catalog lookup ran `opencode auth list`, ~1.4 s on the event loop: the whole app slowed
+
+**Status:** fixed 2026-12-04 on master (`opencode_home._store_stamp`; test `test_opencode_writing_its_sessions_does_not_run_it_again_but_a_sign_in_does`). Driven on `:8000` the same day.
+**Source:** found by driving, 2026-12-04, right after the OpenCode merges reached `:8000`: the operator reported everything slower, spec opens included. The Hub's kept request spans went from ~1.5 s to 3–5 s average, with the Hub process at 2% CPU. Measured outside the Hub: `model_catalog.get_provider("claude")` took 1.4 s on every call.
+**Theme:** OpenCode runner / Hub responsiveness
+**Ready:** n/a
+**Tier:** 0
+
+`get_provider` builds the effective catalog, which reads OpenCode's models, which reads the user's sign-ins through `user_signed_in()`. Its memo was keyed on the mtime and size of `opencode.db` and its `-wal`. That database also holds OpenCode's sessions, and the operator's `opencode serve --service` rewrote the WAL every few seconds, so the memo never hit. Every lookup, for any provider and from synchronous code on the event loop, spawned the Node CLI. The fix keys the memo on the `credential` rows (id, integration, active, time_updated; never `value`), read through a read-only connection, and falls back to the file stamp when the store is not OpenCode's database. After the fix: 13–80 ms for two lookups against the real install.

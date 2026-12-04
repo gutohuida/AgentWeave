@@ -48,6 +48,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -450,7 +451,35 @@ def user_credential_store() -> Path:
     return Path(base) / "opencode" / "opencode.db"
 
 
-def _store_stamp() -> Optional[Tuple[Tuple[int, int], ...]]:
+def _store_stamp() -> Tuple[Any, ...]:
+    """What the sign-in memo is keyed on: the user's credential rows when the store can be read as
+    OpenCode's database, else its files' stamps. Not the files alone: `opencode.db` is also where
+    OpenCode keeps its sessions, so a running OpenCode rewrites them every few seconds, every read
+    then ran `opencode auth list` (~1.4 s), and every catalog lookup paid it on the event loop
+    (F1227). The rows are named by id, integration, active flag and update time -- never `value`,
+    the secret -- so a sign-in, sign-out or re-sign-in changes the key and nothing else does."""
+    rows = _credential_rows(user_credential_store())
+    return ("rows", rows) if rows is not None else ("files", _file_stamp())
+
+
+def _credential_rows(store: Path) -> Optional[Tuple[Tuple[Any, ...], ...]]:
+    if not store.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(f"{store.as_uri()}?mode=ro", uri=True, timeout=1)
+        try:
+            return tuple(
+                conn.execute(
+                    "SELECT id, integration_id, active, time_updated FROM credential ORDER BY id"
+                ).fetchall()
+            )
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+
+
+def _file_stamp() -> Tuple[Tuple[int, int], ...]:
     store = user_credential_store()
     stamps = []
     for path in (store, store.with_name(store.name + "-wal")):
