@@ -15,7 +15,7 @@ import pytest
 @pytest.mark.asyncio
 async def test_default_runners_are_seeded_on_first_boot(app, auth_headers):
     """The `app` fixture's init_db() call must have already seeded one runner per
-    `RUNNER_CLIS` entry (claude, codex, copilot) for the bootstrap project — no explicit
+    `SEEDED_RUNNER_CLIS` entry (claude, codex, copilot) for the bootstrap project — no explicit
     action needed."""
     resp = await app.get("/api/v1/projects/proj-test/runners", headers=auth_headers)
     assert resp.status_code == 200
@@ -63,7 +63,7 @@ async def test_create_runner(app, auth_headers):
 async def test_create_runner_rejects_unsupported_cli(app, auth_headers):
     resp = await app.post(
         "/api/v1/projects/proj-test/runners",
-        json={"name": "Bogus", "cli": "opencode"},
+        json={"name": "Bogus", "cli": "kimi"},
         headers=auth_headers,
     )
     assert resp.status_code == 422

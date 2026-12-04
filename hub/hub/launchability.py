@@ -30,18 +30,20 @@ from .runner_adapters.base import probe_binary
 from .runner_flag_rules import posture_flags_problem
 from .runner_provider import runner_probe_config
 
-# DEAD (2026-09-20): 6 of these 8 keys name runner kinds no agent can be bound to any more.
-# Why: a Runner's `cli` is validated against RUNNER_CLIS = ("claude", "codex", "copilot")
+# DEAD (2026-09-20): 5 of these 7 keys name runner kinds no agent can be bound to any more.
+# Why: a Runner's `cli` is validated against RUNNER_CLIS (claude, codex, copilot, opencode)
 #   (db/models.py, schemas/runners.py:22) and RunnerUpdate has no `cli` field at all
 #   (schemas/runners.py:27), so no runner row can hold another value; every spawn overwrites
 #   config["runner"] from the bound Runner (api/v1/agent_trigger.py:677) before probing.
 # Live equivalent: RUNNER_CLIS in hub/hub/db/models.py — the only registry that binds.
 #   `copilot` has no row here: `probe_agent` asks `CopilotProbe` before this table is read
 #   (`a-copilot-agent-runs-over-acp` D15, which deleted the row and its env-token branch).
+#   `opencode` has none either: its row named the retired OpenCode runner (F536); the runner CLI
+#   of `opencode-is-a-fourth-runner` is answered by its adapter (`opencode_home.launch_verdict`).
 # Removal: "native" still backs probe_agent's default at line 63 and "manual" still arrives
-#   from legacy session.json, so neither is removable; kimi/opencode/codex_mcp/
-#   claude_proxy have no writer but a hand-made POST /session/sync (session_sync.py:46) or
-#   /agents/register payload (api/v1/agents.py:2209), plus hub/tests/test_launchability.py.
+#   from legacy session.json, so neither is removable; kimi/codex_mcp/claude_proxy have no
+#   writer but a hand-made POST /session/sync (session_sync.py:46) or /agents/register payload
+#   (api/v1/agents.py:2209), plus hub/tests/test_launchability.py.
 # Runner -> CLI binary name, for a runner string with no adapter (design D14: `probe_agent` asks
 # `get_adapter` first and only falls here otherwise). Mirrors the "cli" field of RUNNER_CONFIGS in
 # agentweave.constants (kept independent — see module docstring).
@@ -50,7 +52,6 @@ LEGACY_RUNNER_CLI: Dict[str, Optional[str]] = {
     "native": None,  # falls back to the agent name
     "claude_proxy": "claude",
     "kimi": "kimi",
-    "opencode": "opencode",
     "codex": "codex",
     "codex_mcp": "codex",
     "manual": None,
@@ -123,7 +124,6 @@ def probe_agent(name: str, config: Dict[str, Any]) -> Dict[str, Any]:
     adapter = get_adapter(runner)
     if adapter is not None:
         return adapter.launchability(name, config)
-
     cli, present, missing_reason = probe_binary(LEGACY_RUNNER_CLI.get(runner), cli_override, name)
 
     authorized = True
@@ -203,7 +203,7 @@ def resolve_agent_env(runner: str, config: Dict[str, Any]) -> Optional[Dict[str,
     # opting in, and that must survive. `CodexAdapter.guard_env` is the identity (design D10);
     # `CopilotAdapter.guard_env` is Copilot's one filter (`copilot_env.copilot_guard_env`), over
     # the inherited environment too. An unadapted runner (`claude_proxy`, `native`, `kimi`,
-    # `opencode`, `codex_mcp`) gets no further guard.
+    # and `codex_mcp`) gets no further guard.
     adapter = get_adapter(runner)
     if adapter is not None:
         proc_env = adapter.guard_env(proc_env, config)
@@ -748,7 +748,7 @@ async def get_agent_config(project_id: str, agent: str, db: AsyncSession) -> Dic
     exempted here, was deleted (`agents-no-longer-register-themselves`, F136): the exemption
     told an unbound agent to install a binary named after itself.
     """
-    from .db.models import Agent, ProjectSession, Runner
+    from .db.models import Agent, Project, ProjectSession, Runner
 
     result = await db.execute(select(ProjectSession).where(ProjectSession.project_id == project_id))
     row = result.scalars().first()
@@ -759,13 +759,20 @@ async def get_agent_config(project_id: str, agent: str, db: AsyncSession) -> Dic
     )
     agent_row = agent_result.scalars().first()
     runner_row = None
+    project_row = None
     if agent_row is not None and agent_row.runner_id:
         runner_row = await db.get(Runner, agent_row.runner_id)
-    return agent_config_from_rows(session_data, agent, agent_row, runner_row)
+        if runner_row is not None and runner_row.cli == "opencode":
+            project_row = await db.get(Project, project_id)
+    return agent_config_from_rows(session_data, agent, agent_row, runner_row, project_row)
 
 
 def agent_config_from_rows(
-    session_data: Dict[str, Any], agent: str, agent_row: Any, runner_row: Any
+    session_data: Dict[str, Any],
+    agent: str,
+    agent_row: Any,
+    runner_row: Any,
+    project_row: Any = None,
 ) -> Dict[str, Any]:
     """`get_agent_config`'s merge, over rows the caller has already read.
 
@@ -786,7 +793,7 @@ def agent_config_from_rows(
                 # Overwrites rather than defers to session.json: the bound Runner is what
                 # `agent_trigger` actually launches, so anything else here would describe an
                 # agent nobody is going to start.
-                meta.update(runner_probe_config(runner_row))
+                meta.update(runner_probe_config(runner_row, project_row))
         elif "runner" not in meta:
             # Unbound means *nothing anywhere says how to launch this* — not merely "no Runner
             # row". A CLI-configured agent carries its runner in session.json and no `Runner` is

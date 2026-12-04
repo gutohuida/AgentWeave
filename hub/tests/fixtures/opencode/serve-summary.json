@@ -1,0 +1,112 @@
+{
+  "opencode_version": "opencode v2.4.4",
+  "printing": {
+    "ended": "session.execution.succeeded",
+    "events": 66,
+    "event_types": {
+      "server.connected": 1,
+      "(keepalive)": 11,
+      "session.created": 1,
+      "project.updated": 2,
+      "integration.updated": 2,
+      "provider.updated": 2,
+      "model.updated": 2,
+      "agent.updated": 1,
+      "command.updated": 1,
+      "skill.updated": 1,
+      "artifact.updated": 1,
+      "websearch.updated": 1,
+      "reference.updated": 1,
+      "plugin.updated": 1,
+      "session.inbox.enqueued": 1,
+      "session.execution.started": 1,
+      "session.instructions.updated": 1,
+      "session.inbox.delivered": 1,
+      "models-dev.refreshed": 1,
+      "session.usage.updated": 3,
+      "session.renamed": 1,
+      "session.step.started": 2,
+      "session.step.first-token": 2,
+      "session.reasoning.started": 2,
+      "session.reasoning.delta": 3,
+      "session.tool.input.started": 1,
+      "session.reasoning.ended": 2,
+      "session.tool.input.ended": 1,
+      "session.tool.called": 1,
+      "session.step.streamed": 2,
+      "permission.asked": 1,
+      "permission.replied": 1,
+      "shell.created": 1,
+      "session.tool.progress": 1,
+      "shell.exited": 1,
+      "session.tool.success": 1,
+      "session.step.ended": 2,
+      "experimental.job.updated": 1,
+      "session.text.started": 1,
+      "session.text.delta": 1,
+      "session.text.ended": 1,
+      "session.execution.succeeded": 1
+    },
+    "command_window_lines": [
+      37,
+      172
+    ],
+    "longest_gap_any_frame_s": 15.015,
+    "longest_gap_any_frame_lines": [
+      62,
+      75
+    ],
+    "longest_gap_excluding_keepalive_s": 150.125,
+    "longest_gap_excluding_keepalive_lines": [
+      44,
+      171
+    ],
+    "lines_carrying_tick_output_in_window": 1,
+    "first_tick_lines": [
+      172
+    ],
+    "shell_output_polls_with_output": 30,
+    "shell_output_polls_line_t_ticks": [
+      [
+        48,
+        11.672,
+        5
+      ],
+      [
+        53,
+        16.672,
+        5
+      ],
+      [
+        57,
+        21.703,
+        5
+      ],
+      [
+        61,
+        26.719,
+        5
+      ],
+      [
+        66,
+        31.734,
+        5
+      ],
+      [
+        70,
+        36.765,
+        6
+      ],
+      [
+        74,
+        41.797,
+        5
+      ],
+      [
+        79,
+        46.844,
+        5
+      ]
+    ]
+  }
+}

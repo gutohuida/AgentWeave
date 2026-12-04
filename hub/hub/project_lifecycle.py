@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import landing_dashboard, project_repository, readable_ids
 from .data_notes import seed_project as seed_data_notes
-from .db.models import RUNNER_CLIS, Base, Charter, DeletedProject, Project, Run, Runner
+from .db.models import SEEDED_RUNNER_CLIS, Base, Charter, DeletedProject, Project, Run, Runner
 from .project_workspace import (
     PROJECT_MARKER_PATH,
     PROJECT_MARKER_VERSION,
@@ -583,7 +583,7 @@ class ProjectLifecycleService:
         project.acronym = await readable_ids.derive(
             self.session, project.id, project.name or "", readable_ids.PROJECT_FALLBACK
         )
-        for cli in RUNNER_CLIS:
+        for cli in SEEDED_RUNNER_CLIS:
             self.session.add(
                 Runner(
                     id=f"runner-{short_id()}",
