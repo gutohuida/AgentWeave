@@ -180,6 +180,14 @@ class TaskUpdate(RequestModel):
     # `notes` as its sentence (FR-8). Required of an agent's send-back, refused by name when absent
     # (FR-9); the operator may give one. Ignored on any other move.
     reason_class: Optional[str] = Field(default=None, max_length=32)
+    # Whose fault the send-back is: one of `task_transitions.FAULT_SIDES` (work, spec, harness,
+    # merge, paperwork; `every-send-back-says-whose-fault-it-was` FR-3). Required of an agent's
+    # send-back and refused by name when absent, as `reason_class` is; the operator may give one
+    # (FR-6), and without it the side is stored pending for the classifier. Ignored on any other move.
+    fault_side: Optional[str] = Field(default=None, max_length=32)
+    # The builder contesting the side of the task's latest send-back, with a sentence of reasons
+    # (FR-7, D5): the classifier settles it. Refused (403 `not_the_builder`) from anyone else.
+    contest_side: Optional[str] = Field(default=None, max_length=2000)
     # The operator's reason for approving over failing checks (`approval-runs-the-projects-checks`
     # D7). Refused from any agent; ignored unless the move is to `approved`.
     override_checks_reason: Optional[str] = Field(default=None, max_length=2000)

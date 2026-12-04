@@ -2484,6 +2484,10 @@ async def _reopen_an_approved_task(
             task_transitions.operator(),
             reason_class=task_transitions.SEND_BACK_EVIDENCE_ONLY,
             reason=f"Its evidence {evidence_id} was rejected after approval.",
+            # Paperwork by rule (`every-send-back-says-whose-fault-it-was`, FR-2): the move is
+            # the operator's authority, but nobody judged the work's side in making it.
+            fault_side=task_transitions.FAULT_PAPERWORK,
+            fault_decided_by=task_transitions.DECIDED_BY_RULE,
         )
         await session.commit()
     except TransitionRefusedError as exc:

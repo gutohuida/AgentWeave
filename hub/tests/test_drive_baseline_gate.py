@@ -289,6 +289,7 @@ async def test_a_bad_baseline_sends_the_drive_back_naming_both_checks(
         json={
             "status": "revision_needed",
             "reason_class": "broken-check",
+            "fault_side": "work",
             "notes": named,
             "failing_pieces": [{"piece": evidence, "reason": named}],
         },
@@ -338,6 +339,7 @@ async def test_evidence_only_send_backs_and_reviewer_verified_acceptances_are_re
         json={
             "status": "revision_needed",
             "reason_class": "evidence-only",
+            "fault_side": "paperwork",
             "notes": "Record FR-1 again with its command.",
         },
         headers=auth_headers,
