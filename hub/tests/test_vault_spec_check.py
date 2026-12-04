@@ -242,7 +242,7 @@ def test_the_schema_tells_an_author_to_cite_fact_ids() -> None:
     from hub.spec_payload import Requirement
 
     description = Requirement.model_json_schema()["properties"]["facts"]["description"]
-    assert "fct-" in description and "vault_map" in description and "vault_read" in description
+    assert "fct-" in description and "vault_search" in description and "vault_read" in description
 
 
 # ---------------------------------------------------------------------------

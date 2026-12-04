@@ -643,6 +643,40 @@ async def read_vault_map(
     return await vault_routes.read_map(session, actor.project_id)
 
 
+@router.get("/vault/search-entries")
+async def search_vault_entries(
+    query: str = Query(...),
+    kind: Optional[str] = None,
+    type: Optional[str] = None,  # noqa: A002 -- the filter's own name
+    since: Optional[str] = None,
+    source: Optional[str] = None,
+    actor: AgentActor = Depends(get_agent_actor),
+    session: AsyncSession = Depends(get_session),
+):
+    """At most five vault entries, sources and facts alike, matching `query`, best first, each
+    with why it matched (`agents-can-search-and-navigate-the-vault` FR-1 to FR-4): `{hits, total}`,
+    and `unfiltered_total` when the filters left nothing. Archived entries and text held on
+    another machine are never answered. 400 for a query under two characters, or a filter that is
+    not one. Read-only, and no model is asked anything."""
+    from ... import vault
+    from . import vault as vault_routes
+
+    root, private = await vault_routes.roots(session, actor.project_id)
+    try:
+        return await asyncio.to_thread(
+            vault.search_entries,
+            root,
+            private,
+            query,
+            kind=kind,
+            type=type,
+            since=since,
+            source=source,
+        )
+    except vault.VaultError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
 @router.get("/vault/entries/{entry_id}")
 async def read_vault_entry(
     entry_id: str,
