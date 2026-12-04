@@ -35,6 +35,7 @@ export function ProfilesScreen({
   setting,
   onOpenIndex,
   onOpenProfile,
+  onOpenProjectSettings,
   onOpenTask,
   onOpenBuild,
   onOpenConversation,
@@ -47,6 +48,8 @@ export function ProfilesScreen({
   setting?: string | null
   onOpenIndex: () => void
   onOpenProfile: (name: string, section?: AgentSettingsSection) => void
+  /** Opens a section of the project's settings (OpenCode sign-ins, from a profile's Running page). */
+  onOpenProjectSettings?: (section: 'general', setting?: string) => void
   onOpenTask: (taskId: string) => void
   onOpenBuild: (buildId: string) => void
   onOpenConversation: (agent: string, conversationId: string) => void
@@ -178,7 +181,7 @@ export function ProfilesScreen({
         section={active}
         onSection={(id) => open && onOpenProfile(open, id as AgentSettingsSection)}
       >
-        {open ? <AgentSettingsPage key={open} agent={open} section={active} setting={setting} /> : null}
+        {open ? <AgentSettingsPage key={open} agent={open} section={active} setting={setting} onOpenOpenCodeSignIns={onOpenProjectSettings ? () => onOpenProjectSettings('general', 'Signed in') : undefined} /> : null}
       </ProfilesPage>
       <SetupProfilesDialog projectId={projectId} open={pairOpen} onOpenChange={setPairOpen} />
     </>
