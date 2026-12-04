@@ -52,6 +52,7 @@ from . import (
     manager,
     model_catalog,
     project_workspace,
+    send_back_faults,
     spec_amendments,
     spec_reconcile,
     vault,
@@ -68,6 +69,7 @@ from .db.models import (
     RequirementEvidence,
     Run,
     Runner,
+    SendBackFault,
     SpecDocument,
     SpecDocumentEvent,
     SpecRequirement,
@@ -80,7 +82,15 @@ from .db.models import (
 from .event_log_lookups import fired_document, fired_job, is_event
 from .runner_adapters import get_adapter
 from .runner_events import redact_text_secrets
-from .task_transitions import SEND_BACK_EVIDENCE_ONLY
+from .task_transitions import (
+    FAULT_HARNESS,
+    FAULT_MERGE,
+    FAULT_PAPERWORK,
+    FAULT_PENDING,
+    FAULT_SPEC,
+    FAULT_WORK,
+    SEND_BACK_EVIDENCE_ONLY,
+)
 from .worker import WorkerResult, run_worker
 
 logger = logging.getLogger(__name__)
@@ -106,7 +116,7 @@ DEFAULT_WINDOW_TOKENS = 200_000
 CHARS_PER_TOKEN = 2
 USABLE_SHARE = 0.8
 
-CAUSES = ("defect", "process", "spec")
+CAUSES = ("defect", "process", "spec", "pending", "contested")
 LABELS = ("code_and_checks", "specs", "staffing_and_running", "tooling")
 FINDING_SECTIONS = (
     "where_time_went",
@@ -117,14 +127,18 @@ FINDING_SECTIONS = (
     "what_worked",
     "lessons",
 )
-#: A send-back the model did not classify is still shown, by what its reviewer said it was.
-_CAUSE_OF_CLASS = {
-    "defect": "defect",
-    "regression": "defect",
-    "broken-check": "process",
-    "merge-needed": "process",
-    "evidence-only": "process",
-    "flaky": "process",
+#: A send-back's cause is read from its stored side (`every-send-back-says-whose-fault-it-was`
+#: FR-13), never from its reason class and never from the model: work is a defect, spec is the
+#: spec's, and harness, merge and paperwork are the process's. A side not yet settled stays what it
+#: is, so it is never reported as a defect.
+CAUSE_PENDING, CAUSE_CONTESTED = "pending", "contested"
+_CAUSE_OF_SIDE = {
+    FAULT_WORK: "defect",
+    FAULT_SPEC: "spec",
+    FAULT_HARNESS: "process",
+    FAULT_MERGE: "process",
+    FAULT_PAPERWORK: "process",
+    FAULT_PENDING: CAUSE_PENDING,
 }
 #: What each report section says when there was nothing in it.
 NOTHING = {
@@ -197,12 +211,12 @@ _REPLY = (
     "Reply with only a JSON object with these keys: where_time_went, spec_missed, staffing, cost, "
     "friction, what_worked and lessons, each a list of "
     '{"text": "...", "cites": ["<id>"]}; send_backs, a list of {"transition_id": "<the send-back '
-    'transition\'s id>", "task_id": "<id>", "cause": "defect|process|spec", "explanation": "...", '
+    'transition\'s id>", "task_id": "<id>", "explanation": "...", '
     '"cites": ["<id>"]}, with one entry for each entry of the record\'s send_backs; and '
     'improvements, a list of {"label": "code_and_checks|specs|staffing_and_running|tooling", '
     '"text": "...", "cites": ["<id>"]}.\n\n'
-    "A send-back's cause is `defect` when the work was wrong, `process` when the tooling or the "
-    "process caused it, and `spec` when the spec was wrong. An improvement's label says what it is "
+    "A send-back's cause is not yours to judge: the Hub reads it from the side recorded for it, "
+    "and a cause you write is not used. Explain what happened. An improvement's label says what it is "
     "about: the project's code and checks, how its specs are written, how its builds are staffed "
     "and run, or the tooling itself. Lessons are what the agents writing this project's next spec "
     "should know, in sentences that make sense on their own. Do not rank or score agents or "
@@ -269,11 +283,14 @@ class BuildRecord:
     stalls: List[Stall]
     checkpoints: List[Checkpoint]
     questions: List[Question]
+    #: Each send-back's current fault row, by transition id, read when the record was assembled.
+    faults: Dict[str, SendBackFault]
     events: List[SpecDocumentEvent]
     requirements: List[SpecRequirement]
     reconcile: Dict[str, Any]
     #: Each flagged run's reasons, in run order. Only these runs' transcripts are read.
     flags: Dict[str, List[str]] = field(default_factory=dict)
+    sides_read_at: Optional[datetime] = None
     transcripts: Dict[str, str] = field(default_factory=dict)
 
 
@@ -493,6 +510,9 @@ async def assemble(session: AsyncSession, document: SpecDocument) -> BuildRecord
         .order_by(Build.created_at, Build.id),
     )
     flags = flag_runs(runs, transitions, stalls)
+    faults = await send_back_faults.current_by_transition(
+        session, [move.id for move in transitions if move.to_status == "revision_needed"]
+    )
     return BuildRecord(
         document=document,
         tasks=tasks,
@@ -506,6 +526,8 @@ async def assemble(session: AsyncSession, document: SpecDocument) -> BuildRecord
         stalls=stalls,
         checkpoints=checkpoints,
         questions=questions,
+        faults=faults,
+        sides_read_at=datetime.now(timezone.utc),
         events=events,
         requirements=requirements,
         reconcile=spec_reconcile.view(await spec_reconcile.latest(session, document_id)),
@@ -688,6 +710,26 @@ def question_wait(question: Question, now: datetime) -> float:
     return round(_seconds(question.created_at, ended) or 0.0, 3)
 
 
+def side_of(record: BuildRecord, transition_id: str) -> Dict[str, Any]:
+    """The stored side behind a send-back's cause: a contested one is `contested`, one with no row
+    (written before sides were stored and not backfilled) is `pending`."""
+    fault = record.faults.get(transition_id)
+    if fault is None:
+        return {
+            "side": FAULT_PENDING,
+            "decided_by": None,
+            "contested": False,
+            "cause": CAUSE_PENDING,
+        }
+    contested = bool(fault.contested)
+    return {
+        "side": fault.side,
+        "decided_by": fault.decided_by,
+        "contested": contested,
+        "cause": CAUSE_CONTESTED if contested else _CAUSE_OF_SIDE.get(fault.side, CAUSE_PENDING),
+    }
+
+
 def send_back_rows(record: BuildRecord) -> List[Dict[str, Any]]:
     readable = {task.id: task.readable_id for task in record.tasks}
     rows = []
@@ -704,6 +746,7 @@ def send_back_rows(record: BuildRecord) -> List[Dict[str, Any]]:
                 "run_id": move.run_id,
                 "reason_class": move.reason_class,
                 "reason": move.reason or move.note,
+                **side_of(record, move.id),
             }
         )
     return rows
@@ -1176,8 +1219,8 @@ def _send_backs(
     record: BuildRecord, drafts: List[SendBackDraft], known: Dict[str, str], requirements: Set[str]
 ) -> Tuple[List[Dict[str, Any]], int]:
     """One row per send-back the records hold, whatever the model answered: the model only adds
-    its classification. A draft that is ungrounded or matches no send-back is dropped and counted,
-    and a send-back left unclassified takes its cause from the class its reviewer gave it."""
+    its explanation. A draft that is ungrounded or matches no send-back is dropped and counted,
+    and its cause is always the one its stored side gives (`side_of`), whatever the draft said."""
     rows = send_back_rows(record)
     unmatched = list(rows)
     dropped = 0
@@ -1187,20 +1230,20 @@ def _send_backs(
         if target is None:
             task_id = known.get(draft.task_id)
             target = next((r for r in unmatched if r["task_id"] == task_id), None)
-        if cites is None or target is None or draft.cause not in CAUSES:
+        if cites is None or target is None:
             dropped += 1
             continue
         unmatched.remove(target)
         target.update(
-            cause=draft.cause,
-            cause_from="model",
+            cause_from="side",
+            explained_by="model",
             explanation=draft.explanation.strip(),
             cites=cites,
         )
     for row in unmatched:
         row.update(
-            cause=_CAUSE_OF_CLASS.get(row["reason_class"] or "", "defect"),
-            cause_from="reviewer",
+            cause_from="side",
+            explained_by="reviewer",
             explanation=row["reason"] or "",
             cites=[row["transition_id"]],
         )
@@ -1222,7 +1265,7 @@ def grounded_review(record: BuildRecord, answer: RetrospectiveAnswer) -> Tuple[D
     review["send_backs"] = []
     for draft in answer.send_backs:
         cites = grounded_cites(draft.cites, known, requirements)
-        if cites is None or draft.cause not in CAUSES or draft.transition_id not in transitions:
+        if cites is None or draft.transition_id not in transitions:
             dropped += 1
             continue
         review["send_backs"].append({**draft.model_dump(), "cites": cites})
@@ -1253,7 +1296,7 @@ def build_report(
     grounded = (
         bool(improvements)
         or any(sections.values())
-        or any(row["cause_from"] == "model" for row in send_backs)
+        or any(row["explained_by"] == "model" for row in send_backs)
     )
 
     computed = figures(record, now)
@@ -1274,6 +1317,7 @@ def build_report(
             "totals": computed["time_totals"],
         },
         "send_backs": send_backs,
+        "sides_read_at": _at(record.sides_read_at or now),
         "evidence_review": {
             "per_task": computed["evidence_review_per_task"],
             "totals": computed["evidence_review_totals"],

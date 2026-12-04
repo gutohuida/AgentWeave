@@ -71,6 +71,21 @@ const PRE_MORTEM_JOB: ManagerJob = {
   usage_total: { firings: 0 },
 }
 
+const SEND_BACK_CLASSIFIER_JOB: ManagerJob = {
+  key: 'send-back-classifier',
+  title: 'Send-back classifier',
+  description:
+    "Says whose fault a send-back was where nobody has: the Hub's own that is not plain (a failing check, a pull request's CI) and yours when you name no side. It reads the check output and cites the line it rests on; a label whose line is not in that output is thrown away. It also settles a side a builder contests. Fires when a send-back's side is pending or contested (automatic), and when you press Label past send-backs, which labels every send-back with no side and every one still pending. Needs a runner. Off: such sides stay pending and are charged to no model.",
+  trigger: 'send_back_pending',
+  needs_runner: true,
+  enabled: false,
+  runner_id: null,
+  model: null,
+  mode: 'automatic',
+  firing_choice: { button: 'Label past send-backs', where: 'the Manager page', automatic: "when a send-back's side is pending or contested" },
+  usage_total: { firings: 0 },
+}
+
 const firings = (managerActivityJson as unknown as { firings?: ManagerFiring[] }).firings ?? []
 /** The recorded firings as the run log lists them (`GET /manager/runs`, newest first). */
 const runs: ManagerLoggedRun[] = firings.map((f) => ({
@@ -161,13 +176,15 @@ export default function Settings({ route, go, now }: ScreenProps) {
     ] as ProjectSettings['checks'],
     generated_files: { paths: ['package-lock.json', 'hub/hub/static/ui/**'], command: 'npm install --package-lock-only && npm run build', timeout_seconds: 600 },
   }))
-  const [jobs, setJobs] = React.useState<ManagerJob[]>([...((managerJobsJson as unknown as { jobs?: ManagerJob[] }).jobs ?? []), PRE_MORTEM_JOB])
+  const [jobs, setJobs] = React.useState<ManagerJob[]>([...((managerJobsJson as unknown as { jobs?: ManagerJob[] }).jobs ?? []), PRE_MORTEM_JOB, SEND_BACK_CLASSIFIER_JOB])
   const [accounting, setAccounting] = React.useState<AccountingSnapshot>((accountingJson as unknown as AccountingSnapshot).project ? (accountingJson as unknown as AccountingSnapshot) : LEANER_ACCOUNTING)
   const [instructionText, setInstructionText] = React.useState(instructions.content)
   const [jobList, setJobList] = React.useState<Job[]>(LEANER_JOBS)
   const [steps, setSteps] = React.useState<JourneyStep[]>(STEPS)
   const [traces, setTraces] = React.useState<TraceSettings>(TRACE_SETTINGS)
   const [traceRange, setTraceRange] = React.useState<TraceRange>('week')
+  // mock state: the Hub's answer to Label past send-backs, refused while the job is off.
+  const [labelPast, setLabelPast] = React.useState<{ started: boolean; refusal: string | null }>({ started: false, refusal: null })
 
   const say = (title: string) => toast({ title, tone: 'success' })
   const setup = useTerraSetup(go)
@@ -291,6 +308,24 @@ export default function Settings({ route, go, now }: ScreenProps) {
           modelsFor={modelsFor}
           now={now}
           subjectLabel={(r) => conversationTitle(typeof r.subject?.conversation_id === 'string' ? r.subject.conversation_id : undefined)}
+          buttons={{
+            'send-back-classifier': {
+              description: 'Labels every past send-back that has no side yet, and every one still pending. One already labelled is left as it is.',
+              startedNote: 'Labelling past send-backs. Its run appears in the run log below when it ends.',
+              pending: false,
+              ...labelPast,
+              onPress: () => {
+                const job = jobs.find((j) => j.key === 'send-back-classifier')
+                setLabelPast(
+                  !job?.enabled
+                    ? { started: false, refusal: 'The send-back classifier is off. Turn it on under Project settings → Manager.' }
+                    : !job.runner_id
+                      ? { started: false, refusal: 'The send-back classifier has no runner. Choose one under Project settings → Manager.' }
+                      : { started: true, refusal: null },
+                )
+              },
+            },
+          }}
           onChange={(key, input, said) => {
             setJobs((js) => js.map((j) => (j.key === key ? { ...j, ...input } : j)))
             say(said)

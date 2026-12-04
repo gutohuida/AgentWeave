@@ -25,6 +25,7 @@ from hub.db.models import (
     Question,
     RequirementEvidence,
     Run,
+    SendBackFault,
     SpecDocument,
     SpecDocumentEvent,
     SpecRequirement,
@@ -157,6 +158,19 @@ def _move(move_id, task, a, b, minutes, **columns):
         to_status=b,
         created_at=at(minutes),
         **columns,
+    )
+
+
+def _fault(move_id, side, contested=False):
+    return SendBackFault(
+        id=f"fault-{move_id}",
+        project_id=P,
+        task_id="t1",
+        transition_id=move_id,
+        side=side,
+        decided_by="rule",
+        contested=contested,
+        basis="seeded",
     )
 
 
@@ -696,7 +710,7 @@ async def test_sections_present_with_causes_and_labels(app, auth_headers, worker
                     explanation="the spec said otherwise",
                     cites=["m-model"],
                 ),
-                # A cause outside the three cannot stand: the row keeps the reviewer's class.
+                # A cause the model writes is not used: the stored side decides.
                 br.SendBackDraft(transition_id="m-odd", cause="vibes", cites=["m-odd"]),
             ],
             improvements=[
@@ -719,15 +733,17 @@ async def test_sections_present_with_causes_and_labels(app, auth_headers, worker
     for section in SECTIONS:
         assert section in report, section
     causes = {row["transition_id"]: row["cause"] for row in report["send_backs"]}
-    assert causes == {"m-model": "spec", "m-odd": "process", "m-none": "defect"}
+    # No row stores a side for any of them yet, so none is a defect, whatever the model said.
+    assert causes == {"m-model": "pending", "m-odd": "pending", "m-none": "pending"}
     assert all(row["cause"] in br.CAUSES for row in report["send_backs"])
     assert [row["label"] for row in report["improvements"]] == list(br.LABELS)
     # Empty sections say there was nothing.
     assert report["nothing"]["what_worked"] and report["nothing"]["lessons"]
     assert report["nothing"]["transcripts_read"]
     assert "send_backs" not in report["nothing"] and "improvements" not in report["nothing"]
-    # Two dropped: the odd cause, and the label outside the four.
-    assert report["dropped"] == 2
+    # One dropped: the label outside the four. The odd cause no longer drops a draft.
+    assert report["dropped"] == 1
+    assert report["sides_read_at"]
 
 
 @pytest.mark.asyncio
@@ -864,7 +880,34 @@ async def test_a_requirement_may_be_cited_beside_a_record_but_not_alone(app):
     report, _ = br.build_report(record, answer, at(100))
     assert [row["text"] for row in report["lessons"]] == ["beside a record", "by FR id"]
     assert report["dropped"] == 2
-    assert report["send_backs"][0]["cause"] == "spec"
+    # The model said spec; no side is stored, so it reads as pending.
+    assert report["send_backs"][0]["cause"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_the_retrospective_reads_the_stored_side_fault_side(app):
+    """FR-13: a defect-class send-back whose side is harness is process, and one whose side is
+    pending is pending; neither is a defect, whatever the model answered."""
+    await _seed(
+        _document(),
+        _task("t1"),
+        _move("m-h", "t1", "completed", "revision_needed", 1, reason_class="defect"),
+        _move("m-p", "t1", "completed", "revision_needed", 2, reason_class="defect"),
+        _move("m-w", "t1", "completed", "revision_needed", 3, reason_class="flaky"),
+        _move("m-c", "t1", "completed", "revision_needed", 4, reason_class="defect"),
+        _fault("m-h", "harness"),
+        _fault("m-p", "pending"),
+        _fault("m-w", "work"),
+        _fault("m-c", "spec", contested=True),
+    )
+    record = await _record()
+    answer = br.RetrospectiveAnswer(
+        send_backs=[br.SendBackDraft(transition_id="m-h", cause="defect", cites=["m-h"])]
+    )
+    report, _ = br.build_report(record, answer, at(100))
+    causes = {row["transition_id"]: row["cause"] for row in report["send_backs"]}
+    assert causes == {"m-h": "process", "m-p": "pending", "m-w": "defect", "m-c": "contested"}
+    assert report["sides_read_at"]
 
 
 @pytest.mark.asyncio

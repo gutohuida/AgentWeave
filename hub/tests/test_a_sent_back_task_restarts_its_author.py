@@ -99,6 +99,7 @@ async def _send_back(app, task_id=TASK):
             "status": "revision_needed",
             "notes": "The retry is not bounded.",
             "reason_class": "defect",
+            "fault_side": "work",
         },
         headers={"Authorization": f"Bearer {SECRET}"},
     )
@@ -170,7 +171,12 @@ async def test_the_operators_send_back_does_not_queue_the_author(app, auth_heade
     await _under_review()
     response = await app.patch(
         f"{TASKS}/{TASK}",
-        json={"status": "revision_needed", "notes": "No.", "reason_class": "defect"},
+        json={
+            "status": "revision_needed",
+            "notes": "No.",
+            "reason_class": "defect",
+            "fault_side": "work",
+        },
         headers=auth_headers,
     )
     assert response.status_code == 200, response.text

@@ -373,7 +373,7 @@ def drive(state):
     check("setup: t1 has a real run of Builder's to be sent back", bool(runs), str(runs), fatal=True)
     sent_back_run = runs[-1]
     code, out = api("PATCH", f"{base}/tasks/{t1}",
-                    {"status": "revision_needed", "notes": SEND_BACK, "reason_class": "defect"})
+                    {"status": "revision_needed", "notes": SEND_BACK, "reason_class": "defect", "fault_side": "work"})
     check("the operator sends t1 back once", code == 200, f"{code} {str(out)[:400]}", fatal=True)
     work(base, pid, job_id, t1, "t1, after the send-back")
     approve(base, t1, "t1")

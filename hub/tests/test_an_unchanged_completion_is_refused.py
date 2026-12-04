@@ -228,14 +228,24 @@ async def test_every_send_back_records_the_baseline(
         qa = await _run("run-qa", "QA", "task-w")
         sent = await app.patch(
             f"{AGENT_TASKS}/task-w",
-            json={"status": "revision_needed", "reason_class": "defect", "notes": "wrong"},
+            json={
+                "status": "revision_needed",
+                "reason_class": "defect",
+                "fault_side": "work",
+                "notes": "wrong",
+            },
             headers=qa,
         )
         assert sent.status_code == 200, sent.text
     elif by == "operator":
         sent = await app.patch(
             f"{TASKS}/task-w",
-            json={"status": "revision_needed", "reason_class": "defect", "notes": "wrong"},
+            json={
+                "status": "revision_needed",
+                "reason_class": "defect",
+                "fault_side": "work",
+                "notes": "wrong",
+            },
             headers=auth_headers,
         )
         assert sent.status_code == 200, sent.text
@@ -362,7 +372,12 @@ async def test_the_checker_sending_a_handed_over_task_back_records_one(
 
     sent = await app.patch(
         f"{AGENT_TASKS}/task-w",
-        json={"status": "revision_needed", "reason_class": "defect", "notes": "do it"},
+        json={
+            "status": "revision_needed",
+            "reason_class": "defect",
+            "fault_side": "work",
+            "notes": "do it",
+        },
         headers=qa,
     )
     assert sent.status_code == 200, sent.text

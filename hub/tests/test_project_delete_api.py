@@ -63,6 +63,7 @@ from hub.db.models import (
     Run,
     RunDivergence,
     Runner,
+    SendBackFault,
     SetupDismissal,
     SpecCriterionConfirmation,
     SpecDocument,
@@ -113,6 +114,7 @@ PROJECT_SCOPED_TABLE_NAMES = [
     "spec_requirement_revisions",
     "requirement_evidence",
     "task_transitions",
+    "send_back_faults",
     "task_requirement_references",
     "task_integrations",
     "task_check_runs",
@@ -683,6 +685,17 @@ async def _seed_full_project(session, project_id: str, tag: str) -> None:
             from_status="pending",
             to_status="in_progress",
             actor_kind="operator",
+        )
+    )
+    session.add(
+        SendBackFault(
+            id=f"sbf-{tag}",
+            project_id=project_id,
+            task_id=f"task-{tag}",
+            transition_id=f"transition-{tag}",
+            side="pending",
+            decided_by="rule",
+            basis="awaiting the classifier",
         )
     )
     await session.flush()
