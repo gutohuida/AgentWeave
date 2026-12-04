@@ -775,8 +775,10 @@ def parse_opencode_line(
 ) -> ParsedLine:
     """Parse accounting and context telemetry from OpenCode JSON step events.
 
-    The Hub does not directly launch OpenCode yet; keeping normalization here makes the
-    runner-neutral accounting contract available when that execution adapter lands.
+    The `step_finish` line `opencode run --format json` prints (`{reason, cost, tokens: {input,
+    output, reasoning, cache: {read, write}}}`, probed 2026-12-03 on v2.4.4): what a Hub one-shot
+    call on an OpenCode runner prints (`opencode-is-a-fourth-runner` D3), and what that runner's
+    adapter reads its usage and cost from.
     """
     try:
         data = json.loads(line)

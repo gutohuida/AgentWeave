@@ -60,7 +60,7 @@ async def test_runner_cli_is_constrained_to_claude_or_codex(app) -> None:
                 id="runner-bad-cli",
                 project_id="proj-runner-cli-test",
                 name="Bogus",
-                cli="opencode",
+                cli="kimi",
             )
         )
         with pytest.raises(IntegrityError):
@@ -69,7 +69,7 @@ async def test_runner_cli_is_constrained_to_claude_or_codex(app) -> None:
 
 @pytest.mark.asyncio
 async def test_seed_default_runners_seeds_copilot_for_a_zero_runner_project(app) -> None:
-    """`engine._seed_default_runners` must seed one runner per `RUNNER_CLIS` entry —
+    """`engine._seed_default_runners` must seed one runner per `SEEDED_RUNNER_CLIS` entry —
     today that's claude and codex; once copilot joins RUNNER_CLIS this must seed it
     too. A project that already holds a runner is left untouched."""
     from hub.db.engine import _seed_default_runners
@@ -115,7 +115,7 @@ async def test_seed_default_runners_seeds_copilot_for_a_zero_runner_project(app)
 @pytest.mark.asyncio
 async def test_seed_new_project_seeds_copilot_runner(app) -> None:
     """`ProjectLifecycleService._seed_new_project` must also seed one runner per
-    `RUNNER_CLIS` entry — the app-open path, distinct from `engine._seed_default_runners`'s
+    `SEEDED_RUNNER_CLIS` entry — the app-open path, distinct from `engine._seed_default_runners`'s
     startup path, and covered separately per task 1.4."""
     from hub.project_lifecycle import ProjectLifecycleService
 

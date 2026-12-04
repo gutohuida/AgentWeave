@@ -21,7 +21,7 @@ from sqlalchemy import delete, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .db.models import Agent, AgentPoolEntry, Runner
-from .model_catalog import get_provider, undeclared_model_reason
+from .model_catalog import get_provider, model_efforts, undeclared_model_reason
 from .runner_provider import has_provider
 from .utils import short_id
 
@@ -34,7 +34,12 @@ _ENTRY_FIELDS = frozenset(
     {"id", "runner_id", "runner_name", "cli", "provider", "model", "effort", "default"}
 )
 
-_CLI_LABEL = {"claude": "Claude Code", "codex": "Codex", "copilot": "Copilot"}
+_CLI_LABEL = {
+    "claude": "Claude Code",
+    "codex": "Codex",
+    "copilot": "Copilot",
+    "opencode": "OpenCode",
+}
 
 EntryKey = Tuple[str, Optional[str]]
 
@@ -74,18 +79,17 @@ def entry_label(runner: Optional[Runner], effort: Optional[str]) -> str:
     return f"{base} · {effort}" if effort else base
 
 
-def offered_efforts(cli: str) -> List[str]:
-    """The effort values the catalog declares for *cli*; empty when it declares none."""
-    provider = get_provider(cli)
-    control = provider.control("effort") if provider is not None else None
-    return [value.id for value in control.values] if control is not None else []
+def offered_efforts(cli: str, model: Optional[str] = None) -> List[str]:
+    """The effort values the catalog declares for *cli*, or for *model* where it declares its own
+    (OpenCode's); empty when it declares none."""
+    return model_efforts(cli, model)
 
 
 def effort_refusal(runner: Runner, effort: Optional[str]) -> Optional[str]:
     """Why *effort* cannot go with *runner* (FR-3), naming the effort and the model, or None."""
     if effort is None:
         return None
-    offered = offered_efforts(runner.cli)
+    offered = offered_efforts(runner.cli, runner.model)
     if effort in offered:
         return None
     if not offered:

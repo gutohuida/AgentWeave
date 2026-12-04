@@ -1504,7 +1504,7 @@ async def _trigger_agent_directly(
     # openspec/changes/runner-agent-charter-separation/specs/runner-registry/spec.md.
     # With its `provider_config`, which the probe judges and `resolve_agent_env` (below) carries
     # to the Copilot `guard_env` (slice 5 D7).
-    config.update(runner_probe_config(runner_row))
+    config.update(runner_probe_config(runner_row, await session.get(Project, project_id)))
     probe = probe_agent(agent, config)
     runner = probe["runner"]
 
@@ -2134,6 +2134,9 @@ async def _trigger_agent_directly(
     # launch, once the directory this turn starts in is final and before anything of the turn is
     # written there. A change holds the turn -- transient, so its input stays queued and is not
     # counted -- and the operator's question is opened after the scheduler's rollback.
+    # The project's OpenCode setting decides whether a change to the repository's OpenCode files
+    # holds the turn (`opencode-is-a-fourth-runner` D7); they are fingerprinted either way.
+    guard_project = await session.get(Project, project_id)
     hold = await runner_config_guard.hold_if_changed(
         session,
         project_id=project_id,
@@ -2142,6 +2145,9 @@ async def _trigger_agent_directly(
         workspace_dir=effective_work_dir,
         project_root=str(repo_root),
         queue_entry_ids=queue_entry_ids,
+        opencode_repo_config=(
+            guard_project.opencode_repo_config if guard_project is not None else "ignored"
+        ),
     )
     if hold is not None:
         raise TriggerAgentError(
