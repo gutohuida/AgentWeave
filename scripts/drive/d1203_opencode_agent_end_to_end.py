@@ -129,7 +129,33 @@ def setup(tag):
     code, patched = api("PATCH", f"{A}/agents/{AGENT}", {"default_permission_mode": "manual"})
     bound = ro("select runner_id from agents where project_id=? and name=?", (pid, AGENT))
     check("2 agent bound to the opencode runner under Ask me", made and code == 200 and isinstance(patched, dict) and patched.get("default_permission_mode") == "manual" and bool(bound and bound[0]["runner_id"]), f"[{code}] bound={bound}")
+    # Titling is a per-project manager job, off until switched on; with no runner named it titles
+    # on the agent's own runner, which is the OpenCode one.
+    code, job = api("PATCH", f"{A}/manager/jobs/conversation-titles", {"enabled": True})
+    show("titles job", code, job)
     return pid, root, A
+
+
+def seed_requirement(A):
+    """One requirement the agent can record evidence against: a fresh project has none."""
+    S = f"{A}/project"
+    code, doc = api("POST", f"{S}/documents", {"title": "OpenCode drive", "kind": "change-spec"})
+    show("document", code, doc)
+    if not isinstance(doc, dict) or "path" not in doc:
+        return None, None
+    payload = {
+        "schema_version": 1, "kind": "change-spec", "title": "OpenCode drive", "summary": "One.",
+        "problem": "Drive.", "scope": {"in_scope": ["notes.txt"], "non_goals": ["Else"]},
+        "requirements": [{"key": "beta-line", "statement": "notes.txt MUST end with the line beta.", "modal": "MUST"}],
+        "acceptance_criteria": [], "tasks": [], "algorithms": [], "design": "",
+        "evidence": {"checked": [], "limits": []}, "lifecycle": "one-off", "open_questions": [],
+    }
+    code, _ = api("PUT", f"{S}/documents/{doc['path']}/content", {"document": payload})
+    code, reqs = api("GET", f"{S}/spec/requirements?document={doc['path']}")
+    rows = reqs if isinstance(reqs, list) else (reqs or {}).get("requirements", [])
+    ident = rows[0]["identifier"] if rows else None
+    print(f"  seeded requirement {ident} in {doc['path']}")
+    return ident, doc["path"]
 
 
 def wait_run(pid, agent, handler, timeout=TURN_SECONDS, after=0.0):
@@ -169,18 +195,21 @@ def trigger(A, message, conversation_id=None):
 
 
 TASK = (
-    f"Do three things, in order. 1) Edit notes.txt in your workspace: append the line 'beta'. "
-    f"2) Use your Hub send_message tool to tell {PEER} the single word 'edited'. 3) Record evidence "
-    f"with your Hub record_evidence tool if one is offered (any requirement), then reply 'done'."
+    "Do three things, in order. 1) Edit notes.txt in your workspace: append the line 'beta'. "
+    "2) Use your Hub send_message tool to tell {peer} the single word 'edited'. 3) Use your Hub "
+    "record_evidence tool to record evidence for requirement {ident} in document {doc} (summary: "
+    "notes.txt now ends with beta; kind manual_observation), then reply 'done'."
 )
 
 
 def e2e():
     before = user_state_hash()
     pid, root, A = setup("e2e")
+    ident, doc = seed_requirement(A)
     seen = {}
     t0 = time.time()
-    resp = trigger(A, TASK)
+    message = TASK.format(peer=PEER, ident=ident, doc=doc)
+    resp = trigger(A, message)
     run = wait_run(pid, AGENT, card_handler(A, True, seen)) or {}
     print("run 1:", run and {k: run.get(k) for k in ("id", "status", "session_id", "conversation_id", "error")})
     conv = (run or {}).get("conversation_id") or resp.get("conversation_id")
@@ -207,10 +236,18 @@ def e2e():
     print("run 2:", run2 and {k: run2.get(k) for k in ("id", "status", "session_id", "conversation_id")})
     check("5 follow-up completed on the same session id", bool(run2) and bool(session1) and run2.get("status") == "completed" and run2.get("session_id") == session1 and run2.get("conversation_id") == conv, f"{session1} vs {run2.get('session_id')}")
 
-    code, chat = api("GET", f"{A}/agents/{AGENT}/conversations")
+    # Titling fires after the turn completes, off the turn's path: give it a moment to land.
+    titled_events = []
+    for _ in range(24):
+        titled_events = ro("select data from event_logs where project_id=? and event_type='conversation_titled' and data like ?", (pid, f"%{conv}%"))
+        if titled_events:
+            break
+        time.sleep(5)
+    code, chat = api("GET", f"{A}/agent/{AGENT}/conversations")
     titled = [c for c in (chat if isinstance(chat, list) else []) if c.get("id") == conv]
     title = titled[0].get("title") if titled else None
-    check("6a a conversation title was generated (not by the operator)", bool(title) and not titled[0].get("title_set_by_operator"), repr(title))
+    firings = [json.loads(r["data"]) for r in ro("select data from event_logs where project_id=? and data like '%conversation-titles%' and data like '%outcome%'", (pid,))]
+    check("6a a conversation title was generated on the OpenCode runner (not by the operator, not the truncated message)", bool(titled_events) and bool(title) and not titled[0].get("title_set_by_operator") and not message.startswith(title.rstrip(". ")), f"[{code}] {title!r} events={len(titled_events)} firings={[(f.get('cli'), f.get('outcome'), f.get('detail')) for f in firings]}")
     usage = ro("select * from turn_usage where project_id=? order by observed_at", (pid,))
     check("6b every turn has a turn_usage row with tokens, runner opencode", len(usage) >= 2 and all(u["runner"] == "opencode" and (u["total_tokens"] or 0) > 0 for u in usage), json.dumps([(u["runner"], u["total_tokens"]) for u in usage]))
     check("6c no turn estimates $0 (null or above zero)", bool(usage) and all(u["estimated_usd_micros"] is None or u["estimated_usd_micros"] > 0 for u in usage), json.dumps([u["estimated_usd_micros"] for u in usage]))
