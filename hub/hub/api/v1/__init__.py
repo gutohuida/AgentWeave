@@ -41,6 +41,7 @@ from .questions import router as questions_router
 from .runners import router as runners_router
 from .runs import router as runs_router
 from .session_sync import router as session_sync_router
+from .settings_proposals import router as settings_proposals_router
 from .setup import router as setup_router
 from .spec import instance_builds_router
 from .spec import router as spec_router
@@ -110,6 +111,7 @@ project_resources_router.include_router(traces_router)
 project_resources_router.include_router(history_router)
 project_resources_router.include_router(dashboards_router)
 project_resources_router.include_router(terminal_router)
+project_resources_router.include_router(settings_proposals_router)
 v1_router.include_router(project_resources_router)
 
 v1_router.include_router(mender_router)
