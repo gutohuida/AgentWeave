@@ -276,6 +276,7 @@ HUB_MCP_TOOLS = frozenset(
         "vault_replace_passage",
         "vault_report",
         "vault_restore",
+        "vault_search",
     }
 )
 
