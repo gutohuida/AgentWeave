@@ -64,6 +64,13 @@ async def record_turn_usage(
         if sample is not None
         else None
     )
+    if priced is None and sample is not None and (sample.reported_estimate_usd_micros or 0) > 0:
+        # The runner's own price for the turn (OpenCode's `cost.amount`, FR-12): an estimate,
+        # stored only above zero, so a free model's turn shows its tokens and never $0.
+        priced = pricing.Estimate(
+            usd_micros=int(sample.reported_estimate_usd_micros or 0),
+            price_ref=f"{runner}:reported",
+        )
     billing = (
         pricing.claude_billing(runner, sample.api_key_source, sample.allowance)
         if sample is not None
@@ -207,6 +214,66 @@ async def settle_claude_session_totals(
         else:
             turn[name] = now - before
     return _as_turn(sample, turn)
+
+
+#: The key an OpenCode sample's `session_totals` carries: the session's cost as OpenCode last
+#: reported it, in micro-dollars (`opencode_acp.SESSION_COST_KEY`).
+OPENCODE_SESSION_COST_KEY = "opencode_cost_usd_micros"
+
+
+async def settle_opencode_cost(
+    db: AsyncSession,
+    sample: Optional[AccountingSample],
+    *,
+    project_id: str,
+    agent: str,
+    session_id: Optional[str],
+) -> Optional[AccountingSample]:
+    """This OpenCode turn's dollar estimate, from the session cost its `usage_update` reported
+    (FR-12). The reported cost runs across the session, so the turn is it minus the last recorded
+    cost of the same session (by insertion order), or all of it on the session's first recorded
+    turn; a cost that went down says counting restarted, and is the turn's. Set only above zero.
+    Acts only on a sample carrying the key; never raises (on a failed read, no estimate)."""
+    totals = sample.session_totals if sample is not None else None
+    if not isinstance(totals, dict) or OPENCODE_SESSION_COST_KEY not in totals:
+        return sample
+    assert sample is not None
+    now = totals.get(OPENCODE_SESSION_COST_KEY)
+    if not isinstance(now, int):
+        return sample
+    before: Optional[int] = None
+    if session_id is not None:
+        try:
+            rows = (
+                await db.execute(
+                    select(TurnUsage.session_totals)
+                    .select_from(TurnUsage)
+                    .join(Run, Run.id == TurnUsage.run_id)
+                    .where(
+                        TurnUsage.project_id == project_id,
+                        TurnUsage.agent == agent,
+                        Run.session_id == session_id,
+                    )
+                    .order_by(literal_column("turn_usage.rowid").desc())
+                )
+            ).all()
+        except Exception:
+            logger.exception(
+                "settle_opencode_cost failed for project=%s agent=%s session=%s",
+                project_id,
+                agent,
+                session_id,
+            )
+            return sample
+        for (row_totals,) in rows:
+            value = (
+                row_totals.get(OPENCODE_SESSION_COST_KEY) if isinstance(row_totals, dict) else None
+            )
+            if isinstance(value, int):
+                before = value
+                break
+    turn = now if before is None or now < before else now - before
+    return dataclasses.replace(sample, reported_estimate_usd_micros=turn if turn > 0 else None)
 
 
 async def copilot_session_baseline(

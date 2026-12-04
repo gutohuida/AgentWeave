@@ -56,7 +56,13 @@ CODEX_WRITE_TOOL = "apply_patch"
 #: `locations[].path`; a diff's `changes[].path` is the fallback when a call carried no location.
 COPILOT_WRITE_TOOLS = frozenset({"edit", "delete", "move"})
 
-#: Every tool whose call *is* a write, across all three providers. Reads (`Read`, `Glob`, `Grep`,
+#: OpenCode's file-changing tool rows. OpenCode reaches the Hub over ACP as Copilot does
+#: (`opencode-is-a-fourth-runner` D1), its `tool_call` naming the tool's ACP `kind` and its
+#: `locations` (probed 2026-12-03, v2.4.4), so its rows are labelled from that `kind` and read the
+#: same way. One set, not a copy: a kind ACP adds reaches both.
+OPENCODE_WRITE_TOOLS = COPILOT_WRITE_TOOLS
+
+#: Every tool whose call *is* a write, across every provider. Reads (`Read`, `Glob`, `Grep`,
 #: `LS`) are deliberately absent: the finding is about work landing where nothing will attribute
 #: it, and a read leaves nothing behind. Recording reads would also drown the record -- an agent
 #: reads outside its workspace constantly and correctly.

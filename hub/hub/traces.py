@@ -93,7 +93,14 @@ from .version import __version__
 logger = logging.getLogger(__name__)
 
 #: `gen_ai.provider.name` for each runner CLI the Hub spawns.
-PROVIDERS = {"claude": "anthropic", "codex": "openai", "copilot": "github_copilot"}
+#: OpenCode's model comes from whichever provider the runner names (`<provider>/<model>`), so the
+#: harness is what is named, as for Copilot.
+PROVIDERS = {
+    "claude": "anthropic",
+    "codex": "openai",
+    "copilot": "github_copilot",
+    "opencode": "opencode",
+}
 
 #: Attributes whose value is content (prompt, response, tool I/O, a message): what the in-app view
 #: collapses, and what the export carries as a JSON string.
