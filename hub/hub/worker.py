@@ -149,13 +149,12 @@ async def _runner_config(runner_id: Optional[str], model: Optional[str]) -> Dict
         runner = await db.get(Runner, runner_id)
     if runner is None:
         return {}
-    config = {**runner_probe_config(runner), "model": model, "project_id": runner.project_id}
+    project = None
     if runner.cli == "opencode":
         # The worker home's providers are the project's (`opencode_home.prepare_worker_launch`).
         async with async_session_factory() as db:
             project = await db.get(Project, runner.project_id)
-        config["opencode_providers"] = getattr(project, "opencode_providers", None)
-    return config
+    return {**runner_probe_config(runner, project), "model": model}
 
 
 def build_worker_command(

@@ -291,7 +291,7 @@ async def generate_conversation_title(*, project_id: str, conversation_id: str) 
             cli=runner.cli, model=model, prompt=_PROMPT.format(excerpt=excerpt)
         )
         # The runner's own model provider, or none (slice 5 D7, finding 1).
-        env = one_shot_env(runner.cli, runner_probe_config(runner))
+        env = one_shot_env(runner.cli, runner_probe_config(runner, project))
     except FileNotFoundError as exc:
         # The CLI could not be resolved (Copilot's executable, D14): no title, the floor.
         logger.debug("conversation titling could not resolve %s: %s", runner.cli, exc)
