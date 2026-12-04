@@ -197,11 +197,13 @@ def report(outcome: Outcome) -> str:
         f"{len(outcome.aliased)} facts got aliases, {outcome.skipped} skipped (they had aliases "
         f"already), {len(outcome.failed)} failed (left as they were)"
     )
+    batches = "1 batch" if outcome.batches == 1 else f"{outcome.batches} batches"
     if outcome.errors:
-        said += f"; {len(outcome.errors)} of {outcome.batches} batches failed: {outcome.errors[0]}"
+        failed = "the batch" if outcome.batches == 1 else f"{len(outcome.errors)} of {batches}"
+        said += f"; {failed} failed: {outcome.errors[0]}"
     if not outcome.batches:
         return f"{said}. Nothing was sent to the model."
-    return f"{said}. {outcome.batches} batches; {cost_words(outcome.usage)}."
+    return f"{said}. {batches}; {cost_words(outcome.usage)}."
 
 
 async def alias_pass(project_id: str) -> Outcome:

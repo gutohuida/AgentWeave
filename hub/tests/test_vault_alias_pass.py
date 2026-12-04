@@ -204,6 +204,7 @@ async def test_a_failed_spawn_leaves_every_fact_as_it_was(
     [firing] = await _firings()
     assert firing["outcome"] == "failed" and firing["failed"] == 3
     assert "boom" in firing["detail"]
+    assert "1 batch;" in firing["detail"] and "1 batches" not in firing["detail"]
 
 
 async def test_a_private_facts_stub_is_not_written(
