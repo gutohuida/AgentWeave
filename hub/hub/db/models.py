@@ -132,7 +132,7 @@ class Project(Base):
     )
     # Whether a repository's own OpenCode configuration (its opencode.json and .opencode/) applies
     # to this project's OpenCode agent runs (`opencode-is-a-fourth-runner`, FR-13, D7, migration
-    # 0203): `ignored`, the default, or `honoured`. The constraint is the column's own, so 0203's
+    # 0204): `ignored`, the default, or `honoured`. The constraint is the column's own, so 0204's
     # downgrade can drop the column with a plain `DROP COLUMN`.
     opencode_repo_config: Mapped[str] = mapped_column(
         String(8),
