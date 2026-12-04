@@ -5,6 +5,7 @@ import type {
   SettingsProposalApplyBody,
   SettingsProposalEntry,
 } from '@/api/settingsProposals'
+import type { TimelineEntry } from '@/api/agentChat'
 import { formatWhole } from '@/lib/format'
 
 /** The pure rules behind the settings-proposal card: how a value reads, how it is edited, and what
@@ -141,4 +142,20 @@ export function proposedByLabel(proposal: SettingsProposal): string {
 
 export function countOpen(proposals: SettingsProposal[]): number {
   return proposals.filter((p) => p.status === 'open').length
+}
+
+/** A conversation's timeline split for drawing (D5): its messages, and the settings proposals among
+ *  them, each to be drawn under the turn of the run that made it, so it sits after the messages
+ *  that led to it and before the next one. In the order the chat route returns them. */
+export function splitProposalEntries(entries: TimelineEntry[]): {
+  messages: TimelineEntry[]
+  proposals: Array<{ proposalId: string; runId: string | null }>
+} {
+  const messages: TimelineEntry[] = []
+  const proposals: Array<{ proposalId: string; runId: string | null }> = []
+  for (const entry of entries) {
+    if (entry.kind === 'settings_proposal') proposals.push({ proposalId: entry.proposal_id ?? entry.id, runId: entry.run_id ?? null })
+    else messages.push(entry)
+  }
+  return { messages, proposals }
 }

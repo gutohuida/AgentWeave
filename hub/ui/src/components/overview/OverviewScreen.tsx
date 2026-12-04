@@ -55,6 +55,7 @@ import {
 } from "./overviewLiveModel";
 import { OverviewTabs } from "./OverviewTabs";
 import { MainSyncNotice } from "@/components/spec/PullRequestLine";
+import { OverviewSettingsProposals } from "@/components/settings-proposals/LiveSettingsProposal";
 import { ProjectSetupList } from "./ProjectSetupList";
 import { QuarantineList } from "./QuarantineList";
 import { useNeedRows } from "./useNeedRows";
@@ -122,6 +123,7 @@ function LiveOverview({
   const usageWindows = usageReading ?? null;
   const usageNow = useMinuteClock();
   const usagePanel = useUsagePanelDismissal(usageWindows);
+  const openers = useOverviewOpeners(projectId, screen);
   const choose = (tab: OverviewTabId) => {
     setActive(tab);
     openTab(projectId, tab);
@@ -132,6 +134,8 @@ function LiveOverview({
       <div className="aw-ov-live-head">
         <ProjectSetupList place="overview" />
         <MainSyncNotice />
+        {/* Every open settings proposal, those from no conversation included (FR-14). */}
+        <OverviewSettingsProposals onOpenConversation={openers.openConversation} />
         {usageWindows && !usagePanel.closed ? (
           <UsageWindowsPanel reading={usageWindows} now={usageNow} onClose={usagePanel.close} />
         ) : null}

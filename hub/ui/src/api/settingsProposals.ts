@@ -2,8 +2,14 @@
  *  `agents-propose-settings-changes-the-operator-edits-and-applies`, decision D4). An agent names
  *  settings it would change; only the operator's Apply changes anything.
  *
- *  Types only for now: the mock feeds these to the components, and the `ui` task adds the fetchers
- *  and the `['project', pid, 'settings-proposals']` query beside them. */
+ *  The project's proposals are one query, `['project', pid, 'settings-proposals']`, read with
+ *  `status=all`: the conversation keeps a decided proposal as a record (D5), Overview lists the open
+ *  ones (FR-14) and the top bar counts them (D8), all from the same read, so no two views of one
+ *  proposal disagree. `settings_proposal_created` and `settings_proposal_decided` refresh it (D6). */
+
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { ApiError, getJson, postJson, readableApiError } from './client'
+import { useConfigStore } from '@/store/configStore'
 
 /** A setting's value as the Hub stores it: whatever its settings route takes. */
 export type SettingValue = string | number | boolean | null | SettingValue[] | { [key: string]: SettingValue }
@@ -81,4 +87,105 @@ export interface SettingsProposalRefusal {
   setting: string
   label: string
   reason: string
+}
+
+/** The query every view of the project's proposals reads. */
+export function settingsProposalsKey(projectId: string | null | undefined) {
+  return ['project', projectId, 'settings-proposals'] as const
+}
+
+/** Every proposal in the selected project, open and decided, newest first as the route returns them. */
+export function useSettingsProposals() {
+  const { isConfigured, selectedProjectId: projectId } = useConfigStore()
+  return useQuery({
+    queryKey: settingsProposalsKey(projectId),
+    queryFn: () =>
+      getJson<SettingsProposalList>(`/api/v1/projects/${projectId}/settings-proposals?status=all`).then((r) => r.proposals),
+    enabled: isConfigured && !!projectId,
+  })
+}
+
+/** How many proposals wait on the operator: the top bar's Overview badge (D8). Zero while unread. */
+export function useOpenSettingsProposalCount(): number {
+  const { data } = useSettingsProposals()
+  return (data ?? []).filter((p) => p.status === 'open').length
+}
+
+/** What Apply or Discard came to. `notOpen` is 409 `proposal_not_open`: somebody decided it first,
+ *  in another view, and the proposal as it is now came back with the refusal (D6). It is how the
+ *  proposal ended, never an error. */
+export type SettingsProposalOutcome =
+  | { kind: 'done'; proposal: SettingsProposal; warnings: string[] }
+  | { kind: 'refused'; refusals: SettingsProposalRefusal[] }
+  | { kind: 'notOpen'; proposal: SettingsProposal }
+  | { kind: 'failed'; message: string }
+
+/** The structured part of a refusal: FastAPI puts it under `detail`; a handler may answer it bare. */
+function refusalBody(error: unknown): Record<string, unknown> | null {
+  if (!(error instanceof ApiError)) return null
+  try {
+    const parsed = JSON.parse(error.message) as Record<string, unknown>
+    const detail = parsed?.detail
+    if (detail && typeof detail === 'object' && !Array.isArray(detail)) return detail as Record<string, unknown>
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+const REFUSED_WORDS: Record<string, string> = {
+  no_entries: 'Every setting was removed, so there is nothing to apply.',
+  setting_not_in_proposal: 'A setting that is not in this proposal cannot be applied with it.',
+}
+
+/** Read a refused Apply or Discard as one of the outcomes above. */
+export function settingsProposalOutcome(error: unknown, fallback: string): SettingsProposalOutcome {
+  const body = refusalBody(error)
+  const code = typeof body?.code === 'string' ? body.code : null
+  if (code === 'proposal_not_open' && body?.proposal && typeof body.proposal === 'object') {
+    return { kind: 'notOpen', proposal: body.proposal as SettingsProposal }
+  }
+  if (code === 'apply_refused' && Array.isArray(body?.refusals)) {
+    return { kind: 'refused', refusals: body.refusals as SettingsProposalRefusal[] }
+  }
+  if (code && code in REFUSED_WORDS) return { kind: 'failed', message: REFUSED_WORDS[code]! }
+  return { kind: 'failed', message: readableApiError(error, fallback) }
+}
+
+/** Put *proposal* in the list as it is now, so every view shows it at once, then read the list again. */
+function settle(queryClient: QueryClient, projectId: string | null, proposal: SettingsProposal) {
+  const key = settingsProposalsKey(projectId)
+  queryClient.setQueryData<SettingsProposal[]>(key, (rows) =>
+    rows ? rows.map((row) => (row.id === proposal.id ? proposal : row)) : rows,
+  )
+  void queryClient.invalidateQueries({ queryKey: key })
+}
+
+/** Apply and Discard for one proposal. Each resolves to an outcome rather than throwing: a refusal
+ *  is something the card shows, not something that went wrong. */
+export function useDecideSettingsProposal() {
+  const queryClient = useQueryClient()
+  const projectId = useConfigStore((state) => state.selectedProjectId)
+  const base = `/api/v1/projects/${projectId}/settings-proposals`
+  const after = (outcome: SettingsProposalOutcome) => {
+    if (outcome.kind === 'done' || outcome.kind === 'notOpen') settle(queryClient, projectId, outcome.proposal)
+    return outcome
+  }
+  const apply = useMutation({
+    mutationFn: ({ id, entries }: { id: string; entries: SettingsProposalApplyBody['entries'] }) =>
+      postJson<SettingsProposal & { warnings?: string[] }>(`${base}/${id}/apply`, { entries }).then(
+        (r): SettingsProposalOutcome => ({ kind: 'done', proposal: r, warnings: r.warnings ?? [] }),
+        (error: unknown) => settingsProposalOutcome(error, 'The Hub did not apply this proposal.'),
+      ),
+    onSuccess: after,
+  })
+  const discard = useMutation({
+    mutationFn: ({ id }: { id: string }) =>
+      postJson<SettingsProposal>(`${base}/${id}/discard`).then(
+        (r): SettingsProposalOutcome => ({ kind: 'done', proposal: r, warnings: [] }),
+        (error: unknown) => settingsProposalOutcome(error, 'The Hub did not discard this proposal.'),
+      ),
+    onSuccess: after,
+  })
+  return { apply, discard }
 }

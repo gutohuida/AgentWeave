@@ -7,7 +7,7 @@ import { NEW_SESSION_ID } from '@/lib/constants'
 import { hubDate } from '@/lib/hubTime'
 import { coalescedReads, coalescedReadsByGroup } from '@/lib/coalescedReads'
 
-export type TimelineEntryKind = 'operator_input' | 'agent_output' | 'inbound_peer' | 'outbound_peer'
+export type TimelineEntryKind = 'operator_input' | 'agent_output' | 'inbound_peer' | 'outbound_peer' | 'settings_proposal'
 
 export type AgentOutputKind =
   | 'text'
@@ -43,6 +43,9 @@ export interface TimelineEntry {
   hop_budget_exceeded?: boolean | null
   /** Why the Hub gave up. Set only with `delivery_state === 'abandoned'`. */
   abandoned_reason?: string | null
+  /** settings_proposal only: the proposal placed here, at its time (D5). The card reads the
+   *  proposal itself from the project's settings-proposals query. */
+  proposal_id?: string | null
 }
 
 export interface ChatHistoryResponse {

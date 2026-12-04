@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '@/components/common/Icon'
 import { Button } from '@/components/ui/button'
 import { useSSEConnectionState } from '@/hooks/useSSE'
@@ -49,6 +49,8 @@ import {
   writeCheckpoint,
 } from '@/store/checkpointOperationStore'
 import { AgentTimeline, type TurnNote } from './AgentTimeline'
+import { ConversationSettingsProposal } from '@/components/settings-proposals/LiveSettingsProposal'
+import { splitProposalEntries } from '@/components/settings-proposals/settingsProposalModel'
 import { BannerStack, type ConversationBanner } from './BannerStack'
 import { PermissionRequestCard } from './PermissionRequestCard'
 import { openPermissionRequestsFor } from '@/lib/pendingPermissions'
@@ -561,7 +563,17 @@ export function AgentOutputPanel({
   const conversationChat = useAgentChatHistory(agent.name, currentConversationId ?? null)
   const recentChat = useAgentRecentChat(agent.name)
   const chat = currentConversationId ? conversationChat : recentChat
-  const timelineEntries = chat.data?.entries ?? []
+  // A settings proposal made here is drawn as a card under the turn that made it, not as a message
+  // (spec agents-propose-settings-changes-the-operator-edits-and-applies, D5).
+  const { messages: timelineEntries, proposals: proposalsHere } = useMemo(
+    () => splitProposalEntries(chat.data?.entries ?? []),
+    [chat.data?.entries],
+  )
+  const proposalNotes: TurnNote[] = proposalsHere.map((p) => ({
+    key: `settings-proposal-${p.proposalId}`,
+    runId: p.runId,
+    node: <ConversationSettingsProposal proposalId={p.proposalId} />,
+  }))
   const hasHopHeld = timelineEntries.some(
     (entry) => entry.hop_budget_exceeded && entry.delivery_state === 'queued',
   )
@@ -1461,7 +1473,7 @@ export function AgentOutputPanel({
             onRelease={handleRelease}
             foldAllSignal={foldAllSignal}
             recentTurns={accounting?.recent_turns}
-            turnNotes={specOfferNotes}
+            turnNotes={[...specOfferNotes, ...proposalNotes]}
           />
         )}
         <div aria-hidden="true" data-testid="conversation-tail-spacer" style={{ height: tailSpacer }} />
