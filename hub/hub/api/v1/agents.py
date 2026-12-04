@@ -1710,18 +1710,34 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
         ),
         _Operation(
             tool="vault_map",
-            args="",
+            args="cursor=None, kind=None, type=None, since=None, source=None",
             method="GET",
             path="/vault/map",
+            fields=("cursor", "kind", "type", "since", "source"),
+            required=(),
+            text=(
+                "browse the project's knowledge vault (meeting transcripts, business rules, "
+                "documents and examples the operator gave the project) a page at a time: a call "
+                "with no arguments answers the first page of at most 50 entries, in areas, "
+                "each source followed by its facts, newest first, in an order reads never change, each with its "
+                "id, type, name, lesson mark and opening lines, plus the total under the filters "
+                "and a next_cursor; pass it back as cursor to read the next page, null on the last. "
+                "Filters: kind, type, since (YYYY-MM-DD) and source (a src- id). To find what "
+                "answers a question, use vault_search first; an entry marked unavailable is "
+                "private to another machine."
+            ),
+        ),
+        _Operation(
+            tool="vault_fact_uses",
+            args="fact_id",
+            method="GET",
+            path="/vault/facts/{fact_id}/uses",
             fields=(),
             required=(),
             text=(
-                "the project's knowledge vault: meeting transcripts, business rules, documents and "
-                "examples the operator gave the project, in areas ordered by how often profiles have "
-                "read them, then newest first (fetches is how many times profiles have read an "
-                "entry), each with its id, type, name, lesson mark and opening lines. To find what "
-                "answers a question, use vault_search first: the map is for browsing; an entry "
-                "marked unavailable is private to another machine."
+                "the requirements that cite one vault fact (fct- id): each one's spec document "
+                "path, identifier and statement. A fact no requirement cites answers an empty "
+                "list; an unknown fact is not found."
             ),
         ),
         _Operation(

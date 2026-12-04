@@ -270,6 +270,7 @@ HUB_MCP_TOOLS = frozenset(
         "vault_add",
         "vault_append",
         "vault_archive",
+        "vault_fact_uses",
         "vault_map",
         "vault_read",
         "vault_replace_file",
