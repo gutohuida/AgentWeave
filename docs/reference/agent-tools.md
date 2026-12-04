@@ -122,6 +122,16 @@ See [Dashboards](../guides/dashboards.md).
 | `read_model_record()` | Per model: tasks built and approved, send-backs by reason, runs, and API-equivalent cost over priced runs. A run with no price is counted as unpriced, never as zero. |
 | `read_shells()` | What the shells in this thread's Terminal tab show now. Read only: it types into nothing. |
 
+## Settings proposals
+
+| Tool | Purpose |
+|---|---|
+| `propose_settings_change(entries, summary?)` | Propose a change to the project's settings, each entry a `setting` address, a `value` and its `purpose`. Nothing changes until the operator applies it; they may edit values and remove settings first. Credentials are never proposed. |
+| `read_settings(prefix?)` | The current value of every setting a profile may propose, by address prefix. Credentials are never listed and secret-looking values are redacted. |
+
+An agent has no way to change a setting itself: the proposal appears in its conversation and on
+the Overview screen, and only the operator's Apply saves it.
+
 ## Thread chapters
 
 | Tool | Purpose |
