@@ -34,7 +34,8 @@ The page contract it probes is the design's: `settings-proposal` (data-status, d
 tab `project-tab-overview` whose `.aw-topbar-tab-count` holds the badge. Settings are addressed
 `project.checks.unit-tests.timeout_seconds` and `project.generated_files` (design D2).
 
-Prints one line per step in the `drive_baseline` shape:
+Prints one line per criterion check in the `drive_baseline` shape (health, seed and ask are
+preconditions and print as `setup <key>: ok|FAILED -- ...` lines):
     check <key>: reached=<yes|no> failed_at_assertion=<yes|no> -- <detail>
 and exits 1 if any failed (with --assert). Screenshots go to testbed/ui-judge/settings-proposals/drive/.
 
@@ -66,6 +67,7 @@ GENERATED_SETTING = "project.generated_files"
 POLL_EVERY = 5
 POLL_FOR = 180
 ANSWER_FOR = 180
+SETUP = ("health", "seed", "ask")  # preconditions, reported as `setup` lines, not criterion checks
 ORDER = [
     "health",
     "seed",
@@ -412,6 +414,9 @@ def report(assert_):
     print()
     for key in ORDER:
         reached, failed, detail = checks.get(key, (False, False, "not reached: an earlier step failed"))
+        if key in SETUP:
+            print(f"setup {key}: {'ok' if reached and not failed else 'FAILED'} -- {detail}")
+            continue
         print(f"check {key}: reached={'yes' if reached else 'no'} failed_at_assertion={'yes' if reached and failed else 'no'} -- {detail}")
     failed = [k for k, (_r, f, _d) in checks.items() if f]
     print(f"\nscreenshots: {OUT}")
