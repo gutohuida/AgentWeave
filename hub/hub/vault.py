@@ -806,6 +806,55 @@ def build_map(project_root: Path, private_root: Path) -> List[Dict[str, Any]]:
     return listed + orphans
 
 
+MAP_PAGE = 50
+
+
+def page_map(
+    entries: List[Dict[str, Any]],
+    *,
+    cursor: Optional[str] = None,
+    kind: Optional[str] = None,
+    type: Optional[str] = None,  # noqa: A002 -- the filter's own name
+    since: Optional[str] = None,
+    source: Optional[str] = None,
+) -> Dict[str, Any]:
+    """One page of *entries* (the map in the order it is shown) for an agent: at most `MAP_PAGE`
+    of those passing the filters, `total` under them, and `next_cursor` for the next page (null on the
+    last). A cursor is the offset the page starts at; reading every page in turn returns each entry
+    once. Raises VaultError (400) for a filter or cursor that is not one."""
+    _check_filters(kind, type, since, source)
+    try:
+        start = int(cursor) if cursor not in (None, "") else 0
+        if start < 0:
+            raise ValueError
+    except ValueError:
+        raise VaultError(f"cursor must be one a map page gave, not {cursor!r}.") from None
+    dates = {
+        e["id"]: (e.get("dated") or e["created_at"][:10]) for e in entries if e["kind"] == "source"
+    }
+
+    def day(entry: Dict[str, Any]) -> str:
+        if entry["kind"] == "source":
+            return dates[entry["id"]]
+        home = next((s for s in entry.get("sources", []) if s in dates), None)
+        return dates[home] if home else entry["created_at"][:10]
+
+    kept = [
+        e
+        for e in entries
+        if (kind is None or e["kind"] == kind)
+        and (type is None or e["type"] == type)
+        and (since is None or day(e) >= since)
+        and (source is None or e["id"] == source or source in e.get("sources", []))
+    ]
+    end = start + MAP_PAGE
+    return {
+        "entries": kept[start:end],
+        "total": len(kept),
+        "next_cursor": str(end) if end < len(kept) else None,
+    }
+
+
 MIN_SEARCH_CHARS = 2
 SEARCH_LINES = 3
 SEARCH_LINE_CHARS = 300

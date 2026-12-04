@@ -955,19 +955,41 @@ def vault_search(
 
 
 @_tool()
-def vault_map() -> Dict[str, Any]:
-    """The project's knowledge vault: what the business has told this project.
+def vault_map(
+    cursor: Optional[str] = None,
+    kind: Optional[str] = None,
+    type: Optional[str] = None,  # noqa: A002 -- the filter's own name
+    since: Optional[str] = None,
+    source: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Browse the project's knowledge vault, a page at a time: what the business has told this project.
 
-    Meeting transcripts, business rules, documents and examples the operator uploaded. The map is
-    in areas, a source followed by the facts that cite it, and the areas are ordered by how often
-    profiles have read them, then newest first; `fetches` is how many times profiles have read an
-    entry, so what comes first is what profiles have needed most. Each entry has its `id`, `type`,
-    `name`, `fetches`, `lesson` and `opening` lines; read one in full with `vault_read`. To find
-    what answers a question, use `vault_search` first: the map is for browsing. An entry with
-    `available: false` is private to another machine (`holder` names it): its text is not here,
-    so ask the operator.
+    Meeting transcripts, business rules, documents and examples the operator uploaded. A call with
+    no arguments answers the first page: at most 50 entries, in areas (a source followed by the
+    facts that cite it), sources newest first and each source's facts newest first; the order does
+    not change as entries are read, so paging stays stable. Each entry
+    has its `id`, `type`, `name`, `fetches`, `lesson` and `opening` lines. `total` is how many
+    entries there are under the filters, and `next_cursor` is what to pass back as `cursor` for the next
+    page (null on the last). Filters: `kind` (`source` or `fact`), `type`, `since` (YYYY-MM-DD) and
+    `source` (a `src-` id). Read one entry in full with `vault_read`. To find what answers a
+    question, use `vault_search` first: the map is for browsing. An entry with `available: false`
+    is private to another machine (`holder` names it): its text is not here, so ask the operator.
     """
-    return _hub_request("GET", "/vault/map")
+    return _hub_request(
+        "GET",
+        "/vault/map",
+        params={"cursor": cursor, "kind": kind, "type": type, "since": since, "source": source},
+    )
+
+
+@_tool()
+def vault_fact_uses(fact_id: str) -> Dict[str, Any]:
+    """The requirements that cite one vault fact (`fct-…`).
+
+    Each use is the requirement's spec `document` path, its `identifier` and its `statement`. A
+    fact no requirement cites answers an empty `requirements` list; an unknown fact is not found.
+    """
+    return _hub_request("GET", f"/vault/facts/{fact_id}/uses")
 
 
 @_tool()
