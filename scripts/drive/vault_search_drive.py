@@ -26,10 +26,14 @@ It names no tool and does not mention the vault; the agent has only its turn con
 go on, as in real use. If it never calls vault_search that is a real failure of the slice, not drive
 flakiness, and it is reported as one.
 
-Stages, in order, sampled every second, the turn capped at 300 s; the drive stops at the first
-failing stage and names it (each prints `check <stage>: pass|fail -- detail`):
-  agent-turn-running    the triggered run is observed running (its stage lasts at least 10 s).
-  search-called         the run calls vault_search at least once (a tool_use whose tool is
+The turn is sampled every second and capped at 300 s. Its precondition prints
+`check agent-turn-running: pass|fail`: the triggered run is observed running (at least 10 s in real
+use). It is a precondition, not a check: when it fails, setup has failed and nothing is judged.
+Then each check prints `check <stage>: pass|fail -- detail`. target-in-hits and entry-read judge a
+search's answer, so they are judged only after search-called passes, and are otherwise printed
+`skipped`. Every other check is judged on the turn whatever it did, so on code that lacks the
+feature each one fails at its own assertion rather than going unreached:
+  search-called        the run calls vault_search at least once (a tool_use whose tool is
                         vault_search, MCP `mcp__agentweave__vault_search` or `aw-tool vault_search`).
   target-in-hits        that call's answer lists the target fact among its hits, with a matched
                         term marked `where: "alias"`.
@@ -38,16 +42,18 @@ failing stage and names it (each prints `check <stage>: pass|fail -- detail`):
                         query route) holds a row for this run whose shown_ids hold the target.
   read-after-search-logged  the Hub's per-run read record (a queryable table, other than
                         vault_searches, with run_id and entry_id columns, found from the dashboard
-                        query reference) holds this run's read of the target at or after that
-                        search: the read-after-search the funnel counts.
-  map-page-bounded      a vault_map call answers `{entries, total, next_cursor}` with at most 50
-                        entries and total equal to the vault's entries: the agent's own call when it
-                        made one, else the drive's call to the agent route with a run credential it
-                        mints in the Hub's database (needs the database: a started Hub, or --db).
+                        query reference) holds this run's read of the target, at or after a logged
+                        search that showed it: the read-after-search the funnel counts.
+  map-page-bounded      the drive's own call to the agent route GET /vault/map, made with a run
+                        credential it mints in the Hub's database (so it needs the database: a
+                        Hub it started, or --db), and every vault_map answer the agent got, each
+                        `{entries, total, next_cursor}` with at most 50 entries and total equal to
+                        the number of entries in the vault.
 
-Ends with one baseline line per check,
+Ends with the criterion's verdict and one baseline line per check that was judged,
   check <key>: reached=<yes|no> failed_at_assertion=<yes|no> -- <first failing assertion>
-for the criterion and each stage, which is what the drive task's `drive_baseline` evidence carries.
+which is what the drive task's `drive_baseline` evidence carries. A skipped check is named in the
+criterion's line, not listed as a check of its own.
 Exit 1 when any check fails, 2 when the drive could not run (no Hub, Haiku unavailable): report that
 with report_cannot_satisfy rather than retrying.
 
@@ -85,8 +91,9 @@ SAMPLE = 1
 TURN_CAP = 300
 MAP_PAGE = 50
 CRITERION = "drive-search-fires"
+#: The precondition: the turn the checks below are judged on. A failure here is setup's.
+RUNNING = "agent-turn-running"
 STAGES = (
-    "agent-turn-running",
     "search-called",
     "target-in-hits",
     "entry-read",
@@ -94,6 +101,8 @@ STAGES = (
     "read-after-search-logged",
     "map-page-bounded",
 )
+#: Checks that judge a vault_search answer: judged only once search-called has passed.
+DEPENDENT = ("target-in-hits", "entry-read")
 
 QUESTION = (
     "A customer is asking where our oversize parcels ship from. Which site do they leave from? "
@@ -556,7 +565,6 @@ def run_turn(project: Project) -> tuple[str, dict, list[dict]]:
     if code >= 300 or not run_id:
         raise RuntimeError(f"setup: triggering {AGENT} -> {code}: {json.dumps(res)[:400]}")
     note(f"run {run_id} triggered with {QUESTION!r}")
-    stages[STAGES[0]] = "reached"
     t0 = time.time()
     running_since = None
     run: dict = {}
@@ -587,13 +595,16 @@ def run_turn(project: Project) -> tuple[str, dict, list[dict]]:
     calls = tool_calls(outputs(project, run_id))
     if not calls and run.get("error"):
         problems.append(f"the run made no tool call and failed: {str(run.get('error'))[:300]}")
-    if not stage_result(STAGES[0], problems, f"{run.get('status')}, {len(calls)} tool calls"):
-        return run_id, run, calls
-    stages[STAGES[1]] = "reached"
+    if problems:
+        print(f"check {RUNNING}: fail -- " + "; ".join(problems), flush=True)
+        raise RuntimeError(f"setup: the agent's turn did not run ({problems[0]})")
+    print(f"check {RUNNING}: pass -- {run.get('status')}, observed running {int(ran)} s, "
+          f"{len(calls)} tool calls (a precondition, not one of the checks)", flush=True)
+    stages[STAGES[0]] = "reached"
     note("tool calls: " + (", ".join(c["tool"] for c in calls) or "none"))
     searches = [c for c in calls if c["tool"] == "vault_search"]
     stage_result(
-        STAGES[1],
+        STAGES[0],
         [] if searches else [f"the run never called vault_search ({len(calls)} tool calls: "
                              f"{', '.join(sorted({c['tool'] for c in calls})) or 'none'})"],
         f"{len(searches)} call(s), first after {first_search:.0f} s" if searches and first_search
@@ -604,7 +615,7 @@ def run_turn(project: Project) -> tuple[str, dict, list[dict]]:
 
 def stage_hits(calls: list[dict], ids: dict) -> int | None:
     """target-in-hits: the index of the search call whose answer lists the target, alias-marked."""
-    stages[STAGES[2]] = "reached"
+    stages[STAGES[1]] = "reached"
     target = ids["target"]
     seen = []
     for call in (c for c in calls if c["tool"] == "vault_search"):
@@ -618,24 +629,24 @@ def stage_hits(calls: list[dict], ids: dict) -> int | None:
                     marked = [m for m in hit.get("matched") or []
                               if isinstance(m, dict) and m.get("where") == "alias"]
                     if marked:
-                        stage_result(STAGES[2], [], f"{target} matched "
+                        stage_result(STAGES[1], [], f"{target} matched "
                                      f"{json.dumps(hit.get('matched'))[:200]}, query "
                                      f"{json.dumps(call['input'])[:120]}")
                         return call["index"]
-                    stage_result(STAGES[2], [f"{target} is a hit but no term is marked alias: "
+                    stage_result(STAGES[1], [f"{target} is a hit but no term is marked alias: "
                                              f"{json.dumps(hit.get('matched'))[:200]}"])
                     return None
-    stage_result(STAGES[2], [f"no vault_search answer lists {target} (hits seen: {seen})"])
+    stage_result(STAGES[1], [f"no vault_search answer lists {target} (hits seen: {seen})"])
     return None
 
 
 def stage_read(calls: list[dict], ids: dict, after: int) -> bool:
-    stages[STAGES[3]] = "reached"
+    stages[STAGES[2]] = "reached"
     target = ids["target"]
     reads = [c for c in calls if c["tool"] == "vault_read" and c["index"] > after]
     hit = [c for c in reads if target in json.dumps(c["input"]) or target in c["command"]]
     return stage_result(
-        STAGES[3],
+        STAGES[2],
         [] if hit else [f"no vault_read of {target} after the search (reads after it: "
                         f"{[json.dumps(c['input'])[:80] for c in reads]})"],
         f"vault_read {json.dumps(hit[0]['input'])[:120]}" if hit else "",
@@ -643,14 +654,14 @@ def stage_read(calls: list[dict], ids: dict, after: int) -> bool:
 
 
 def stage_logged(project: Project, run_id: str, ids: dict) -> dict | None:
-    stages[STAGES[4]] = "reached"
+    stages[STAGES[3]] = "reached"
     ok, rows = project.query(f"select * from vault_searches where run_id = '{run_id}' order by at")
     if not ok:
-        stage_result(STAGES[4], [f"the search log cannot be queried: {json.dumps(rows)[:300]}"])
+        stage_result(STAGES[3], [f"the search log cannot be queried: {json.dumps(rows)[:300]}"])
         return None
     showing = [r for r in rows if ids["target"] in str(r.get("shown_ids"))]
     if not stage_result(
-        STAGES[4],
+        STAGES[3],
         [] if showing else [f"{len(rows)} logged search(es) for {run_id}, none showing "
                             f"{ids['target']}: {json.dumps(rows)[:300]}"],
         f"{len(rows)} logged; query {showing[0].get('query')!r}, agent {showing[0].get('agent')!r}"
@@ -660,10 +671,12 @@ def stage_logged(project: Project, run_id: str, ids: dict) -> dict | None:
     return showing[0]
 
 
-def stage_read_logged(project: Project, run_id: str, ids: dict, search: dict) -> bool:
-    """The funnel's read-after-search: a read of the target by this run at or after the search,
-    in whichever table the Hub records per-run reads (found from the query reference)."""
-    stages[STAGES[5]] = "reached"
+def stage_read_logged(project: Project, run_id: str, ids: dict, search: dict | None) -> bool:
+    """The funnel's read-after-search: a read of the target by this run at or after the logged
+    search that showed it, in whichever table the Hub records per-run reads (found from the query
+    reference). Judged whether or not a search was logged, so with none it still fails at its own
+    assertion: no per-run read is recorded, or none follows a logged search."""
+    stages[STAGES[4]] = "reached"
     ref = project.hub.call("GET", project.p("/dashboards/query-reference"))
     candidates = []
     for table in (ref or {}).get("tables") or []:
@@ -672,7 +685,7 @@ def stage_read_logged(project: Project, run_id: str, ids: dict, search: dict) ->
             "run_id", "entry_id"} <= set(cols):
             candidates.append(table["name"])
     if not candidates:
-        return stage_result(STAGES[5], ["no queryable table records a vault read with its run "
+        return stage_result(STAGES[4], ["no queryable table records a vault read with its run "
                                         "(run_id and entry_id columns)"])
     found = []
     for name in candidates:
@@ -680,43 +693,52 @@ def stage_read_logged(project: Project, run_id: str, ids: dict, search: dict) ->
                                  f"'{ids['target']}'")
         if ok and rows:
             found.append((name, rows))
-    return stage_result(
-        STAGES[5],
-        [] if found else [f"no read of {ids['target']} by {run_id} in {candidates}"],
-        f"{found[0][0]}: {json.dumps(found[0][1])[:200]}; search at {search.get('at')}"
-        if found else "",
-    )
+    problems = [] if found else [f"no read of {ids['target']} by {run_id} in {candidates}"]
+    if found and search is None:
+        problems.append(f"{run_id} read {ids['target']}, but no logged search of that run showed it")
+    elif found and search is not None:
+        at = str(search.get("at") or "")
+        times = [str(r[k]) for _, rows in found for r in rows for k in r
+                 if k in ("at", "read_at", "created_at", "timestamp") and r[k]]
+        if at and times and max(times) < at:
+            problems.append(f"the read ({max(times)}) comes before the search ({at})")
+    return stage_result(STAGES[4], problems,
+                        f"{found[0][0]}: {json.dumps(found[0][1])[:200]}" if found else "")
+
+
+def map_problems(origin: str, answer: object, total: int) -> list[str]:
+    entries = answer.get("entries") if isinstance(answer, dict) else None
+    if not isinstance(entries, list):
+        return [f"{origin} answered no entries list: {json.dumps(answer)[:200]}"]
+    problems = []
+    if len(entries) > MAP_PAGE:
+        problems.append(f"{origin} answered {len(entries)} entries, over {MAP_PAGE}")
+    if "next_cursor" not in answer:
+        problems.append(f"{origin} answered no next_cursor (keys {sorted(answer)})")
+    if answer.get("total") != total:
+        problems.append(f"{origin} total is {answer.get('total')!r}, the vault holds {total}")
+    return problems
 
 
 def stage_map(project: Project, calls: list[dict], db: Db, total: int) -> bool:
-    stages[STAGES[6]] = "reached"
-    answer = None
-    for call in (c for c in calls if c["tool"] == "vault_map"):
-        for body in answers_in(call["output"]):
-            if "entries" in body:
-                answer, origin = body, "the agent's vault_map"
-                break
-    if answer is None:
-        token = db.credential(project.id, AGENT)
-        if token is None:
-            return stage_result(STAGES[6], ["the agent made no vault_map call and the drive has no "
-                                            "database to mint a credential (pass --db)"])
-        code, answer = project.hub.request("GET", "/agent-actions/vault/map", key=token)
-        origin = f"the drive's GET /agent-actions/vault/map (HTTP {code})"
-    entries = (answer or {}).get("entries") if isinstance(answer, dict) else None
-    problems = []
-    if not isinstance(entries, list):
-        problems.append(f"{origin} answered no entries list: {json.dumps(answer)[:200]}")
-    else:
-        if len(entries) > MAP_PAGE:
-            problems.append(f"{origin} answered {len(entries)} entries, over {MAP_PAGE}")
-        if "next_cursor" not in answer:
-            problems.append(f"{origin} answered no next_cursor (keys {sorted(answer)})")
-        if answer.get("total") != total:
-            problems.append(f"{origin} total is {answer.get('total')!r}, the vault holds {total}")
-    return stage_result(STAGES[6], problems,
+    """The drive's own agent-route vault_map call, always (with a run credential it mints), and
+    each vault_map answer the agent got, when it made any: every one bounded, with a cursor."""
+    stages[STAGES[5]] = "reached"
+    token = db.credential(project.id, AGENT)
+    if token is None:
+        return stage_result(STAGES[5], ["the drive has no database to mint a run credential for "
+                                        "its own vault_map call (pass --db)"])
+    code, answer = project.hub.request("GET", "/agent-actions/vault/map", key=token)
+    origin = f"GET /agent-actions/vault/map (HTTP {code})"
+    problems = map_problems(origin, answer, total)
+    for n, call in enumerate(c for c in calls if c["tool"] == "vault_map"):
+        bodies = [b for b in answers_in(call["output"]) if "entries" in b]
+        if bodies:
+            problems += map_problems(f"the agent's vault_map call {n + 1}", bodies[0], total)
+    entries = answer.get("entries") if isinstance(answer, dict) else None
+    return stage_result(STAGES[5], problems,
                         f"{origin}: {len(entries or [])} entries, total {answer.get('total')}, "
-                        f"next_cursor {answer.get('next_cursor')!r}" if not problems else "")
+                        f"next_cursor {answer.get('next_cursor')!r}")
 
 
 # --- the drive ---------------------------------------------------------------------------------
@@ -737,33 +759,42 @@ def drive(hub: Hub, keep: list, db: Db) -> None:
     total = check_fixture(project, ids)
     haiku_available()
     run_id, _run, calls = run_turn(project)
-    if failures:
-        return
-    index = stage_hits(calls, ids)
-    if index is None or not stage_read(calls, ids, index):
-        return
+    # target-in-hits and entry-read judge a search's answer, so they need search-called to pass;
+    # the other checks are judged on the turn whatever it did, so each fails at its own assertion.
+    if not failures:
+        index = stage_hits(calls, ids)
+        if index is not None:
+            stage_read(calls, ids, index)
+    for name in DEPENDENT:
+        if name not in stages:
+            print(f"check {name}: skipped -- judges a vault_search answer, and "
+                  f"{'search-called' if 'search-called' in failures else 'target-in-hits'} "
+                  "failed", flush=True)
     search = stage_logged(project, run_id, ids)
-    if search is None or not stage_read_logged(project, run_id, ids, search):
-        return
+    stage_read_logged(project, run_id, ids, search)
     stage_map(project, calls, db, total)
 
 
 def baseline() -> None:
-    """One line per check the drive covers, as the `drive_baseline` evidence reads them."""
-    first = next((stages[s] for s in STAGES if stages.get(s) not in (None, "reached")), None)
-    reached_all = all(s in stages for s in STAGES)
-    reached_any = bool(stages)
-    print(f"check {CRITERION}: reached={'yes' if reached_any else 'no'} "
-          f"failed_at_assertion={'yes' if first else 'no'} -- "
-          + (first or ("setup failed" if not reached_any else
-                       "all assertions passed" if reached_all else "stopped early")),
-          flush=True)
+    """The criterion, then one line per check that was judged, as the `drive_baseline` evidence
+    reads them. A check skipped because it judges a search answer that never came is named in the
+    criterion's line, not listed as a check of its own."""
+    failed = [s for s in STAGES if stages.get(s) not in (None, "reached")]
+    judged = bool(stages)
+    skipped = [s for s in DEPENDENT if s not in stages]
+    detail = (f"fails at {failed[0]}: {stages[failed[0]]}" if failed else
+              "setup failed" if not judged else "all assertions passed")
+    if skipped and judged:
+        detail += f" (not judged, needing a search answer: {', '.join(skipped)})"
+    print(f"check {CRITERION}: reached={'yes' if judged else 'no'} "
+          f"failed_at_assertion={'yes' if failed else 'no'} -- {detail}", flush=True)
     for s in STAGES:
-        got = stages.get(s)
-        print(f"check {s}: reached={'yes' if s in stages else 'no'} "
+        if s not in stages:
+            continue
+        got = stages[s]
+        print(f"check {s}: reached=yes "
               f"failed_at_assertion={'yes' if got not in (None, 'reached') else 'no'} -- "
-              + (got if got not in (None, "reached") else
-                 ("not reached" if s not in stages else "passed")),
+              + (got if got not in (None, "reached") else "passed"),
               flush=True)
 
 
