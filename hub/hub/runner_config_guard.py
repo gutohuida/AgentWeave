@@ -213,16 +213,25 @@ async def hold_if_changed(
     workspace_dir: str,
     project_root: str,
     queue_entry_ids: Optional[Sequence[str]] = None,
+    opencode_repo_config: str = "ignored",
 ) -> Optional[RunnerConfigHold]:
     """None when the turn may start (any record it needs is staged on *session*), else the hold.
 
     Total over the filesystem: `runner_config.fingerprint` records an unreadable file rather than
     raising, so an unreadable configuration is a change, never a pass.
+
+    *opencode_repo_config* is the project's setting (`opencode-is-a-fourth-runner` D7). While it is
+    `ignored`, the repository's OpenCode files are compared as the baseline holds them: a change
+    there has no effect on any run, so it holds nothing, and it is not recorded either -- the
+    project switched to `honoured` is then held for every change made since its last approval.
     """
     key = workspace_key(workspace_dir)
     current = await asyncio.to_thread(runner_config.fingerprint, workspace_dir)
-    digest = runner_config.digest(current)
+    honoured = opencode_repo_config == "honoured"
     row = await session.get(WorkspaceFingerprint, (project_id, key))
+    if row is not None and not honoured:
+        current = runner_config.with_opencode_from(current, dict(row.fingerprint or {}))
+    digest = runner_config.digest(current)
     if row is not None and row.digest == digest:
         return None
 
@@ -237,6 +246,9 @@ async def hold_if_changed(
                 if root_row is not None
                 else await asyncio.to_thread(runner_config.fingerprint, project_root)
             )
+            if not honoured:
+                current = runner_config.with_opencode_from(current, reference)
+                digest = runner_config.digest(current)
         brought = {path: value for path, value in current.items() if reference.get(path) != value}
         if brought:
             # F1225: a branch cut before main's config moved carries main's *older* files. Those

@@ -547,7 +547,6 @@ async def list_agents(
                 "claude_proxy": agent_meta.get("model", "Claude Proxy"),
                 "kimi": agent_meta.get("model", "Kimi"),
                 "manual": "Manual",
-                "opencode": agent_meta.get("model", "OpenCode"),
                 "codex_mcp": agent_meta.get("model", "Codex MCP"),
             }.get(_runner, agent_meta.get("model", _runner.replace("_", " ").title()))
         if agent_row is not None and agent_row.runner_id is None and _runner == "native":
@@ -768,7 +767,7 @@ async def add_operator_agent(
         if charter is None or charter.project_id != project_id:
             raise HTTPException(status_code=404, detail=f"Charter '{charter_id}' not found")
 
-    probe = probe_agent(name, runner_probe_config(runner))
+    probe = probe_agent(name, runner_probe_config(runner, await session.get(Project, project_id)))
     if not probe["runnable"]:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

@@ -1,8 +1,7 @@
 # Recorded OpenCode behaviour: `opencode serve`
 
-A section of this directory's `README.md` (on OCFR-4's branch, not yet merged when this was
-written); kept as its own file so the two branches do not both add `README.md`. Fold it in once
-both have landed.
+A section of this directory's `README.md`, kept as its own file because OCFR-4's unmerged branch
+also appends to `README.md` (its `acp-*.jsonl` section); fold it in once OCFR-4 has landed.
 
 ## `serve-*.jsonl` — spike OCFR-8 (prerequisite of OCFR-4)
 

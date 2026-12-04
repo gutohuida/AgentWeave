@@ -1350,6 +1350,26 @@ def _no_real_worktree_provision(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_opencode(monkeypatch, tmp_path_factory):
+    """No test reaches the machine's real OpenCode (`opencode-is-a-fourth-runner`, D6): the
+    catalog, the launch verdict and the sign-ins route read the user's own OpenCode sign-ins by
+    running OpenCode against the user's home. Defaulted to "OpenCode is not installed", with the
+    Hub's OpenCode homes and the user's credential store under a temporary directory.
+    `test_opencode_home.py` points `opencode_command` at a fake, or at the real binary in
+    throwaway homes."""
+    import hub.opencode_home as opencode_home
+
+    base = tmp_path_factory.mktemp("opencode")
+    monkeypatch.setattr(opencode_home, "opencode_command", lambda: None)
+    monkeypatch.setattr(opencode_home, "opencode_root", lambda: base / "hub-opencode")
+    monkeypatch.setattr(
+        opencode_home, "user_credential_store", lambda: base / "user-data" / "opencode.db"
+    )
+    monkeypatch.setattr(opencode_home, "_user_memo", None)
+    monkeypatch.setattr(opencode_home, "_install_memo", None)
+
+
+@pytest.fixture(autouse=True)
 def _default_project_workspace(monkeypatch, tmp_path):
     """Every agent-trigger, worktree, workspace-path, and session-sync endpoint now
     calls `project_workspace.resolve_project_workspace(session, project_id)` to root
@@ -1392,11 +1412,19 @@ def _no_real_codex_model_cache(monkeypatch, tmp_path):
     not exist, so every test sees the literal fallback unless it writes a cache of its own
     (`hub/tests/test_codex_models_from_the_cli_cache.py` does, per test). Also clears the
     module's success-only memo so an earlier test's cache reading cannot leak into this one.
+
+    OpenCode's models are read from its own cache the same way (`opencode-is-a-fourth-runner`), so
+    `_opencode_cache_path` is pointed at a missing file too, and every test sees its literal
+    fallback (`hub/tests/test_opencode_catalog.py` writes caches of its own).
     """
     import hub.model_catalog as model_catalog
 
     monkeypatch.setattr(model_catalog, "_codex_cache_memo", None)
     monkeypatch.setattr(model_catalog, "_codex_cache_path", lambda: tmp_path / "models_cache.json")
+    monkeypatch.setattr(model_catalog, "_opencode_cache_memo", None)
+    monkeypatch.setattr(
+        model_catalog, "_opencode_cache_path", lambda: tmp_path / "opencode-models.json"
+    )
 
 
 @pytest.fixture

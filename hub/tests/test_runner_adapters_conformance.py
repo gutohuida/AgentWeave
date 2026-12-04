@@ -47,10 +47,21 @@ def _ck_runners_cli_clis() -> tuple:
 # --- (a) tuple(ADAPTERS) == RUNNER_CLIS == tuple(CATALOG) == the constraint's own CLIs --------
 
 
+#: Runner CLIs the registries admit before their adapter lands: `opencode` (migration 0204), whose
+#: `OpenCodeAdapter` is `opencode-is-a-fourth-runner`'s `acp-transport` task. That task empties
+#: this, and `launchability._RUNNERS_AWAITING_ADAPTER` with it.
+_AWAITING_ADAPTER = ("opencode",)
+
+
 def test_adapters_matches_registries_in_order():
-    assert tuple(ADAPTERS) == RUNNER_CLIS
-    assert tuple(ADAPTERS) == tuple(CATALOG)
-    assert tuple(ADAPTERS) == _ck_runners_cli_clis()
+    from hub.launchability import _RUNNERS_AWAITING_ADAPTER
+
+    assert set(_AWAITING_ADAPTER) == set(_RUNNERS_AWAITING_ADAPTER)
+    assert not set(_AWAITING_ADAPTER) & set(ADAPTERS)
+    adapted = tuple(cli for cli in RUNNER_CLIS if cli not in _AWAITING_ADAPTER)
+    assert tuple(ADAPTERS) == adapted
+    assert tuple(CATALOG) == RUNNER_CLIS
+    assert _ck_runners_cli_clis() == RUNNER_CLIS
 
 
 @pytest.mark.parametrize("cli", list(ADAPTERS))
