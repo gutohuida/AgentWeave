@@ -646,16 +646,25 @@ async def read_vault_map(
     (`a-working-agent-tells-the-manager-an-entry-is-wrong`). Knowledge itself is written by the
     operator and the manager.
     """
-    from ... import vault
+    from ... import vault, vault_access
     from . import vault as vault_routes
 
-    whole = await vault_routes.read_map(session, actor.project_id)
+    root, private = await vault_routes.roots(session, actor.project_id)
+    # Paged in the map's own order, which no read changes; only the page is given its counts, so
+    # a vault_read between two pages cannot move an entry across a cursor.
+    whole = await asyncio.to_thread(vault.build_map, root, private)
     try:
-        return vault.page_map(
-            whole["entries"], cursor=cursor, kind=kind, type=type, since=since, source=source
+        page = vault.page_map(
+            whole, cursor=cursor, kind=kind, type=type, since=since, source=source
         )
     except vault.VaultError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    counts = await vault_access.counts_for(session, actor.project_id)
+    readers = await vault_access.readers_for(session, actor.project_id)
+    page["entries"] = [
+        vault_access.annotate(e, counts.get(e["id"]), readers.get(e["id"])) for e in page["entries"]
+    ]
+    return page
 
 
 @router.get("/vault/facts/{fact_id}/uses")

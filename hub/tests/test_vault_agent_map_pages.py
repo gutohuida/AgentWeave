@@ -108,3 +108,24 @@ def test_page_map_filters_by_source_and_date() -> None:
     ]
     assert vault.page_map(entries, since="2026-01-01")["total"] == 2
     assert vault.page_map(entries, type="rules")["entries"][0]["id"] == "src-bbbbbbbbbbbb"
+
+
+@pytest.mark.asyncio
+async def test_a_read_between_pages_moves_nothing(app, auth_headers, tmp_path) -> None:
+    private = vault.default_private_location("proj-test")
+    ids = _fill(tmp_path, private, sources=120)
+    headers = await _run_headers("run-pages-read", "alpha")
+    operator = (await app.get(OPERATOR_MAP, headers=auth_headers)).json()["entries"]
+    first = (await app.get(f"{AGENT_ACTIONS}/vault/map", headers=headers)).json()
+    seen = [e["id"] for e in first["entries"]]
+    late = operator[110]["id"]
+    read = await app.get(f"{AGENT_ACTIONS}/vault/entries/{late}", headers=headers)
+    assert read.status_code == 200, read.text
+    cursor = first["cursor"]
+    while cursor:
+        page = (
+            await app.get(f"{AGENT_ACTIONS}/vault/map", params={"cursor": cursor}, headers=headers)
+        ).json()
+        seen += [e["id"] for e in page["entries"]]
+        cursor = page["cursor"]
+    assert len(seen) == 120 and set(seen) == set(ids)
