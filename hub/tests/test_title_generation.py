@@ -776,3 +776,49 @@ async def test_an_unresolvable_copilot_titles_nothing(
     )
     assert result is None
     assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_title_is_produced_on_an_opencode_runner(
+    app, auth_headers, bind_runner, monkeypatch
+) -> None:
+    """FR-11: the titler gives OpenCode its worker home (every tool denied) and reads its answer
+    from `opencode run --format json`'s events."""
+    from hub import opencode_home
+
+    monkeypatch.setattr(opencode_home, "opencode_command", lambda: ["/bin/opencode"])
+    monkeypatch.setattr(opencode_home, "copy_sign_ins", lambda home: 0)
+    await _sync_agent(app, auth_headers)
+    created = await app.post(
+        "/api/v1/projects/proj-test/agent/trigger",
+        json={"agent": "offline", "message": "Investigate the flaky checkout test"},
+        headers=auth_headers,
+    )
+    assert created.status_code == 200, created.text
+    await bind_runner("offline", cli="opencode", model="opencode/big-pickle")
+    await _set_mode("generate")
+    seen = []
+
+    def _run(cmd, cwd, env=None):
+        seen.append((list(cmd), env))
+        events = [
+            {"type": "step_start", "part": {}},
+            {"type": "text", "part": {"text": "Checkout flake investigation"}},
+            {
+                "type": "step_finish",
+                "part": {"cost": 0, "tokens": {"input": 3, "output": 5, "cache": {}}},
+            },
+        ]
+        return _Spawn("ok", stdout="\n".join(json.dumps(e) for e in events))
+
+    monkeypatch.setattr(conversation_titles, "_run_titler", _run)
+
+    result = await conversation_titles.generate_conversation_title(
+        project_id="proj-test", conversation_id=created.json()["conversation_id"]
+    )
+
+    assert result == "Checkout flake investigation"
+    ((cmd, env),) = seen
+    assert cmd[:4] == ["/bin/opencode", "run", "--format", "json"]
+    assert json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"] == {"*": "deny"}
+    assert "proj-test" in env["XDG_CONFIG_HOME"] and "_worker" in env["XDG_CONFIG_HOME"]
