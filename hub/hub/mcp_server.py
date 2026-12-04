@@ -925,6 +925,36 @@ def recall(observation_id: str) -> Dict[str, Any]:
 
 
 @_tool()
+def vault_search(
+    query: str,
+    kind: Optional[str] = None,
+    type: Optional[str] = None,  # noqa: A002 -- the filter's own name
+    since: Optional[str] = None,
+    source: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Search the project's knowledge vault: the entries that answer a question, best first.
+
+    **Search here before guessing at what the business or past builds decided.** `query` is a
+    few words (at least two characters); an entry matches when it holds any of them in a source's
+    name or text, or a fact's claim or aliases (other words for it). At most 5 hits come back,
+    more words matched first, each with its `id`, `kind` (`source` or `fact`), `text` (a source's
+    name or a fact's claim, up to 300 characters), `lesson` (true for a lesson a past build's
+    retrospective recorded), `matched` (each query word and where: `text`, `alias` or `name`),
+    `why` and, for a fact, `cites` (its sources). `total` is how many entries matched; read a hit
+    in full with `vault_read(id)`.
+
+    Filters narrow it: `kind` (`source` or `fact`), `type` (a source's type, or `fact`), `since`
+    (YYYY-MM-DD: dated on or after) and `source` (a `src-` id: that source and the facts citing
+    it). When filters leave nothing, `unfiltered_total` says how many match without them.
+    """
+    return _hub_request(
+        "GET",
+        "/vault/search-entries",
+        params={"query": query, "kind": kind, "type": type, "since": since, "source": source},
+    )
+
+
+@_tool()
 def vault_map() -> Dict[str, Any]:
     """The project's knowledge vault: what the business has told this project.
 
@@ -932,9 +962,10 @@ def vault_map() -> Dict[str, Any]:
     in areas, a source followed by the facts that cite it, and the areas are ordered by how often
     profiles have read them, then newest first; `fetches` is how many times profiles have read an
     entry, so what comes first is what profiles have needed most. Each entry has its `id`, `type`,
-    `name`, `fetches` and `opening` lines; read one in full with `vault_read`. **Check
-    here before guessing at what the business decided.** An entry with `available: false` is
-    private to another machine (`holder` names it): its text is not here, so ask the operator.
+    `name`, `fetches`, `lesson` and `opening` lines; read one in full with `vault_read`. To find
+    what answers a question, use `vault_search` first: the map is for browsing. An entry with
+    `available: false` is private to another machine (`holder` names it): its text is not here,
+    so ask the operator.
     """
     return _hub_request("GET", "/vault/map")
 
@@ -5588,8 +5619,8 @@ def submit_spec_document(
       `party`    optional: "producer" (what a sender may emit) or "consumer" (what a receiver must
                  do with it). Collapsing them hides which side of a boundary a defect is on.
       `facts`    optional: the vault facts the requirement rests on, by id (`fct-` and 12 hex
-                 characters, read with vault_map or vault_read). Leave it out when nothing in the
-                 vault backs the requirement.
+                 characters, found with vault_search or read with vault_read). Leave it out
+                 when nothing in the vault backs the requirement.
 
     `acceptance_criteria` — objects with `key`, `requirement` (a requirement's key), and
       `given`/`when`/`then`, and `how_to_check` (the command or click path that shows it holds)
