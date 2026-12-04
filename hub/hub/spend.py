@@ -10,7 +10,7 @@ keeps the fields it served before and adds a `spend` object beside them:
       parts: [{runner, usd_micros, approximate, ai_nano_aiu, tokens, unpriced_turns}],
     }
 
-A part is one harness: `claude` (with `claude_proxy`), `copilot`, `codex`, or a runner this module
+A part is one harness: `claude` (with `claude_proxy`), `copilot`, `codex`, `opencode`, or a runner this module
 does not know, under its own name. `ai_nano_aiu` is carried on the Copilot part and `tokens` on the
 Codex part, which are those harnesses' own units (FR-1); `tokens.total` counts cached input, and
 `tokens.input` is the fresh input (input minus cached), so `input + cached_input + output` is the
@@ -32,10 +32,11 @@ _PART_OF: Dict[str, str] = {
     "claude_proxy": "claude",
     "copilot": "copilot",
     "codex": "codex",
+    "opencode": "opencode",
 }
 
 #: The harnesses whose own unit is tokens (FR-1): their parts carry `tokens`.
-_TOKEN_HARNESSES = frozenset({"codex"})
+_TOKEN_HARNESSES = frozenset({"codex", "opencode"})
 
 #: The harnesses whose own unit is AI credits: their parts carry `ai_nano_aiu`.
 _CREDIT_HARNESSES = frozenset({"copilot"})
@@ -344,7 +345,7 @@ class Spend:
 
     def view(self) -> Dict[str, Any]:
         """The Contract's `spend` object."""
-        order = {name: i for i, name in enumerate(("claude", "copilot", "codex"))}
+        order = {name: i for i, name in enumerate(("claude", "copilot", "codex", "opencode"))}
         parts = sorted(
             (p for p in self._parts.values() if p.recorded()),
             key=lambda p: (order.get(p.runner, len(order)), p.runner),

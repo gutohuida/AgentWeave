@@ -170,6 +170,9 @@ export interface ProjectSettings {
   default_permission_mode?: string | null
   /** Roots and hosts the workspace judge allows beyond the workspace; an agent's own replace them. */
   reach_grants?: ReachGrants | null
+  /** Whether a repository's own OpenCode setup applies to its OpenCode agents (`opencode-is-a-fourth-runner`
+   *  FR-13). The Hub defaults it to ignored. */
+  opencode_repo_config?: 'ignored' | 'honoured'
 }
 
 /** One root granted beyond the workspace: an absolute path, `{temp}` or `{project}`. */

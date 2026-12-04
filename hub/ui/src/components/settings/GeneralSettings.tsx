@@ -14,6 +14,7 @@ import { checkNamesOf } from '@/lib/checkNames'
 import { AgentOverrides } from './AgentOverrides'
 import { PROJECT_DEFAULTS, permissionOptions, wholeNumber } from './settingsOptions'
 import { ReachGrantsChips } from './ReachGrantsChips'
+import { OpenCodeRepoConfigRow } from './OpenCodeRepoConfigRow'
 
 /** Project settings → General. Every row applies on change (numbers when you leave the field);
  *  the container saves the patch and confirms with a toast. Rows that differ from the Hub's
@@ -167,6 +168,8 @@ export interface GeneralSettingsProps {
   /** 'Make this a git repository', shown under the folder when it is not one. The container
    *  owns its reads and writes. */
   repositoryOffer?: React.ReactNode
+  /** 'OpenCode sign-ins', shown on the Project page; the container owns its reads and writes. */
+  openCodeAccess?: React.ReactNode
   onChange: (patch: Partial<ProjectSettings>, said: string) => void
   /** Rebind a project whose folder has moved. */
   onRelocate?: (path: string) => void
@@ -308,6 +311,15 @@ function PermissionRows({ settings, permissionModes, onChange }: RowsProps & Pic
           overrides={<AgentOverrides setting="reach_grants" section="permissions" agentLabel="Own granted reach" />}
           onReset={() => onChange({ reach_grants: { roots: [], hosts: [] } }, 'Granted reach cleared')}
           control={<ReachGrantsChips grants={settings.reach_grants} onChange={(g) => onChange({ reach_grants: g }, 'Granted reach updated')} />}
+        />
+        <OpenCodeRepoConfigRow
+          value={settings.opencode_repo_config ?? 'ignored'}
+          onChange={(next) =>
+            onChange(
+              { opencode_repo_config: next },
+              next === 'honoured' ? "Profiles on OpenCode now use the repository's own OpenCode setup" : "Profiles on OpenCode now ignore the repository's own OpenCode setup",
+            )
+          }
         />
     </>
   )
@@ -905,6 +917,7 @@ export function ProjectBasicsSettings(props: GeneralSettingsProps) {
       <SettingsGroup title="Name and folder">
         <ProjectRows {...props} />
       </SettingsGroup>
+      {props.openCodeAccess}
       <DangerZone {...props} />
     </SettingsPage>
   )
