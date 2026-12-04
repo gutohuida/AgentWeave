@@ -217,7 +217,9 @@ async def project_setups(
             verdict = None
             if runner is not None:
                 if runner.id not in cache:
-                    cache[runner.id] = dict(probe_agent(agent.name, runner_probe_config(runner)))
+                    cache[runner.id] = dict(
+                        probe_agent(agent.name, runner_probe_config(runner, project))
+                    )
                 verdict = cache[runner.id]
                 if verdict.get("runnable"):
                     continue

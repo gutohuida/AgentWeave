@@ -397,6 +397,8 @@ async def test_project_settings_update_is_validated_and_atomic(app, auth_headers
         "pr_ci_check_names": [],
         "pr_ci_interval_minutes": 2,
         "pr_ci_cutoff_minutes": 60,
+        # Ignored until the operator says otherwise (`opencode-is-a-fourth-runner`, FR-13).
+        "opencode_repo_config": "ignored",
     }
     queue_settings = await app.get(
         "/api/v1/projects/proj-test/queue/settings", headers=auth_headers
