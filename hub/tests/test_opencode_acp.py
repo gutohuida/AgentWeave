@@ -38,8 +38,11 @@ def recording(name: str, workspace: Path) -> List[Dict[str, Any]]:
 class _Replay:
     """`ACPProcess`'s surface, played from a recording."""
 
-    def __init__(self, script, on_notification, on_server_request) -> None:
+    def __init__(self, script, on_notification, on_server_request, *, pace=None) -> None:
         self.script = list(script)
+        # With *pace*, each message OpenCode sent is delivered at its recorded time times *pace*.
+        self.pace = pace
+        self.started: Optional[float] = None
         self.pos = 0
         self.on_notification = on_notification
         self.on_server_request = on_server_request
@@ -57,7 +60,12 @@ class _Replay:
     def stderr_tail(self) -> str:
         return ""
 
-    async def _deliver(self, msg: Dict[str, Any]) -> None:
+    async def _deliver(self, msg: Dict[str, Any], t: Optional[float] = None) -> None:
+        if self.pace is not None and t is not None:
+            loop = asyncio.get_running_loop()
+            if self.started is None:
+                self.started = loop.time()
+            await asyncio.sleep(max(0.0, self.started + t * self.pace - loop.time()))
         self.last_message_at = asyncio.get_running_loop().time()
         if "id" in msg and "method" in msg:
             result = await self.on_server_request(msg["method"], msg.get("params") or {})
@@ -76,7 +84,7 @@ class _Replay:
                 return
             self.pos += 1
             if entry["dir"] == "recv" and "method" in msg:
-                await self._deliver(msg)
+                await self._deliver(msg, entry.get("t"))
             await asyncio.sleep(0)
 
     async def request(self, method, params, *, timeout=None):
@@ -103,7 +111,7 @@ class _Replay:
                 continue
             self.pos += 1
             if "method" in msg:
-                await self._deliver(msg)
+                await self._deliver(msg, entry.get("t"))
         else:
             raise AssertionError(f"the recording has no {method} request left")
         while self.pos < len(self.script):
@@ -128,7 +136,7 @@ class _Replay:
                     )
                 return msg.get("result") or {}
             if "method" in msg:
-                await self._deliver(msg)
+                await self._deliver(msg, entry.get("t"))
             await asyncio.sleep(0)
         raise AssertionError(f"the recording ended before answering {method}")
 
@@ -146,11 +154,11 @@ class _Replay:
 def replay(monkeypatch):
     holder: Dict[str, Any] = {}
 
-    def use(script):
+    def use(script, *, pace=None):
         async def spawn(cmd, *, cwd=None, env=None, on_notification=None, on_server_request=None):
             holder["argv"] = cmd
             holder["cwd"] = cwd
-            holder["session"] = _Replay(script, on_notification, on_server_request)
+            holder["session"] = _Replay(script, on_notification, on_server_request, pace=pace)
             return holder["session"]
 
         monkeypatch.setattr(opencode_acp.ACPProcess, "spawn", staticmethod(spawn))
@@ -710,6 +718,90 @@ async def test_the_quiet_watch_is_fed_what_opencode_last_sent(replay, tmp_path):
     cb = RpcCallbacks(**{**cb.__dict__, "quiet": quiet})
     await opencode_acp.run_turn(_request(tmp_path), cb, executable=["opencode"])
     assert quiet.ended
+
+
+#: Both printing recordings are replayed at a hundredth of their recorded time, with the quiet
+#: period scaled to match: 30 s, far longer than 1.19.6's ~1 s between output updates and far
+#: shorter than 2.4.4's 150 s of silence.
+PACE = 0.01
+SCALED_QUIET_SECONDS = 30 * PACE
+
+
+async def _paced_printing_turn(name, replay, tmp_path, monkeypatch):
+    from hub import quiet_turns
+
+    monkeypatch.setattr(quiet_turns, "QUIET_SECONDS", SCALED_QUIET_SECONDS)
+    monkeypatch.setattr(opencode_acp, "POLL_SECONDS", 0.02)
+    replay(recording(name, tmp_path), pace=PACE)
+    published: List[str] = []
+    watch = quiet_turns.QuietWatch(
+        project_id="proj-oc",
+        run_id=f"run-{name}",
+        agent="oc",
+        publish=lambda project, event, data: published.append(event),
+    )
+    calls = _Calls()
+    cb = calls.callbacks()
+    cb = RpcCallbacks(**{**cb.__dict__, "quiet": watch})
+    outcome = await opencode_acp.run_turn(
+        _request(tmp_path, permission_mode="bypassPermissions"), cb, executable=["opencode"]
+    )
+    return outcome, calls, published
+
+
+async def test_streamed_command_output_restarts_the_quiet_period(replay, tmp_path, monkeypatch):
+    """Criterion streamed-output-is-activity, on the one OpenCode that streams a running command's
+    output over ACP: `acp-printing-1.19.6-run2.jsonl` (opencode-ai 1.19.6) sent the printer's
+    output as `tool_call_update` `in_progress` once a second for 150 s (lines 18-167). Replayed at
+    its recorded pace through the prompt's poll loop, each update restarts the quiet period, so
+    no notice is raised although the command outlasts it many times over; and the output is
+    not stored as it streams, only once in the call's result. 1.19.6 is below `MIN_VERSION`, so
+    the version gate is moved for this replay alone (operator, 2026-12-04: the criterion keeps
+    its wording and is shown on this recording until a 2.x release streams, opencode#62191)."""
+    monkeypatch.setattr(opencode_acp, "MIN_VERSION", (1, 0, 0))
+    entries = recording("printing-1.19.6-run2", tmp_path)
+    streamed = [
+        e
+        for e in entries
+        if e["dir"] == "recv"
+        and ((e["msg"].get("params") or {}).get("update") or {}).get("status") == "in_progress"
+        and ((e["msg"].get("params") or {}).get("update") or {}).get("content")
+    ]
+    times = [e["t"] for e in streamed]
+    assert len(streamed) > 140 and times[-1] - times[0] > 140
+    assert max(b - a for a, b in zip(times, times[1:], strict=False)) < 2
+    outcome, calls, published = await _paced_printing_turn(
+        "printing-1.19.6-run2", replay, tmp_path, monkeypatch
+    )
+    assert outcome.status == "completed"
+    assert published == []  # never quiet: no notice raised, so none cleared
+    (result,) = calls.kinds("tool_result")
+    assert "tick 149" in (result.content or "") + json.dumps(result.payload, default=str)
+    holding_output = [
+        e
+        for e in calls.events
+        if "tick 1" in (e.content or "") + json.dumps(e.payload, default=str)
+    ]
+    assert holding_output == [result]  # 150 streamed updates, one stored row
+
+
+async def test_a_silent_command_still_raises_the_quiet_notice(replay, tmp_path, monkeypatch):
+    """The other side of the same criterion, on the supported OpenCode 2.4.4: `acp-printing.jsonl`
+    sent nothing for the 150 s its command printed, so at the same pace and quiet period the
+    notice is raised once and cleared when OpenCode speaks again. An open command is not counted
+    as activity (operator, 2026-12-04)."""
+    outcome, calls, published = await _paced_printing_turn(
+        "printing", replay, tmp_path, monkeypatch
+    )
+    assert outcome.status == "completed"
+    assert published.count(quiet_event()) == 1
+    assert published[-1] != quiet_event()
+
+
+def quiet_event() -> str:
+    from hub.quiet_turns import QUIET_EVENT
+
+    return QUIET_EVENT
 
 
 # --- the adapter ---------------------------------------------------------------------------------
