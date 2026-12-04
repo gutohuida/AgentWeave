@@ -1,5 +1,6 @@
 import type {
   SettingValue,
+  SettingValueType,
   SettingsProposal,
   SettingsProposalApplyBody,
   SettingsProposalEntry,
@@ -10,26 +11,19 @@ import { formatWhole } from '@/lib/format'
  *  Apply sends. The card and the Overview list both render through these, so the two views of one
  *  proposal never disagree. */
 
-/** How a value is edited. Read from the values themselves: D4's shape carries no type. */
-export type ValueKind = 'boolean' | 'number' | 'text' | 'list' | 'structured'
+/** How a value is edited: the registry's type for the setting (D2, D4). */
+export type ValueKind = SettingValueType
 
-function kindOf(value: SettingValue): ValueKind | null {
-  if (value === null) return null
-  if (typeof value === 'boolean') return 'boolean'
-  if (typeof value === 'number') return 'number'
-  if (typeof value === 'string') return 'text'
-  if (Array.isArray(value)) return value.every((v) => typeof v === 'string') ? 'list' : 'structured'
-  return 'structured'
-}
-
-/** The proposed value decides; a null one falls back to the other values the row knows. */
 export function valueKind(entry: SettingsProposalEntry): ValueKind {
-  return kindOf(entry.proposed_value) ?? kindOf(entry.current_value) ?? kindOf(entry.value_at_proposal) ?? 'text'
+  return entry.value_type
 }
 
-/** A value in the operator's words: "Not set", "On", "1,200", "a, b". */
-export function formatSettingValue(value: SettingValue): string {
+/** A value in the operator's words: "Not set", "On", "1,200", "a, b". A choice reads as its label. */
+export function formatSettingValue(value: SettingValue, entry?: SettingsProposalEntry): string {
   if (value === null) return 'Not set'
+  if (entry?.value_type === 'choice' && typeof value === 'string') {
+    return entry.options?.find((o) => o.value === value)?.label ?? value
+  }
   if (typeof value === 'boolean') return value ? 'On' : 'Off'
   if (typeof value === 'number') return Number.isInteger(value) ? formatWhole(value) : String(value)
   if (typeof value === 'string') return value === '' ? 'Empty' : value
@@ -63,14 +57,19 @@ export function draftValue(entry: SettingsProposalEntry, draft: ProposalDraft): 
 
 type Parsed = { ok: true; value: SettingValue } | { ok: false; error: string }
 
-/** An editor's contents back into a value, or what is wrong with them. */
-export function parseEditor(text: string | boolean, kind: ValueKind): Parsed {
+/** An editor's contents back into a value, or what is wrong with them. An empty editor is "Not set"
+ *  where the setting may be unset. */
+export function parseEditor(text: string | boolean, entry: SettingsProposalEntry): Parsed {
   if (typeof text === 'boolean') return { ok: true, value: text }
+  const kind = valueKind(entry)
+  if (text.trim() === '' && entry.nullable && kind !== 'list') return { ok: true, value: null }
+  if (kind === 'choice') {
+    return entry.options?.some((o) => o.value === text) ? { ok: true, value: text } : { ok: false, error: 'Choose one of the options.' }
+  }
   if (kind === 'number') {
     const trimmed = text.trim()
-    if (trimmed === '') return { ok: false, error: 'Enter a number.' }
     const n = Number(trimmed)
-    return Number.isFinite(n) ? { ok: true, value: n } : { ok: false, error: 'Enter a number.' }
+    return trimmed !== '' && Number.isFinite(n) ? { ok: true, value: n } : { ok: false, error: 'Enter a number.' }
   }
   if (kind === 'list') {
     return { ok: true, value: text.split('\n').map((line) => line.trim()).filter(Boolean) }
@@ -92,7 +91,7 @@ function same(a: SettingValue, b: SettingValue): boolean {
 /** The operator changed this row's value from the agent's. */
 export function isEdited(entry: SettingsProposalEntry, draft: ProposalDraft): boolean {
   if (!(entry.setting in draft.values)) return false
-  const parsed = parseEditor(draft.values[entry.setting]!, valueKind(entry))
+  const parsed = parseEditor(draft.values[entry.setting]!, entry)
   return !parsed.ok || !same(parsed.value, entry.proposed_value)
 }
 
@@ -121,7 +120,7 @@ export function applyBody(
   const errors: Record<string, string> = {}
   const entries: SettingsProposalApplyBody['entries'] = []
   for (const entry of keptEntries(proposal, draft)) {
-    const parsed = parseEditor(draftValue(entry, draft), valueKind(entry))
+    const parsed = parseEditor(draftValue(entry, draft), entry)
     if (parsed.ok) entries.push({ setting: entry.setting, value: parsed.value })
     else errors[entry.setting] = parsed.error
   }

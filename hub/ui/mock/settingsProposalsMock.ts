@@ -1,5 +1,5 @@
 import * as React from 'react'
-import type { SettingValue, SettingsProposal, SettingsProposalEntry, SettingsProposalRefusal } from '@/api/settingsProposals'
+import type { SettingValue, SettingValueType, SettingsProposal, SettingsProposalEntry, SettingsProposalRefusal } from '@/api/settingsProposals'
 import { countOpen } from '@/components/settings-proposals/settingsProposalModel'
 
 // mock state: no Hub serves settings proposals yet (spec
@@ -20,15 +20,23 @@ function entry(
   purpose: string,
   extra: Partial<SettingsProposalEntry> = {},
 ): SettingsProposalEntry {
+  // What the registry would say of these fixtures' settings; a choice or an optional one says so in `extra`.
+  const sample = proposed ?? before
+  const value_type: SettingValueType =
+    typeof sample === 'number' ? 'number' : typeof sample === 'boolean' ? 'boolean' : Array.isArray(sample) ? 'list' : 'text'
   return {
     setting,
     label,
     group,
+    value_type,
+    options: null,
+    nullable: false,
     purpose,
     value_at_proposal: before,
     proposed_value: proposed,
     current_value: before,
     changed_since_proposal: false,
+    applied: false,
     applied_value: null,
     ...extra,
   }
@@ -49,6 +57,7 @@ const GENERATED = entry(
   null,
   ['hub/hub/static/ui/**'],
   '18 send-backs this week were merge conflicts only in the rebuilt UI bundle. Declared as generated, it is rebuilt on landing instead of merged.',
+  { nullable: true },
 )
 const AGENT_JOBS = entry(
   'project.allow_agent_jobs',
@@ -57,6 +66,32 @@ const AGENT_JOBS = entry(
   false,
   true,
   'I would schedule a nightly re-run of the flaky-test sweep instead of asking you each morning.',
+)
+
+const CHECKPOINT_MODE = entry(
+  'project.checkpoint_mode',
+  'Checkpoint mode',
+  'Project ▸ Checkpoints',
+  'off',
+  'offered',
+  'My conversation reached 80% of the context window twice today; an offered checkpoint would have let you cut it over without losing the thread.',
+  {
+    value_type: 'choice',
+    options: [
+      { value: 'off', label: 'Off', description: 'Conversations are never cut over.' },
+      { value: 'offered', label: 'Offered', description: 'You are asked when a conversation is getting full.' },
+      { value: 'automatic', label: 'Automatic', description: 'Cut over without asking when it is full.' },
+    ],
+  },
+)
+const TOKEN_BUDGET = entry(
+  'project.token_budget',
+  'Token budget',
+  'Project ▸ Budgets',
+  2_000_000,
+  null,
+  'The budget stopped two review runs at 95% today; you said this week that cost does not matter on this project.',
+  { nullable: true },
 )
 
 const BASE: Omit<SettingsProposal, 'id' | 'entries'> = {
@@ -72,10 +107,10 @@ const BASE: Omit<SettingsProposal, 'id' | 'entries'> = {
 }
 
 /** The proposal the conversation shows, fresh. */
-export const FRESH: SettingsProposal = { ...BASE, id: 'sprop-1a2b3c4d5e6f', entries: [TIMEOUT, GENERATED, AGENT_JOBS] }
+export const FRESH: SettingsProposal = { ...BASE, id: 'sprop-1a2b3c4d5e6f', entries: [TIMEOUT, GENERATED, AGENT_JOBS, CHECKPOINT_MODE] }
 
 /** Same proposal; the draft below edits the timeout and removes the generated-files row. */
-export const EDITED: SettingsProposal = { ...FRESH, id: 'sprop-2b3c4d5e6f70', entries: [TIMEOUT, GENERATED] }
+export const EDITED: SettingsProposal = { ...FRESH, id: 'sprop-2b3c4d5e6f70', entries: [TIMEOUT, GENERATED, TOKEN_BUDGET] }
 export const EDITED_DRAFT = { values: { [TIMEOUT.setting]: '240' }, removed: [GENERATED.setting] }
 
 /** Apply refused: the main branch it names does not exist, so the timeout was not saved either. */
@@ -111,8 +146,9 @@ export const APPLIED: SettingsProposal = {
   decided_by: 'operator',
   decided_at: at(3),
   entries: [
-    { ...TIMEOUT, current_value: 240, applied_value: 240 },
-    { ...GENERATED, applied_value: null },
+    { ...TIMEOUT, current_value: 240, applied: true, applied_value: 240 },
+    { ...GENERATED },
+    { ...TOKEN_BUDGET, current_value: null, applied: true, applied_value: null },
   ],
 }
 
@@ -204,7 +240,7 @@ export function decideApply(proposal: SettingsProposal, entries: Array<{ setting
       decided_by: 'operator',
       decided_at: PROPOSALS_NOW.toISOString(),
       entries: proposal.entries.map((e) =>
-        saved.has(e.setting) ? { ...e, applied_value: saved.get(e.setting)!, current_value: saved.get(e.setting)!, changed_since_proposal: false } : e,
+        saved.has(e.setting) ? { ...e, applied: true, applied_value: saved.get(e.setting)!, current_value: saved.get(e.setting)!, changed_since_proposal: false } : e,
       ),
     },
   }

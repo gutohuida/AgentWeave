@@ -14,11 +14,15 @@ const row = (setting: string, group: string, before: SettingsProposalEntry['prop
   setting,
   label: setting,
   group,
+  value_type: typeof (proposed ?? before) === 'number' ? 'number' : typeof (proposed ?? before) === 'boolean' ? 'boolean' : Array.isArray(proposed ?? before) ? 'list' : 'text',
+  options: null,
+  nullable: false,
   purpose: 'why',
   value_at_proposal: before,
   proposed_value: proposed,
   current_value: before,
   changed_since_proposal: false,
+  applied: false,
   applied_value: null,
 })
 
@@ -49,9 +53,28 @@ describe('settings proposal model', () => {
     expect(formatSettingValue([])).toBe('None')
   })
 
-  it('infers the editor from the values, a null proposal from the current value', () => {
+  it('edits with the registry type, and reads a choice by its label', () => {
     expect(proposal.entries.map(valueKind)).toEqual(['number', 'list', 'boolean'])
-    expect(valueKind(row('x', 'g', 5, null))).toBe('number')
+    const mode: SettingsProposalEntry = {
+      ...row('project.checkpoint_mode', 'Project', 'off', 'offered'),
+      value_type: 'choice',
+      options: [
+        { value: 'off', label: 'Off' },
+        { value: 'offered', label: 'Offered' },
+      ],
+    }
+    expect(formatSettingValue('offered', mode)).toBe('Offered')
+    const withMode = { ...proposal, entries: [mode] }
+    expect(applyBody(withMode, { values: { 'project.checkpoint_mode': 'sometimes' }, removed: [] }).errors).toEqual({
+      'project.checkpoint_mode': 'Choose one of the options.',
+    })
+  })
+
+  it('clears an optional setting from an empty editor, and refuses an empty required one', () => {
+    const budget: SettingsProposalEntry = { ...row('project.token_budget', 'Project', 2000000, null), value_type: 'number', nullable: true }
+    expect(applyBody({ ...proposal, entries: [budget] }, EMPTY_DRAFT).body.entries).toEqual([{ setting: 'project.token_budget', value: null }])
+    const required = applyBody(proposal, { values: { 'project.checks.ui-lint.timeout_seconds': '' }, removed: [] })
+    expect(required.errors).toEqual({ 'project.checks.ui-lint.timeout_seconds': 'Enter a number.' })
   })
 
   it('groups rows by where they live, in first-appearance order', () => {

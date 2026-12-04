@@ -3,6 +3,7 @@ import type { SettingsProposal, SettingsProposalEntry, SettingsProposalRefusal }
 import { Icon } from '@/components/common/Icon'
 import { Button } from '@/components/ui/button'
 import { Input, Textarea } from '@/components/ui/input'
+import { MenuSelect } from '@/components/ui/menu'
 import { Switch } from '@/components/ui/switch'
 import { formatAgo, formatDateTime } from '@/lib/format'
 import {
@@ -252,7 +253,7 @@ function Row({
 }) {
   const open = proposal.status === 'open'
   const edited = open && isEdited(entry, draft)
-  const notApplied = proposal.status === 'applied' && entry.applied_value === null && entry.proposed_value !== null
+  const notApplied = proposal.status === 'applied' && !entry.applied
   return (
     <div
       className="aw-sprop-row"
@@ -266,7 +267,7 @@ function Row({
       </span>
       <span className="aw-sprop-now" data-tabular>
         <span className="aw-sprop-cell-name">Now </span>
-        {formatSettingValue(entry.current_value)}
+        {formatSettingValue(entry.current_value, entry)}
       </span>
       <span className="aw-sprop-proposed">
         {open ? <span className="aw-sprop-cell-name">Proposed</span> : null}
@@ -278,8 +279,8 @@ function Row({
             {proposal.status === 'applied'
               ? notApplied
                 ? 'Removed before Apply'
-                : formatSettingValue(entry.applied_value)
-              : formatSettingValue(entry.proposed_value)}
+                : formatSettingValue(entry.applied_value, entry)
+              : formatSettingValue(entry.proposed_value, entry)}
           </span>
         )}
       </span>
@@ -306,8 +307,8 @@ function Row({
         <p className="aw-sprop-note" data-tone="warn">
           <Icon name="warning" size={12} />
           <span>
-            Changed since proposed: it was {formatSettingValue(entry.value_at_proposal)} when {by === 'The Hub’s manager' ? 'this was proposed' : `${by} proposed this`}, and is{' '}
-            {formatSettingValue(entry.current_value)} now.
+            Changed since proposed: it was {formatSettingValue(entry.value_at_proposal, entry)} when {by === 'The Hub’s manager' ? 'this was proposed' : `${by} proposed this`}, and is{' '}
+            {formatSettingValue(entry.current_value, entry)} now.
           </span>
         </p>
       ) : null}
@@ -315,7 +316,7 @@ function Row({
         <p className="aw-sprop-note">
           <Icon name="edit" size={12} />
           <span>
-            You changed this. {by === 'The Hub’s manager' ? 'Proposed' : `${by} proposed`} {formatSettingValue(entry.proposed_value)}.
+            You changed this. {by === 'The Hub’s manager' ? 'Proposed' : `${by} proposed`} {formatSettingValue(entry.proposed_value, entry)}.
           </span>
           <button type="button" data-slot="sprop-reset" className="aw-sprop-link" disabled={busy} aria-label={`Use the proposed ${entry.label}`} onClick={onReset}>
             Use that
@@ -361,6 +362,24 @@ function Editor({
       </span>
     )
   }
+  if (kind === 'choice') {
+    // "Not set" is a choice of its own where the setting may be unset; '' is its stored stand-in.
+    const options = [
+      ...(entry.nullable ? [{ value: '', label: 'Not set' }] : []),
+      ...(entry.options ?? []).map((o) => ({ value: o.value, label: o.label, detail: o.description ?? undefined })),
+    ]
+    return (
+      <MenuSelect
+        value={String(value)}
+        onChange={onValue}
+        options={options}
+        label={name}
+        disabled={busy}
+        maxWidth={320}
+        testId="settings-proposal-choice"
+      />
+    )
+  }
   if (kind === 'list' || kind === 'structured') {
     const text = String(value)
     return (
@@ -385,6 +404,7 @@ function Editor({
       inputMode={kind === 'number' ? 'decimal' : undefined}
       aria-label={name}
       aria-invalid={invalid || undefined}
+      placeholder={entry.nullable ? 'Not set' : undefined}
       disabled={busy}
       value={String(value)}
       onChange={(e) => onValue(e.target.value)}
