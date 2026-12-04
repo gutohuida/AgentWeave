@@ -1718,8 +1718,8 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
             text=(
                 "browse the project's knowledge vault (meeting transcripts, business rules, "
                 "documents and examples the operator gave the project) a page at a time: a call "
-                "with no arguments answers the first page of at most 50 entries, in areas ordered "
-                "by how often profiles have read them (fetches), then newest first, each with its "
+                "with no arguments answers the first page of at most 50 entries, in areas, "
+                "each source followed by its facts, newest first, in an order reads never change, each with its "
                 "id, type, name, lesson mark and opening lines, plus the total under the filters "
                 "and a cursor; pass the cursor back to read the next page, null on the last. "
                 "Filters: kind, type, since (YYYY-MM-DD) and source (a src- id). To find what "

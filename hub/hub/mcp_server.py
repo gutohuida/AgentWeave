@@ -966,7 +966,8 @@ def vault_map(
 
     Meeting transcripts, business rules, documents and examples the operator uploaded. A call with
     no arguments answers the first page: at most 50 entries, in areas (a source followed by the
-    facts that cite it) ordered by how often profiles have read them, then newest first. Each entry
+    facts that cite it), sources newest first and each source's facts newest first; the order does
+    not change as entries are read, so paging stays stable. Each entry
     has its `id`, `type`, `name`, `fetches`, `lesson` and `opening` lines. `total` is how many
     entries there are under the filters, and `cursor` is what to pass back as `cursor` for the next
     page (null on the last). Filters: `kind` (`source` or `fact`), `type`, `since` (YYYY-MM-DD) and

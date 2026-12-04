@@ -636,9 +636,9 @@ async def read_vault_map(
     actor: AgentActor = Depends(get_agent_actor),
     session: AsyncSession = Depends(get_session),
 ):
-    """A page of the project's knowledge vault map, in the order the operator's `GET /vault/map`
-    shows it: at most 50 entries, `total` under the filters, and `cursor` for the next page (null
-    on the last; a call with no arguments answers the first page). 400 for a filter or cursor that
+    """A page of the project's knowledge vault map, in a fixed order (sources newest first, each
+    followed by the facts citing it, newest first; reads never change it): at most 50
+    entries, `total` under the filters, and `cursor` for the next page (null on the last; a call with no arguments answers the first page). 400 for a filter or cursor that
     is not one (`agents-can-search-and-navigate-the-vault` FR-5).
 
     Read-only. The one vault route here that writes is `POST /vault/reports`, and it writes only a
