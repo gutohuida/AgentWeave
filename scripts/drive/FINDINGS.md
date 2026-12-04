@@ -42317,3 +42317,15 @@ The fix has two parts:
 - An Allow applies to the content digest in every checkout of the project. A refusal in a checkout still outranks it.
 
 Trade-off: a branch cut before main *removed* something from its config runs with the older version unasked, because that version was main's once. Tests are in `test_a_changed_runner_configuration_holds_the_next_turn.py`. Two of them fail before the fix; three guard tests confirm that a changed or untracked file is still asked about.
+
+## F1226 — One client resetting during accept closes the Hub's listening socket on Windows: the app loads, then every request fails
+
+**Status:** fixed 2026-12-04 on master (`hub/hub/proactor_accept.py`, installed from `hub/hub/main.py`; tests `hub/tests/test_proactor_accept.py`). Driven on `:8000` the same day.
+**Source:** found by driving, 2026-12-04: the operator's `:8000` after a restart for the OpenCode merges. The app loaded, then went empty; `netstat` showed no LISTENING socket on 8000 while the process lived on, holding the window's SSE connections. A foreground launch logged `OSError: [WinError 64] The specified network name is no longer available` from `IocpProactor.accept`, then `Accept failed on a socket`, six seconds after `Application startup complete`.
+**Theme:** Hub process / Windows
+**Ready:** n/a
+**Tier:** 0
+
+Python 3.11's proactor serving loop (`asyncio/proactor_events.py`, `_start_serving`) closes the listening socket on *any* `OSError` from an accept. `AcceptEx` fails with `ERROR_NETNAME_DELETED` when the connecting client resets before the accept completes, which the app window does on load as it cancels some of the many requests it opens at once (here: the stale project `proj-b87c20b1` 404ing while it switched to Terra). Not caused by the OpenCode code; today's load made the race likely.
+
+The fix wraps `IocpProactor.accept`, so an accept that fails because the client went away (WinError 64, 995, 1236, 10054) is issued again. The serving loop only sees an accepted connection, a cancellation, or an error that is not about the client. A failed attempt's accept socket is not closed (the stdlib does not close it either); the cost is one handle per reset.

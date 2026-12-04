@@ -2609,3 +2609,8 @@ Full Hub suite, detached that way, `-n 6`: 103 failed, 92 errors, nearly all `gi
 ## 2026-12-03: `cmd //c rmdir "<junction>"` from Git Bash does not unlink the junction
 
 Git Bash rewrites the arguments (`cmd //c mklink /J …` answers "Invalid switch" the same way). With `2>/dev/null` the failure is silent, and a following `git worktree remove --force` deletes main's `hub/ui/node_modules` through the junction (F1223). To unlink a junction, use PowerShell `(Get-Item <path>).Delete()` or `cmd /c rmdir <path>` *from PowerShell*. Better: `py -3.11 scripts/remove_worktree.py <path>`, which unlinks first. A hook refuses bare `git worktree remove` since 2026-12-03. Measured the same day: `rm -rf`, `Remove-Item -Recurse` (PS 5.1), `rmdir /s`, `shutil.rmtree` and `git clean -fdx` do *not* follow a junction here; only `git worktree remove` does. If `eslint` is "not recognized", restore with `npm install --no-save` in main's `hub/ui`. `npm ci` fails while any vite holds `@esbuild/win32-x64/esbuild.exe`.
+
+## 2026-12-04: a Hub that "loads, then everything disappears" has lost its listener, not its database
+
+- **Python 3.11's proactor loop closes the listening socket on any accept `OSError`**, and `WinError 64` fires when a client resets mid-accept (the app window cancelling requests on load). The process lives on with its open SSE connections, so it looks alive. Check `netstat -ano -p tcp | grep '127.0.0.1:8000 .*LISTENING'` first. Fixed by `hub/hub/proactor_accept.py` (F1226).
+- **To see a `:8000` Hub's log**, the detached launch sends it to DEVNULL: run `py -3.11 -m agentweave --no-detach` from `~` (never the repo root). It still opens the app window.

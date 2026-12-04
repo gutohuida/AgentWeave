@@ -29,6 +29,7 @@ from . import (
     bound_address,
     git_facts,
     instance_identity,
+    proactor_accept,
     read_memo,
     run_reconciliation,
     tool_server,
@@ -51,6 +52,10 @@ from .traces import install_log_handler
 from .version import checkout_state, install_kind
 
 logger = logging.getLogger(__name__)
+
+# Before uvicorn starts serving: on Windows one client resetting during accept otherwise closes
+# the listening socket for good (`proactor_accept`).
+proactor_accept.install()
 
 UI_DIST = Path(__file__).parent / "static" / "ui"
 UI_SRC = Path(__file__).parent.parent / "ui" / "src"
