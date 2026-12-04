@@ -11,8 +11,8 @@ Seeding: a scratch project (a fresh git directory under the temp folder, registe
 it. The scratch project is left in the Hub, named `aw-sprop-drive-<time>`; it costs one or two Haiku
 turns per run.
 
-The steps, in order. Each is reached only if the one before passed (a later step on a missing
-proposal would only repeat its failure):
+The steps, in order. After seed and ask every one runs, whether or not the one before passed, so a
+baseline names each check's own failure:
   health         GET /health on the Hub answers.
   seed           the project, its check and its agent exist; the settings read 120 and unset.
   ask            the operator's message is accepted (POST /agent/trigger) into a conversation.
@@ -44,6 +44,7 @@ and exits 1 if any failed (with --assert). Screenshots go to testbed/ui-judge/se
 import argparse
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -232,11 +233,13 @@ def shot(page, name):
     page.screenshot(path=str(OUT / f"{name}.png"))
 
 
-def card(page, proposal_id):
-    return page.locator(f'[data-testid="settings-proposal"][data-proposal-id="{proposal_id}"]')
+def card(page, proposal_id=None):
+    """The card for one proposal, or any settings-proposal card when none was ever created."""
+    pick = f'[data-proposal-id="{proposal_id}"]' if proposal_id else ""
+    return page.locator(f'[data-testid="settings-proposal"]{pick}')
 
 
-def see(page, proposal_id, seconds=30):
+def see(page, proposal_id=None, seconds=30):
     try:
         card(page, proposal_id).first.wait_for(state="visible", timeout=seconds * 1000)
         return True
@@ -253,20 +256,43 @@ def badge(page):
 
 
 def drive(hub, browser, args):
-    def step(key, fn):
+    """Seed and ask are setup: if they fail nothing can be judged. Every step after them runs even
+    when the one before failed, so a baseline on code without the feature shows each check failing
+    at its own assertion (a step with nothing to act on fails naming what is missing)."""
+    ctx = {"proposal": None, "pages": {}}
+
+    def step(key, fn, fatal=False):
         try:
             ok, detail = fn()
         except Stop as exc:
             record(key, True, False, str(exc))
-            raise
+            if fatal:
+                raise
+            return
         except Exception as exc:  # noqa: BLE001 -- a broken step must not hide the others' report
-            record(key, False, False, f"not reached: {type(exc).__name__}: {str(exc)[:300]}")
-            raise Stop(key) from exc
+            record(key, not fatal, False, f"{type(exc).__name__}: {str(exc)[:300]}")
+            if fatal:
+                raise Stop(key) from exc
+            return
         record(key, True, ok, detail)
-        if not ok:
+        if fatal and not ok:
             raise Stop(f"{key} failed")
 
-    ctx = {}
+    def page_for(which):
+        """One page per place, opened when first needed and kept for the steps that follow."""
+        if which not in ctx["pages"]:
+            page = ctx["pages"][which] = new_page(browser, hub)
+            if which == "conversation":
+                go(page, hub, agent=AGENT, conversation=ctx["conv"])
+            else:
+                go(page, hub, tab="overview")
+        return ctx["pages"][which]
+
+    def proposal_id():
+        return (ctx["proposal"] or {}).get("id")
+
+    def wait_seconds():
+        return 30 if proposal_id() else 8
 
     def s_seed():
         return True, seed(hub)
@@ -293,16 +319,14 @@ def drive(hub, browser, args):
         return settings == want, f"{proposal['id']} names {settings}" + ("" if settings == want else f", wanted {want}")
 
     def s_conversation():
-        page = ctx["page"] = new_page(browser, hub)
-        go(page, hub, agent=AGENT, conversation=ctx["conv"])
+        page = page_for("conversation")
+        here = see(page, proposal_id(), seconds=wait_seconds())
         shot(page, "conversation-open")
-        here = see(page, ctx["proposal"]["id"])
         return here, "the card is in the conversation timeline" if here else "the proposal is missing from the conversation timeline"
 
     def s_overview():
-        page = ctx["overview"] = new_page(browser, hub)
-        go(page, hub, tab="overview")
-        here = see(page, ctx["proposal"]["id"])
+        page = page_for("overview")
+        here = see(page, proposal_id(), seconds=wait_seconds())
         list_here = page.locator('[data-testid="settings-proposals"]').count() > 0
         shot(page, "overview-open")
         if not (here and list_here):
@@ -310,20 +334,22 @@ def drive(hub, browser, args):
         return True, "the card is in Overview's list"
 
     def s_badge():
-        got = badge(ctx["overview"])
+        got = badge(page_for("overview"))
         return got == "1", f"the Overview badge reads {got!r}, wanted '1'"
 
     def s_edit():
-        page = ctx["overview"]
-        mine = card(page, ctx["proposal"]["id"]).first
+        page = page_for("overview")
+        if not see(page, proposal_id(), seconds=5):
+            return False, "no card to edit on Overview"
+        mine = card(page, proposal_id()).first
         timeout_input = mine.locator(f'[data-testid="settings-proposal-row"][data-setting="{TIMEOUT_SETTING}"] input.aw-sprop-input')
-        timeout_input.fill("240")
-        mine.locator(f'[data-testid="settings-proposal-row"][data-setting="{GENERATED_SETTING}"] button[aria-label^="Remove"]').click()
+        timeout_input.fill("240", timeout=10000)
+        mine.locator(f'[data-testid="settings-proposal-row"][data-setting="{GENERATED_SETTING}"] button[aria-label^="Remove"]').click(timeout=10000)
         shot(page, "overview-edited")
-        mine.locator('[data-testid="settings-proposal-apply"]').click()
+        mine.locator('[data-testid="settings-proposal-apply"]').click(timeout=10000)
         page.wait_for_function(
             "id => document.querySelector(`[data-proposal-id=\"${id}\"]`)?.dataset.status === 'applied'",
-            arg=ctx["proposal"]["id"], timeout=30000,
+            arg=proposal_id(), timeout=30000,
         )
         shot(page, "overview-applied")
         return True, "timeout edited to 240, generated-files row removed, Apply pressed"
@@ -337,30 +363,39 @@ def drive(hub, browser, args):
 
     def s_applied():
         problems = []
-        for where, page in (("Overview", ctx["overview"]), ("the conversation", ctx["page"])):
+        decided_by = None
+        if proposal_id():
+            code, row = hub.call("GET", f"{hub.base}/settings-proposals/{proposal_id()}")
+            decided_by = row.get("decided_by") if code == 200 and isinstance(row, dict) else None
+        who = "you" if decided_by in (None, "operator", "user") else decided_by
+        for where, which in (("Overview", "overview"), ("the conversation", "conversation")):
+            page = page_for(which)
             page.reload(wait_until="domcontentloaded")
-            if not see(page, ctx["proposal"]["id"]):
+            if not see(page, proposal_id(), seconds=wait_seconds()):
                 problems.append(f"{where}: no card")
                 continue
-            mine = card(page, ctx["proposal"]["id"]).first
+            mine = card(page, proposal_id()).first
             status = mine.get_attribute("data-status")
             foot = mine.locator("footer").inner_text()
-            if status != "applied" or "by" not in foot or not any(ch.isdigit() for ch in foot):
-                problems.append(f"{where}: status {status!r}, footer {foot!r}")
-        shot(ctx["page"], "conversation-applied")
-        left = badge(ctx["overview"])
+            by_operator = f"by {who}".lower() in foot.lower()
+            has_time = re.search(r"\b\d{1,2}:\d{2}\b", foot) is not None
+            if status != "applied" or not by_operator or not has_time:
+                problems.append(f"{where}: status {status!r}, footer {foot!r} (wanted 'by {who}' and a time)")
+        shot(page_for("conversation"), "conversation-applied")
+        left = badge(page_for("overview"))
         if left:
             problems.append(f"the badge still reads {left!r}")
-        return not problems, "applied with who and when in both places, badge gone" if not problems else "; ".join(problems)
+        return not problems, "applied with the operator and time in both places, badge gone" if not problems else "; ".join(problems)
 
     def s_answer():
+        before = len(agent_texts(hub, ctx["conv"]))
         ask(hub, ASK_APPLIED, ctx["conv"])
-        got = poll(lambda: next((t for t in agent_texts(hub, ctx["conv"])[1:] if "240" in t), None), ANSWER_FOR, POLL_EVERY)
+        got = poll(lambda: next((t for t in agent_texts(hub, ctx["conv"])[before:] if "240" in t), None), ANSWER_FOR, POLL_EVERY)
         return bool(got), "the agent's answer names 240" if got else f"no answer naming 240 within {ANSWER_FOR} s"
 
+    step("seed", s_seed, fatal=True)
+    step("ask", s_ask, fatal=True)
     for key, fn in (
-        ("seed", s_seed),
-        ("ask", s_ask),
         ("proposal-open", s_proposal),
         ("in-conversation", s_conversation),
         ("in-overview", s_overview),
