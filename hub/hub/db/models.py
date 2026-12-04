@@ -132,7 +132,7 @@ class Project(Base):
     )
     # Whether a repository's own OpenCode configuration (its opencode.json and .opencode/) applies
     # to this project's OpenCode agent runs (`opencode-is-a-fourth-runner`, FR-13, D7, migration
-    # 0203): `ignored`, the default, or `honoured`. The constraint is the column's own, so 0203's
+    # 0204): `ignored`, the default, or `honoured`. The constraint is the column's own, so 0204's
     # downgrade can drop the column with a plain `DROP COLUMN`.
     opencode_repo_config: Mapped[str] = mapped_column(
         String(8),
@@ -145,7 +145,7 @@ class Project(Base):
         nullable=False,
     )
     # The OpenCode providers set up through the Hub for this project (`opencode-is-a-fourth-runner`
-    # D6, migration 0204): `[{provider, api_key_var}]`, an OpenCode provider id and the *name* of
+    # D6, migration 0205): `[{provider, api_key_var}]`, an OpenCode provider id and the *name* of
     # the variable in the Hub's environment holding its key. The key itself is stored nowhere.
     # NULL is none. Written only by `opencode_signin`'s add and remove.
     opencode_providers: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
@@ -489,7 +489,7 @@ class Runner(Base):
     __table_args__ = (
         # Written from RUNNER_CLIS so the tuple and the constraint cannot drift: a CLI the schema
         # admits and the database refuses surfaces as `POST /runners`' 409 "already exists"
-        # (its IntegrityError branch), a false sentence. Migration 0112 widened it for copilot, 0203
+        # (its IntegrityError branch), a false sentence. Migration 0112 widened it for copilot, 0204
         # for opencode.
         CheckConstraint(
             "cli IN (" + ", ".join(f"'{cli}'" for cli in RUNNER_CLIS) + ")",
@@ -1222,6 +1222,45 @@ class TaskTransition(Base):
     # already declared once in `task_transitions.py` and pinned by test, which is where a reader
     # looks for them.
     __table_args__ = (Index("ix_task_transitions_task_sequence", "task_id", "sequence"),)
+
+
+class SendBackFault(Base):
+    """Whose fault one send-back was: one row per decision about it. Never updated, never deleted.
+
+    `every-send-back-says-whose-fault-it-was` (D1, migration 0203). The side of a send-back changes
+    after it is written -- pending until the classifier labels it, contested by its builder,
+    overruled by the operator -- and `task_transitions` rows are never updated, so the side lives
+    here. The current side of a send-back is its latest row (by `sequence`); earlier rows are its
+    history. The first row is written in the same transaction as the send-back itself
+    (`task_transition_service.apply_transition`).
+    """
+
+    __tablename__ = "send_back_faults"
+
+    # Ordered by an autoincrement key for the reason `TaskTransition` is: rows staged in one flush
+    # share a timestamp, and "latest" must not be decided by a random id.
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), nullable=False)
+    task_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("tasks.id"), nullable=False, index=True
+    )
+    # The send-back this decides: `task_transitions.id` of a move to `revision_needed`.
+    transition_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    # One of `task_transitions.FAULT_SIDES`, or `pending` while it awaits a label.
+    side: Mapped[str] = mapped_column(String(16), nullable=False)
+    # One of `task_transitions.FAULT_DECIDERS`: who decided this row's side.
+    decided_by: Mapped[str] = mapped_column(String(16), nullable=False)
+    # True on a builder's contest row, which repeats the side it contests.
+    contested: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
+    # The sentence or quoted line the side rests on; never empty.
+    basis: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_agent: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    run_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    job_firing_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
 
 
 class RunDivergence(Base):

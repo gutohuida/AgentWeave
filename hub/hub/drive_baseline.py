@@ -212,7 +212,8 @@ def not_failing_sentence(task_id: str, checks: List[Check]) -> str:
         f"do not fail at their own assertion on the pre-build code: {_named(checks)}. A drive "
         "whose check stops before its assertion can never pass, and one that passes before the "
         "build tests nothing, so it is not accepted. Move the task to revision_needed with "
-        "reason_class `broken-check`, notes naming each of these checks, and "
+        "reason_class `broken-check`, fault_side `work` (the drive is the builder's work), notes "
+        "naming each of these checks, and "
         f"failing_pieces [{failing}], so its builder fixes the drive before anything is built "
         "on it."
     )
@@ -259,7 +260,7 @@ async def approval_refusal(
             "drive's builder records it (record_evidence with kind `drive_baseline`), its output "
             f"one line per check the drive covers, `{LINE_FORMAT}`, from running the drive on the "
             "pre-build code. Where it is missing, send the task back to its builder naming the "
-            "missing baseline (reason_class `evidence-only`).",
+            "missing baseline (reason_class `evidence-only`, fault_side `paperwork`).",
             [],
         )
     if is_operator:
@@ -282,8 +283,9 @@ async def review_sentence(session: AsyncSession, task: Task) -> Optional[str]:
         "code (not stopped at setup, a 404 or 409, or a crash) and have failed at its own "
         "assertion; a check for a criterion the document marks `guard` (behaviour the code "
         "already had) is exempt, and may pass before the build. Where any check was not reached, or passed on the pre-build code, do not "
-        "approve: send the task back (`revision_needed`, reason_class `broken-check`) with notes "
+        "approve: send the task back (`revision_needed`, reason_class `broken-check`, fault_side "
+        "`work`) with notes "
         "naming every such check and the baseline piece in failing_pieces. Where the baseline is "
-        "missing, send it back naming the missing baseline. Running the drive yourself on the "
+        "missing, send it back naming the missing baseline (fault_side `paperwork`). Running the drive yourself on the "
         "pre-build code is how you tell whether a check fails for the right reason."
     )

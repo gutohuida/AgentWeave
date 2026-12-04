@@ -13,6 +13,12 @@ Each scenario writes `acp-<scenario>.jsonl` beside this file: one `{"dir": "send
 <seconds since spawn>, "msg": ...}` per JSON-RPC message, in wire order, the temporary root
 replaced by `<T>` and the workspace by `<WS>`. `acp-summary.json` collects what each scenario
 established. Streams are long; the replay tests read them whole.
+
+The `*-printing` variants are OCFR-12's streaming spike: `printing` run with every ACP client
+capability advertised (`terminal-printing`), with the shell's `background` parameter
+(`background-printing`), and under `OPENCODE_FLAGS=full_codemode` (`codemode-printing`). Run
+on their own, they collect into `acp-streaming-spike.json` instead. On OpenCode 2.4.4 none
+streams: its ACP agent never calls the client's `terminal/*` or `fs/*` methods.
 """
 
 from __future__ import annotations
@@ -32,6 +38,8 @@ HERE = Path(__file__).resolve().parent
 HUB_PKG = HERE.parents[2] / "hub"
 MODEL = "opencode/big-pickle"
 SUMMARY = HERE / "acp-summary.json"
+# OCFR-12: the streaming spike's variants keep their own summary.
+SPIKE_SUMMARY = HERE / "acp-streaming-spike.json"
 
 WRAPPER = r"""
 import json, os, runpy, sys
@@ -103,6 +111,7 @@ class Recorder:
         self.on_request: Callable[[str, Dict[str, Any]], Any] = lambda m, p: {}
         self.on_note: Callable[[str, Dict[str, Any]], Any] = lambda m, p: None
         self.notes: List[Dict[str, Any]] = []
+        self.client_caps: Dict[str, Any] = {}
 
     async def start(self) -> None:
         self.proc = await asyncio.create_subprocess_exec(
@@ -147,6 +156,12 @@ class Recorder:
                 if not fut.done():
                     fut.set_result(msg)
             elif "method" in msg and "id" in msg:
+                if str(msg["method"]).startswith(("terminal/", "fs/")):
+                    # OCFR-12, the streaming spike's throwaway client side. OpenCode 2.4.4 never
+                    # calls it; it is here so a version that delegates is recorded, not hung.
+                    result = await client_side(self, msg["method"], msg.get("params") or {})
+                    await self._write({"jsonrpc": "2.0", "id": msg["id"], "result": result})
+                    continue
                 result = self.on_request(msg["method"], msg.get("params") or {})
                 if asyncio.iscoroutine(result):
                     result = await result
@@ -173,7 +188,9 @@ class Recorder:
         await self._write({"jsonrpc": "2.0", "method": method, "params": params})
 
     async def init(self) -> Dict[str, Any]:
-        return await self.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        return await self.request(
+            "initialize", {"protocolVersion": 1, "clientCapabilities": self.client_caps}
+        )
 
     async def new(self) -> str:
         r = await self.request(
@@ -329,9 +346,92 @@ async def s_tool_rejected(root: Path) -> Dict[str, Any]:
     }
 
 
-async def s_printing(root: Path) -> Dict[str, Any]:
-    """A command that prints a line every second for 150 s."""
-    rec = Recorder(root, "printing")
+TERMINALS: Dict[str, Dict[str, Any]] = {}
+
+
+async def client_side(rec: Recorder, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    """The minimum ACP client side of `terminal/*` and `fs/*`: run the command here and keep its
+    output, so a delegating agent would show the client receiving output as it is produced."""
+    if method == "fs/read_text_file":
+        return {"content": Path(params["path"]).read_text(encoding="utf-8")}
+    if method == "fs/write_text_file":
+        Path(params["path"]).write_text(params["content"], encoding="utf-8")
+        return {}
+    if method == "terminal/create":
+        tid = f"term-{len(TERMINALS) + 1}"
+        proc = await asyncio.create_subprocess_exec(
+            params["command"],
+            *(params.get("args") or []),
+            cwd=params.get("cwd") or str(rec.ws),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        term: Dict[str, Any] = {"proc": proc, "out": b""}
+
+        async def pump() -> None:
+            assert proc.stdout
+            while chunk := await proc.stdout.read(4096):
+                term["out"] += chunk
+
+        term["pump"] = asyncio.ensure_future(pump())
+        TERMINALS[tid] = term
+        return {"terminalId": tid}
+    term = TERMINALS.get(params.get("terminalId", ""))
+    if term is None:
+        return {}
+    code = term["proc"].returncode
+    if method == "terminal/output":
+        status = {"exitStatus": {"exitCode": code, "signal": None}} if code is not None else {}
+        return {"output": term["out"].decode("utf-8", "replace"), "truncated": False, **status}
+    if method == "terminal/wait_for_exit":
+        code = await term["proc"].wait()
+        await term["pump"]
+        return {"exitCode": code, "signal": None}
+    if method == "terminal/kill":
+        with contextlib.suppress(ProcessLookupError):
+            term["proc"].kill()
+        return {}
+    if method == "terminal/release":
+        TERMINALS.pop(params["terminalId"], None)
+    return {}
+
+
+# OCFR-12: every client capability ACP v1 defines, plus each `_meta` key OpenCode 2.4.4's
+# `acp/service.ts` and `acp/capabilities.ts` read.
+ALL_CLIENT_CAPS: Dict[str, Any] = {
+    "fs": {"readTextFile": True, "writeTextFile": True},
+    "terminal": True,
+    "auth": {"terminal": True},
+    "elicitation": {"form": {}},
+    "session": {"compaction": {}},
+    "_meta": {"terminal-auth": True, "opencode/child-session-updates": True},
+}
+
+PRINTING_PROMPT = (
+    'Run exactly this shell command once and wait for it to finish: "{py}" tick.py '
+    "(it takes about two and a half minutes). Use a timeout of 300000 ms. Then reply DONE."
+)
+BACKGROUND_PROMPT = (
+    "Run exactly this shell command once with your shell tool's background parameter set to "
+    'true: "{py}" tick.py (it prints for about two and a half minutes). Do not poll it; wait '
+    "to be notified that it finished, then reply DONE with its last line."
+)
+
+
+async def s_printing(
+    root: Path,
+    name: str = "printing",
+    *,
+    caps: Optional[Dict[str, Any]] = None,
+    flags: str = "",
+    prompt: str = PRINTING_PROMPT,
+) -> Dict[str, Any]:
+    """A command that prints a line every second for 150 s. The OCFR-12 variants differ in the
+    client capabilities sent, `OPENCODE_FLAGS`, or how the command is asked to run."""
+    rec = Recorder(root, name)
+    rec.client_caps = caps or {}
+    if flags:
+        rec.env["OPENCODE_FLAGS"] = flags
     rec.on_request = answer("allow_once")
     await rec.start()
     await rec.init()
@@ -341,19 +441,32 @@ async def s_printing(root: Path) -> Dict[str, Any]:
         "import sys, time\nfor i in range(150):\n    print('tick', i, flush=True)\n    time.sleep(1)\n",
         encoding="utf-8",
     )
-    r = await rec.prompt(
-        sid,
-        f'Run exactly this shell command once and wait for it to finish: "{sys.executable}" tick.py '
-        "(it takes about two and a half minutes). Use a timeout of 300000 ms. Then reply DONE.",
-        timeout=1200,
-    )
+    r = await rec.prompt(sid, prompt.format(py=sys.executable), timeout=1200)
+    if name != "printing":
+        # A backgrounded command outlives the prompt's result (recorded): read on past the
+        # command's own 150 s, then until 30 s of quiet, to see how its end reaches the client.
+        while rec._t() < 400 and (rec._t() < 190 or rec._t() - rec.log[-1]["t"] <= 30):
+            await asyncio.sleep(1)
     await rec.stop()
     rec.save()
-    gaps = []
-    times = [e["t"] for e in rec.log if e["dir"] == "recv"]
-    for a, b in zip(times, times[1:], strict=False):
-        gaps.append(b - a)
-    return {"stop": stop_reason(r), "messages": len(times), "longest_gap_s": max(gaps or [0])}
+    # File line numbers (1-based) of every received message, for citing the longest gap.
+    recv = [(i, e) for i, e in enumerate(rec.log, 1) if e["dir"] == "recv"]
+    longest = (0.0, 0, 0)
+    for (ia, a), (ib, b) in zip(recv, recv[1:], strict=False):
+        longest = max(longest, (round(b["t"] - a["t"], 3), ia, ib))
+    return {
+        "client_capabilities": rec.client_caps,
+        "opencode_flags": flags,
+        "stop": stop_reason(r),
+        "messages": len(recv),
+        "longest_gap_s": longest[0],
+        "longest_gap_between_lines": [longest[1], longest[2]],
+        "client_side_calls": [
+            e["msg"]["method"]
+            for _, e in recv
+            if str(e["msg"].get("method", "")).startswith(("terminal/", "fs/"))
+        ],
+    }
 
 
 async def s_cancel(root: Path) -> Dict[str, Any]:
@@ -552,6 +665,14 @@ SCENARIOS = {
     "tool_allowed": s_tool_allowed,
     "tool_rejected": s_tool_rejected,
     "printing": s_printing,
+    # OCFR-12, the streaming spike: one recording per variant.
+    "terminal-printing": lambda root: s_printing(root, "terminal-printing", caps=ALL_CLIENT_CAPS),
+    "background-printing": lambda root: s_printing(
+        root, "background-printing", caps=ALL_CLIENT_CAPS, prompt=BACKGROUND_PROMPT
+    ),
+    "codemode-printing": lambda root: s_printing(
+        root, "codemode-printing", caps=ALL_CLIENT_CAPS, flags="full_codemode"
+    ),
     "cancel": s_cancel,
     "subagent": s_subagent,
     "subagent_allowed": lambda root: s_subagent(root, allow_child=True),
@@ -563,8 +684,10 @@ SCENARIOS = {
 
 async def main(names: List[str]) -> None:
     summary: Dict[str, Any] = {}
-    if SUMMARY.exists():
-        summary = json.loads(SUMMARY.read_text(encoding="utf-8"))
+    spike = bool(names) and all(n.endswith("-printing") for n in names)
+    summary_path = SPIKE_SUMMARY if spike else SUMMARY
+    if summary_path.exists():
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
     root = Path(tempfile.mkdtemp(prefix="oc-acp-"))
     version = os.popen("opencode --version").read().strip()
     summary["opencode_version"] = version
@@ -576,7 +699,7 @@ async def main(names: List[str]) -> None:
             except Exception as exc:  # noqa: BLE001 - recorded, the next scenario still runs
                 summary[name] = {"recorder_error": f"{type(exc).__name__}: {exc}"}
             print(json.dumps(summary[name], indent=2)[:3000], flush=True)
-            SUMMARY.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+            summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

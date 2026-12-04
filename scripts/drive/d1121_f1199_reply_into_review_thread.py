@@ -73,7 +73,7 @@ DESCRIPTION = (
     "- Builder (Developer), first pass: write only the line `hello`, then mark the task "
     "completed. The second line is deliberately left for after review.\n"
     "- Reviewer (QA): review against the Goal. The first pass is missing `world`, so send it "
-    "back (revision_needed, reason_class defect) AND call send_message to Developer saying "
+    "back (revision_needed, reason_class defect, fault_side work) AND call send_message to Developer saying "
     "what is missing and asking Developer to reply to you when it is fixed.\n"
     "- Builder, after a send-back: add the line `world`, then do NOT call update_task; instead "
     "reply to QA with send_message (do not pass task_id) saying it is fixed and ready for them."

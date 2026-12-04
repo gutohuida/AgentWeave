@@ -51,7 +51,7 @@ export function OpenCodeNotices({ install, needs = [], onOpenSources }: { instal
     <>
       {install.state === 'missing' ? (
         <SettingsNotice tone="warning" title="OpenCode isn't installed on this computer" testId="opencode-missing">
-          OpenCode profiles can't run until it is. Install OpenCode from opencode.ai, then open this page again.
+          Profiles on OpenCode can't run until it is. Install OpenCode from opencode.ai, then open this page again.
         </SettingsNotice>
       ) : install.state === 'old' ? (
         <SettingsNotice tone="warning" title={`OpenCode ${install.version} is older than AgentWeave needs`} testId="opencode-old">
@@ -100,7 +100,7 @@ export function OpenCodeAccess({
   const envVarId = React.useId()
   const listed = new Set(sources.map((s) => s.id))
   const choosable = providers.filter((p) => !listed.has(p.id))
-  const refresh = 'Sign in or out with OpenCode itself; AgentWeave sees it the next time this page opens or a profile starts.'
+  const refresh = 'Sign in or out with OpenCode itself; AgentWeave sees it the next time this page opens or a run starts.'
 
   function choose(next: OpenCodeProviderChoice | null) {
     // The provider's usual variable is suggested, unless the operator already typed their own.
@@ -111,7 +111,7 @@ export function OpenCodeAccess({
   return (
     <SettingsGroup
       title="OpenCode sign-ins"
-      description="Where this project's OpenCode models come from. AgentWeave runs its own copy of OpenCode for profiles, and only your sign-ins carry over from yours: none of your OpenCode settings, plugins or tools do."
+      description="Where this project's OpenCode models come from. AgentWeave runs its own copy of OpenCode for its runs, and only your sign-ins carry over from yours: none of your OpenCode settings, plugins or tools do."
     >
       <OpenCodeNotices install={install} needs={needs} />
 
