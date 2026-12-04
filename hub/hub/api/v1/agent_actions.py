@@ -628,19 +628,71 @@ async def get_readable_checkpoint(
 
 @router.get("/vault/map")
 async def read_vault_map(
+    cursor: Optional[str] = None,
+    kind: Optional[str] = None,
+    type: Optional[str] = None,  # noqa: A002 -- the filter's own name
+    since: Optional[str] = None,
+    source: Optional[str] = None,
     actor: AgentActor = Depends(get_agent_actor),
     session: AsyncSession = Depends(get_session),
 ):
-    """The project's knowledge vault map, as the operator's `GET /vault/map` answers it.
+    """A page of the project's knowledge vault map, in the order the operator's `GET /vault/map`
+    shows it: at most 50 entries, `total` under the filters, and `cursor` for the next page (null
+    on the last; a call with no arguments answers the first page). 400 for a filter or cursor that
+    is not one (`agents-can-search-and-navigate-the-vault` FR-5).
 
     Read-only. The one vault route here that writes is `POST /vault/reports`, and it writes only a
     report: what an agent says is wrong, for the manager to look into
     (`a-working-agent-tells-the-manager-an-entry-is-wrong`). Knowledge itself is written by the
     operator and the manager.
     """
+    from ... import vault
     from . import vault as vault_routes
 
-    return await vault_routes.read_map(session, actor.project_id)
+    whole = await vault_routes.read_map(session, actor.project_id)
+    try:
+        return vault.page_map(
+            whole["entries"], cursor=cursor, kind=kind, type=type, since=since, source=source
+        )
+    except vault.VaultError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+@router.get("/vault/facts/{fact_id}/uses")
+async def read_vault_fact_uses(
+    fact_id: str,
+    actor: AgentActor = Depends(get_agent_actor),
+    session: AsyncSession = Depends(get_session),
+):
+    """The requirements citing one fact: `{fact, uses: [{document, identifier, statement}]}`,
+    empty for a fact no requirement cites; 404 for an unknown fact
+    (`agents-can-search-and-navigate-the-vault` FR-6). Read-only."""
+    from ... import vault, vault_spec_check
+    from . import vault as vault_routes
+
+    root, private = await vault_routes.roots(session, actor.project_id)
+    entry = await asyncio.to_thread(vault.read_entry, root, private, fact_id, 0)
+    if entry is None or entry.get("kind") != "fact":
+        raise HTTPException(status_code=404, detail=f"No fact '{fact_id}'")
+    workspace = await vault_routes.project_workspace.resolve_project_workspace(
+        session, actor.project_id
+    )
+    listed = [
+        (d.path, d.title or "")
+        for d in await vault_routes.spec_lifecycle.list_documents(session, actor.project_id)
+    ]
+    documents, _unreadable = await asyncio.to_thread(
+        vault_spec_check.read_documents, workspace, sorted(listed)
+    )
+    found = vault_spec_check.fact_uses(documents, {}, lambda: set())
+    citations = next((u["citations"] for u in found if u["fact"] == fact_id), [])
+    return {
+        "fact": fact_id,
+        "uses": [
+            {"document": c["document"], "identifier": c["requirement"], "statement": c["statement"]}
+            for c in citations
+        ],
+    }
 
 
 @router.get("/vault/search-entries")
