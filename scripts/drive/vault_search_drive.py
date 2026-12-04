@@ -37,12 +37,15 @@ feature each one fails at its own assertion rather than going unreached:
                         vault_search, MCP `mcp__agentweave__vault_search` or `aw-tool vault_search`).
   target-in-hits        that call's answer lists the target fact among its hits, with a matched
                         term marked `where: "alias"`.
-  entry-read            after the search, the run calls vault_read with the target fact's id.
+  entry-read            after the search, the run calls vault_read with the target fact's id or
+                        the id of a source the target fact cites (the operator's reading of the
+                        criterion, q-af1656516c3b: confirming a hit against its source counts).
   search-logged         the project's `vault_searches` table (read with the operator's dashboard
                         query route) holds a row for this run whose shown_ids hold the target.
   read-after-search-logged  the Hub's per-run read record (a queryable table, other than
                         vault_searches, with run_id and entry_id columns, found from the dashboard
-                        query reference) holds this run's read of the target, at or after a logged
+                        query reference) holds this run's read of the target or a source it
+                        cites, at or after a logged
                         search that showed it: the read-after-search the funnel counts.
   map-page-bounded      the drive's own call to the agent route GET /vault/map, made with a run
                         credential it mints in the Hub's database (so it needs the database: a
@@ -453,6 +456,8 @@ def seed_vault(project: Project, db_url: str) -> dict:
                 made_by={"job": "vault-distillation", "model": HAIKU},
             )
             ids[fact_key] = fact["id"]
+            if fact_key == "target":
+                ids["target_cites"] = src["id"]
     # The target's aliases, as the contract's fact field: the words only they hold.
     target = project.root / vault.TRACKED_DIRECTORY / vault.FACTS / f"{ids['target']}.json"
     meta = json.loads(target.read_text(encoding="utf-8"))
@@ -469,7 +474,7 @@ def seed_vault(project: Project, db_url: str) -> dict:
 def check_fixture(project: Project, ids: dict) -> int:
     entries = project.hub.call("GET", project.p("/vault/map")).get("entries") or []
     listed = {e.get("id") for e in entries}
-    fixture = [v for k, v in ids.items() if k != "archived"]
+    fixture = [v for k, v in ids.items() if k not in ("archived", "target_cites")]
     missing = [i for i in fixture if i not in listed]
     if missing:
         raise RuntimeError(f"the map does not list seeded entries {missing}")
@@ -640,16 +645,36 @@ def stage_hits(calls: list[dict], ids: dict) -> int | None:
     return None
 
 
+def read_ids(ids: dict) -> tuple[str, ...]:
+    """What a read after the search may name: the target fact, or the source it cites."""
+    return (ids["target"], ids["target_cites"])
+
+
+def read_of(call: dict, wanted: tuple[str, ...]) -> str | None:
+    """The wanted id a vault_read call read: named in its input or command, or, for a shell call
+    whose arguments sit in a file, the id of the entry its answer returned."""
+    for entry_id in wanted:
+        if entry_id in json.dumps(call["input"]) or entry_id in call["command"]:
+            return entry_id
+    for answer in answers_in(call["output"]):
+        if answer.get("id") in wanted:
+            return answer["id"]
+    return None
+
+
 def stage_read(calls: list[dict], ids: dict, after: int) -> bool:
     stages[STAGES[2]] = "reached"
-    target = ids["target"]
+    wanted = read_ids(ids)
     reads = [c for c in calls if c["tool"] == "vault_read" and c["index"] > after]
-    hit = [c for c in reads if target in json.dumps(c["input"]) or target in c["command"]]
+    hit = [(c, got) for c in reads if (got := read_of(c, wanted))]
     return stage_result(
         STAGES[2],
-        [] if hit else [f"no vault_read of {target} after the search (reads after it: "
+        [] if hit else [f"no vault_read of {ids['target']} or its cited source "
+                        f"{ids['target_cites']} after the search (reads after it: "
                         f"{[json.dumps(c['input'])[:80] for c in reads]})"],
-        f"vault_read {json.dumps(hit[0]['input'])[:120]}" if hit else "",
+        f"vault_read of {hit[0][1]} "
+        f"({'the target fact' if hit[0][1] == ids['target'] else 'the source it cites'})"
+        if hit else "",
     )
 
 
@@ -688,14 +713,17 @@ def stage_read_logged(project: Project, run_id: str, ids: dict, search: dict | N
         return stage_result(STAGES[4], ["no queryable table records a vault read with its run "
                                         "(run_id and entry_id columns)"])
     found = []
+    listed = ", ".join(f"'{i}'" for i in read_ids(ids))
     for name in candidates:
-        ok, rows = project.query(f"select * from {name} where run_id = '{run_id}' and entry_id = "
-                                 f"'{ids['target']}'")
+        ok, rows = project.query(f"select * from {name} where run_id = '{run_id}' and entry_id in "
+                                 f"({listed})")
         if ok and rows:
             found.append((name, rows))
-    problems = [] if found else [f"no read of {ids['target']} by {run_id} in {candidates}"]
+    problems = [] if found else [f"no read of {ids['target']} or its cited source "
+                                 f"{ids['target_cites']} by {run_id} in {candidates}"]
     if found and search is None:
-        problems.append(f"{run_id} read {ids['target']}, but no logged search of that run showed it")
+        problems.append(f"{run_id} read the target or its source, but no logged search of that "
+                        "run showed the target")
     elif found and search is not None:
         at = str(search.get("at") or "")
         times = [str(r[k]) for _, rows in found for r in rows for k in r
