@@ -1,0 +1,96 @@
+{
+  "opencode_version": "opencode v2.4.4",
+  "terminal-printing": {
+    "client_capabilities": {
+      "fs": {
+        "readTextFile": true,
+        "writeTextFile": true
+      },
+      "terminal": true,
+      "auth": {
+        "terminal": true
+      },
+      "elicitation": {
+        "form": {}
+      },
+      "session": {
+        "compaction": {}
+      },
+      "_meta": {
+        "terminal-auth": true,
+        "opencode/child-session-updates": true
+      }
+    },
+    "opencode_flags": "",
+    "stop": "end_turn",
+    "messages": 15,
+    "longest_gap_s": 150.157,
+    "longest_gap_between_lines": [
+      15,
+      16
+    ],
+    "client_side_calls": []
+  },
+  "background-printing": {
+    "client_capabilities": {
+      "fs": {
+        "readTextFile": true,
+        "writeTextFile": true
+      },
+      "terminal": true,
+      "auth": {
+        "terminal": true
+      },
+      "elicitation": {
+        "form": {}
+      },
+      "session": {
+        "compaction": {}
+      },
+      "_meta": {
+        "terminal-auth": true,
+        "opencode/child-session-updates": true
+      }
+    },
+    "opencode_flags": "",
+    "stop": "end_turn",
+    "messages": 17,
+    "longest_gap_s": 146.734,
+    "longest_gap_between_lines": [
+      19,
+      20
+    ],
+    "client_side_calls": []
+  },
+  "codemode-printing": {
+    "client_capabilities": {
+      "fs": {
+        "readTextFile": true,
+        "writeTextFile": true
+      },
+      "terminal": true,
+      "auth": {
+        "terminal": true
+      },
+      "elicitation": {
+        "form": {}
+      },
+      "session": {
+        "compaction": {}
+      },
+      "_meta": {
+        "terminal-auth": true,
+        "opencode/child-session-updates": true
+      }
+    },
+    "opencode_flags": "full_codemode",
+    "stop": "end_turn",
+    "messages": 15,
+    "longest_gap_s": 149.937,
+    "longest_gap_between_lines": [
+      14,
+      15
+    ],
+    "client_side_calls": []
+  }
+}
