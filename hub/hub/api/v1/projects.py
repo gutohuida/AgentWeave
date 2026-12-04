@@ -395,6 +395,10 @@ class ProjectSettings(BaseModel):
     default_permission_mode: Optional[str] = Field(default=None, max_length=32)
     # Roots and hosts the workspace judge allows beyond the workspace; an agent's own replace them.
     reach_grants: Optional[ReachGrants] = None
+    # Whether the repository's own OpenCode configuration (its opencode.json and .opencode/)
+    # applies to this project's OpenCode agent runs (`opencode-is-a-fourth-runner`, FR-13, D7).
+    # `ignored` until the operator says otherwise; any other value is refused with 422.
+    opencode_repo_config: Literal["ignored", "honoured"] = "ignored"
 
     model_config = {"extra": "forbid"}
 
@@ -1136,7 +1140,7 @@ async def update_project_settings(
             and merged.checkpoint_model is not None
             and has_provider(runner.provider_config)
         ):
-            problem = provider_model_problem(merged.checkpoint_model)
+            problem = provider_model_problem(merged.checkpoint_model, runner.provider_config)
             if problem is not None:
                 raise HTTPException(status_code=400, detail=f"checkpoint_model: {problem}")
         # A newly set checkpoint model is one the runner's catalog declares; one stored before it

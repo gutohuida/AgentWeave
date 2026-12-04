@@ -7,7 +7,8 @@ PATCH and the launchability probe all ask (`a-runner-s-flags-cannot-override-the
 
 Copilot's widening flags are not listed: the posture strips them at run time
 (`copilot_acp.strip_widening_flags`), and under Full access they are legitimate. Only its
-`--model` is the runner's `model` field's to set.
+`--model` is the runner's `model` field's to set. OpenCode's are listed: its posture is the
+Hub-written config, which no strip at run time stands behind.
 """
 
 from __future__ import annotations
@@ -45,6 +46,19 @@ _OWNED: Dict[str, Dict[str, str]] = {
         "--add-dir": _POSTURE,
     },
     "copilot": {"--model": _MODEL},
+    # `opencode-is-a-fourth-runner` FR-6. The posture is the Hub-written opencode.json in the
+    # Hub's own OpenCode home (D4), so a flag that approves on its own (`--auto`), reaches another
+    # server and its config (`--server`), picks an agent with its own permissions (`--agent`) or
+    # moves the work out of the workspace (`--worktree`) would override it.
+    "opencode": {
+        "--model": _MODEL,
+        "-m": _MODEL,
+        "--auto": _POSTURE,
+        "--server": _POSTURE,
+        "--agent": _POSTURE,
+        "--worktree": _POSTURE,
+        "-w": _POSTURE,
+    },
 }
 
 #: Per CLI: the flags that take a `key=value` config override, and the keys among them that set

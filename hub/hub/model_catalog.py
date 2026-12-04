@@ -59,15 +59,25 @@ Model IDs and context windows below are live-verified, not authored from memory:
   discard, which is exactly the failure mode this catalog exists to prevent. Precise per-model
   control values would be the more accurate fix but requires extending the schema to scope a
   control's values by model, not just by provider — flagged as a follow-up, not done here.
+- OpenCode (`opencode-is-a-fourth-runner`, Contract): read at runtime from OpenCode's own cache of
+  the models.dev catalogue, `$XDG_CACHE_HOME/opencode/models.json`, else
+  `~/.cache/opencode/models.json` (the same file on Windows; probed 2026-12-03, v2.4.4). Ids are
+  `<provider>/<model>`, as `opencode models` prints them. Only the providers a project's OpenCode
+  can reach are offered (`opencode_sources`): its free `opencode` provider always, its models
+  costing nothing and not deprecated -- exactly the ten `opencode models` listed with no sign-in
+  on 2026-12-03 -- and each model's `detail` says where it comes from. OpenCode's effort levels
+  differ per model, so each model declares its own (`ModelDescriptor.efforts`, from its
+  `reasoning_options`), within the provider control's values, which `validate_overrides` holds
+  an effort to. The literal below is the fallback for a machine with no cache.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 @dataclass(frozen=True)
@@ -77,6 +87,12 @@ class ModelDescriptor:
     aliases: Tuple[str, ...] = ()
     context_window: Optional[int] = None
     default: bool = False
+    # Where the model comes from, for a provider whose models come from several (OpenCode's: its
+    # free models, a provider signed in with OpenCode, or one set up through AgentWeave).
+    detail: Optional[str] = None
+    # The `effort` values this model offers, where they differ per model (OpenCode's); None is
+    # every value of the provider's `effort` control.
+    efforts: Optional[Tuple[str, ...]] = None
 
 
 @dataclass(frozen=True)
@@ -231,6 +247,69 @@ def _copilot_model_label(model_id: str) -> str:
         for word in model_id.split("-")
     )
 
+
+#: OpenCode's effort levels (`opencode-is-a-fourth-runner`, Contract): the values any model's
+#: `reasoning_options` effort names, in OpenCode's order, plus `default`, which leaves it to the
+#: model. A model's own `efforts` are drawn from these.
+OPENCODE_EFFORTS: Tuple[str, ...] = ("minimal", "low", "medium", "high", "xhigh", "max", "default")
+OPENCODE_DEFAULT_EFFORT = "default"
+#: OpenCode's own provider, whose free models every OpenCode can run without a sign-in.
+OPENCODE_FREE_PROVIDER = "opencode"
+OPENCODE_FREE_DETAIL = "OpenCode's free models"
+#: The model OpenCode itself starts a session on with no sign-in (probed 2026-12-03).
+OPENCODE_DEFAULT_MODEL = "opencode/big-pickle"
+
+
+def _opencode_efforts(levels: Tuple[str, ...]) -> Tuple[str, ...]:
+    """A model's own effort values, within `OPENCODE_EFFORTS` and in its order, plus `default`.
+    A level OpenCode's contract does not name (`none`) is not offered."""
+    return tuple(e for e in OPENCODE_EFFORTS if e in levels or e == OPENCODE_DEFAULT_EFFORT)
+
+
+# The fallback: the ten models `opencode models` printed with no sign-in (v2.4.4, 2026-12-03), each
+# with the window and effort levels the cache it read declared.
+_OPENCODE_FREE_MODELS: Tuple[ModelDescriptor, ...] = tuple(
+    ModelDescriptor(
+        id=f"{OPENCODE_FREE_PROVIDER}/{model_id}",
+        label=label,
+        context_window=window,
+        default=f"{OPENCODE_FREE_PROVIDER}/{model_id}" == OPENCODE_DEFAULT_MODEL,
+        detail=OPENCODE_FREE_DETAIL,
+        efforts=_opencode_efforts(levels),
+    )
+    for model_id, label, window, levels in (
+        ("big-pickle", "Big Pickle", 200_000, ()),
+        ("deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash Free", 200_000, ("low", "high", "max")),
+        (
+            "flint-40b-free",
+            "Flint 40B Free",
+            262_144,
+            ("low", "medium", "high", "xhigh", "max"),
+        ),
+        ("hy4-flash-free", "Hy4 flash Free", 1_048_576, ("none", "high")),
+        ("iceman-free", "Iceman Free", 262_144, ()),
+        ("mimo-v2.6-flash-free", "MiMo-V2.6-Flash Free", 200_000, ()),
+        ("nemotron-3.5-lightning-free", "Nemotron 3.5 Lightning Free", 262_144, ()),
+        (
+            "nemotron-3.5-super-vl-free",
+            "Nemotron 3.5 Super VL Free",
+            1_048_576,
+            ("none", "minimal", "low", "medium", "high", "xhigh"),
+        ),
+        (
+            "seaglass-alpha-free",
+            "Seaglass Alpha Free",
+            1_048_576,
+            ("minimal", "low", "medium", "high", "xhigh", "max"),
+        ),
+        (
+            "tidepool-alpha-free",
+            "Tidepool Alpha Free",
+            1_048_576,
+            ("minimal", "low", "medium", "high", "xhigh", "max"),
+        ),
+    )
+)
 
 CATALOG: Dict[str, ProviderDescriptor] = {
     "claude": ProviderDescriptor(
@@ -427,6 +506,39 @@ CATALOG: Dict[str, ProviderDescriptor] = {
             ),
         ),
     ),
+    # `opencode-is-a-fourth-runner`. Models are read from OpenCode's cache at runtime
+    # (`_effective_catalog`); these are the fallback. Effort and the posture reach OpenCode over ACP
+    # and its Hub-written config (D1, D4), never argv, so neither renders anything.
+    "opencode": ProviderDescriptor(
+        provider="opencode",
+        label="OpenCode",
+        models=_OPENCODE_FREE_MODELS,
+        controls=(
+            ControlDescriptor(
+                id="effort",
+                label="Effort",
+                kind="enum",
+                values=_enum(*OPENCODE_EFFORTS),
+                default=OPENCODE_DEFAULT_EFFORT,
+                apply=ApplySpec(style="none"),
+            ),
+            # Copilot's four values, labels and default: OpenCode has no sandbox of its own either,
+            # so every request reaches the Hub's judge (D4) and an unset posture is `workspace`.
+            ControlDescriptor(
+                id="permission_mode",
+                label="Permissions",
+                kind="enum",
+                values=(
+                    ControlValue(id="acceptEdits", label="Edit files"),
+                    ControlValue(id=WORKSPACE_PERMISSION_MODE, label="Workspace only"),
+                    ControlValue(id="manual", label="Ask me"),
+                    ControlValue(id="bypassPermissions", label="Full access"),
+                ),
+                default=WORKSPACE_PERMISSION_MODE,
+                apply=ApplySpec(style="none"),
+            ),
+        ),
+    ),
 }
 
 
@@ -523,23 +635,184 @@ def _codex_models_from_cache() -> Tuple[Optional[CacheReading], Optional[str]]:
     return reading, None
 
 
+@dataclass(frozen=True)
+class OpenCodeSource:
+    """One provider whose models a project's OpenCode can run (`opencode-is-a-fourth-runner`, D6):
+    its id in OpenCode's catalogue, what each of its models' `detail` says, and whether only its
+    models costing nothing are offered (OpenCode's own free provider)."""
+
+    provider: str
+    detail: str
+    free_only: bool = False
+
+
+def opencode_sources(
+    hub_set: Sequence[Tuple[str, str]] = (),
+) -> Tuple[OpenCodeSource, ...]:
+    """The providers whose models the OpenCode catalog offers: OpenCode's free models, always,
+    then each provider the user signed in to with OpenCode's own login (D6), read through
+    `opencode_home.user_signed_in` -- which runs OpenCode again whenever the user's credential
+    store changed, so a sign-in or sign-out is seen on the next read.
+
+    *hub_set* adds a project's providers set up through the Hub, as `(id, label)`: the catalog
+    itself is not project-scoped, so only a caller that knows the project passes them. Never
+    raises."""
+    from .opencode_home import user_signed_in
+
+    sources = [OpenCodeSource(OPENCODE_FREE_PROVIDER, OPENCODE_FREE_DETAIL, free_only=True)]
+    seen = {OPENCODE_FREE_PROVIDER}
+    for provider, name in user_signed_in():
+        if provider not in seen:
+            seen.add(provider)
+            sources.append(OpenCodeSource(provider, f"{name} · signed in with OpenCode"))
+    for provider, name in hub_set:
+        if provider not in seen:
+            seen.add(provider)
+            sources.append(OpenCodeSource(provider, f"{name} · set up in AgentWeave"))
+    return tuple(sources)
+
+
+def opencode_model_count(provider: str, *, free_only: bool = False) -> int:
+    """How many models OpenCode's cached catalogue offers for *provider* (not deprecated; costing
+    nothing, with *free_only*); 0 when the cache cannot be read."""
+    cache, _reason = _opencode_cache()
+    if cache is None:
+        return 0
+    return len(_opencode_source_models(cache, OpenCodeSource(provider, "", free_only=free_only)))
+
+
+#: `(str(path), st_mtime_ns, st_size) -> the cache's provider entries`, for the last successful
+#: read only, as `_codex_cache_memo` (a 6 MB file is not parsed on every catalog read).
+_opencode_cache_memo: Optional[Tuple[Tuple[str, int, int], Dict[str, Any]]] = None
+
+
+def _opencode_cache_path() -> Path:
+    """OpenCode's cache of the models.dev catalogue: `$XDG_CACHE_HOME/opencode/models.json`, else
+    `~/.cache/opencode/models.json`. A function, so tests can monkeypatch it."""
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "opencode" / "models.json"
+
+
+def _opencode_cache() -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """The cache's provider entries keyed by provider id, or `(None, reason)`. Never raises."""
+    global _opencode_cache_memo
+    path = _opencode_cache_path()
+    try:
+        stat = path.stat()
+    except OSError:
+        return None, f"no OpenCode model cache at {path}"
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if _opencode_cache_memo is not None and _opencode_cache_memo[0] == key:
+        return _opencode_cache_memo[1], None
+    try:
+        data: Any = json.loads(path.read_bytes())
+    except Exception as exc:  # a half-written or corrupt cache is a fallback, not a crash
+        return None, f"OpenCode model cache unreadable: {type(exc).__name__}"
+    if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
+        return None, "OpenCode model cache lists no providers"
+    _opencode_cache_memo = (key, data)
+    return data, None
+
+
+def _free(entry: Dict[str, Any]) -> bool:
+    cost = entry.get("cost")
+    return isinstance(cost, dict) and cost.get("input") == 0 and cost.get("output") == 0
+
+
+def _cached_efforts(entry: Dict[str, Any]) -> Tuple[str, ...]:
+    levels: List[str] = []
+    for option in entry.get("reasoning_options") or ():
+        if isinstance(option, dict) and option.get("type") == "effort":
+            levels += [v for v in option.get("values") or () if isinstance(v, str)]
+    return _opencode_efforts(tuple(levels))
+
+
+def _opencode_source_models(cache: Dict[str, Any], source: OpenCodeSource) -> List[ModelDescriptor]:
+    provider = cache.get(source.provider)
+    models = provider.get("models") if isinstance(provider, dict) else None
+    if not isinstance(models, dict):
+        return []
+    offered: List[ModelDescriptor] = []
+    for model_id, entry in models.items():
+        if not isinstance(model_id, str) or not isinstance(entry, dict):
+            continue
+        if entry.get("status") == "deprecated" or (source.free_only and not _free(entry)):
+            continue
+        limit = entry.get("limit")
+        window = limit.get("context") if isinstance(limit, dict) else None
+        full_id = f"{source.provider}/{model_id}"
+        offered.append(
+            ModelDescriptor(
+                id=full_id,
+                label=str(entry.get("name") or model_id),
+                context_window=window if isinstance(window, int) and window > 0 else None,
+                default=full_id == OPENCODE_DEFAULT_MODEL,
+                detail=source.detail,
+                efforts=_cached_efforts(entry),
+            )
+        )
+    return offered
+
+
+def _opencode_models_from_cache(
+    hub_set: Sequence[Tuple[str, str]] = (),
+) -> Tuple[Optional[Tuple[ModelDescriptor, ...]], Optional[str]]:
+    """The models of every `opencode_sources()` provider the cache lists, sorted by id, or
+    `(None, reason)` when the cache cannot be read or offers none."""
+    cache, reason = _opencode_cache()
+    if cache is None:
+        return None, reason
+    models: List[ModelDescriptor] = []
+    for source in opencode_sources(hub_set):
+        models += _opencode_source_models(cache, source)
+    if not models:
+        return None, "OpenCode model cache lists none of this machine's providers' models"
+    models.sort(key=lambda m: m.id)
+    if not any(m.default for m in models):
+        first = models[0]
+        models[0] = replace(first, default=True)
+    return tuple(models), None
+
+
 def _effective_catalog() -> Dict[str, ProviderDescriptor]:
-    """`CATALOG`, with `_CACHE_BACKED_PROVIDER`'s models replaced by a live cache reading when one
-    exists (design D1). Controls are never replaced — only the models a cache-backed provider
-    offers are per-machine; its controls stay the literal, declared values (proposal.md)."""
+    """`CATALOG`, with each cache-backed provider's models (Codex's, design D1; OpenCode's) replaced
+    by a live cache reading when one exists. Controls are never replaced — only the models a
+    cache-backed provider offers are per-machine; its controls stay the literal, declared values
+    (proposal.md)."""
+    effective = dict(CATALOG)
     reading, _ = _codex_models_from_cache()
-    if reading is None:
-        return CATALOG
-    literal = CATALOG[_CACHE_BACKED_PROVIDER]
-    return {
-        **CATALOG,
-        _CACHE_BACKED_PROVIDER: ProviderDescriptor(
+    if reading is not None:
+        literal = CATALOG[_CACHE_BACKED_PROVIDER]
+        effective[_CACHE_BACKED_PROVIDER] = ProviderDescriptor(
             provider=literal.provider,
             label=literal.label,
             models=reading.models,
             controls=literal.controls,
-        ),
-    }
+        )
+    opencode_models, _ = _opencode_models_from_cache()
+    if opencode_models is not None:
+        literal = CATALOG["opencode"]
+        effective["opencode"] = ProviderDescriptor(
+            provider=literal.provider,
+            label=literal.label,
+            models=opencode_models,
+            controls=literal.controls,
+        )
+    return effective
+
+
+def opencode_provider_with(hub_set: Sequence[Tuple[str, str]]) -> ProviderDescriptor:
+    """The OpenCode provider as one project sees it: the effective catalog's, plus the models of
+    the providers that project set up through the Hub (D6), each `detail` saying so."""
+    literal = CATALOG["opencode"]
+    models, _ = _opencode_models_from_cache(hub_set)
+    current = _effective_catalog()["opencode"]
+    return ProviderDescriptor(
+        provider=literal.provider,
+        label=literal.label,
+        models=models if models is not None else current.models,
+        controls=literal.controls,
+    )
 
 
 def codex_catalog_source() -> CatalogSource:
@@ -552,12 +825,22 @@ def codex_catalog_source() -> CatalogSource:
     )
 
 
+def opencode_catalog_source() -> CatalogSource:
+    """Where the OpenCode provider's currently offered models came from."""
+    models, reason = _opencode_models_from_cache()
+    if models is None:
+        return CatalogSource(kind="built_in", reason=reason)
+    return CatalogSource(kind="cli_cache")
+
+
 def catalog_source(provider: str) -> Optional[CatalogSource]:
     """Where *provider*'s currently offered models came from, or `None` for a provider with no
     cache-backed source (design D2). The one knowledge of which provider is cache-backed stays
     here, not in a runner-name comparison at the route."""
     if provider == _CACHE_BACKED_PROVIDER:
         return codex_catalog_source()
+    if provider == "opencode":
+        return opencode_catalog_source()
     return None
 
 
@@ -581,14 +864,19 @@ def default_model(provider: str) -> Optional[str]:
     return next((m.id for m in entry.models if m.default), None)
 
 
-def undeclared_model_reason(provider: str, model: str) -> str:
+def undeclared_model_reason(
+    provider: str, model: str, entry: Optional[ProviderDescriptor] = None
+) -> str:
     """Why *model* is refused for *provider*, naming what would be accepted (F175, F182).
 
     The one sentence for every site that refuses an undeclared model. A declared alias is itself
     an accepted choice (`ProviderDescriptor.model` resolves it), so it is refused here only when
     it is neither a declared id nor a declared alias, and is named among what would be accepted.
+    *entry* is the descriptor as the caller's project sees it, where that differs from the
+    catalog's (an OpenCode project's Hub-set providers); by default, the catalog's.
     """
-    entry = get_provider(provider)
+    if entry is None:
+        entry = get_provider(provider)
     if entry is None:
         return f"unknown provider {provider!r}; expected one of: {', '.join(sorted(CATALOG))}"
     declared = ", ".join(
@@ -665,6 +953,20 @@ def context_window_for_model(model_id: str) -> Optional[int]:
 
 
 PERMISSION_MODE_CONTROL = "permission_mode"
+EFFORT_CONTROL = "effort"
+
+
+def model_efforts(provider: str, model_id: Optional[str]) -> List[str]:
+    """The effort values *model_id* offers on *provider*: the model's own where it declares them
+    (OpenCode's), else every value of the provider's `effort` control; empty when it has none."""
+    entry = get_provider(provider)
+    if entry is None:
+        return []
+    model = entry.model(model_id) if model_id else None
+    if model is not None and model.efforts is not None:
+        return list(model.efforts)
+    control = entry.control(EFFORT_CONTROL)
+    return [value.id for value in control.values] if control is not None else []
 
 
 def permission_mode_values() -> List[ControlValue]:
@@ -764,6 +1066,16 @@ def validate_overrides(
                 control=key,
                 reason=f"{value!r} is not a permitted value for {provider!r}'s {key!r} "
                 f"(permitted: {', '.join(sorted(permitted))})",
+            )
+        # A model that offers only some of the provider's effort levels (OpenCode's) is held to
+        # its own: the run's model, chosen here or stored on the conversation.
+        model_id = overrides.get("model") or stored_model
+        declared = entry.model(model_id) if key == EFFORT_CONTROL and model_id else None
+        if declared is not None and declared.efforts is not None and value not in declared.efforts:
+            return {}, OverrideRejection(
+                control=key,
+                reason=f"{value!r} is not an effort {model_id!r} offers "
+                f"(it offers: {', '.join(declared.efforts)})",
             )
         accepted[key] = value
     return accepted, None

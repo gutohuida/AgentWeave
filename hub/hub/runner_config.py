@@ -20,6 +20,16 @@ import json
 import os
 from typing import Dict, List, Tuple
 
+#: A repository's own OpenCode configuration (`opencode-is-a-fourth-runner` FR-13, D7): plugins,
+#: agents, commands, permission rules and tools. Fingerprinted whatever the project's
+#: `opencode_repo_config` says, so a project switched to honoured compares against a baseline
+#: taken while it was ignored; `runner_config_guard` holds a turn for them only while honoured.
+OPENCODE_CONFIG_PATHS: Tuple[Tuple[str, ...], ...] = (
+    ("opencode.json",),
+    ("opencode.jsonc",),
+    (".opencode",),
+)
+
 # A one-part entry or a directory covers everything beneath it. Instructions and skills
 # (`CLAUDE.md`, `.claude/skills/`) are ordinary work, and are not here.
 RUNNER_CONFIG_PATHS: Tuple[Tuple[str, ...], ...] = (
@@ -29,6 +39,7 @@ RUNNER_CONFIG_PATHS: Tuple[Tuple[str, ...], ...] = (
     (".mcp.json",),
     (".codex",),
     (".github", "hooks"),
+    *OPENCODE_CONFIG_PATHS,
 )
 
 # A directory entry stops being enumerated past this many files; the count still changes the
@@ -83,6 +94,21 @@ def fingerprint(root: str) -> Fingerprint:
         elif os.path.lexists(path):
             found[_key(list(entry))] = _hash_file(path)
     return found
+
+
+def is_opencode_key(key: str) -> bool:
+    """Whether a fingerprint key is one of `OPENCODE_CONFIG_PATHS`."""
+    first = key.split("/", 1)[0]
+    return any(first == os.path.normcase(entry[0]) for entry in OPENCODE_CONFIG_PATHS)
+
+
+def with_opencode_from(current: Fingerprint, baseline: Fingerprint) -> Fingerprint:
+    """*current*, with its OpenCode entries replaced by *baseline*'s: what a launch compares while
+    the project ignores its repository's OpenCode config, so a change there neither holds the turn
+    nor becomes the baseline."""
+    out = {k: v for k, v in current.items() if not is_opencode_key(k)}
+    out.update({k: v for k, v in baseline.items() if is_opencode_key(k)})
+    return out
 
 
 def digest(print_: Fingerprint) -> str:
