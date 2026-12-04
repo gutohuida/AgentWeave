@@ -37,7 +37,7 @@ ALEMBIC_INI = Path(__file__).parent.parent / "hub" / "alembic.ini"
 # The revision `alembic upgrade head` must land on. Named once so the assertion and its failure
 # message cannot disagree — they did, for two head bumps, telling anyone debugging a failure to go
 # read the wrong migration.
-HEAD_REVISION = "0205"
+HEAD_REVISION = "0206"
 
 
 # ---------------------------------------------------------------------------
@@ -6448,3 +6448,51 @@ def test_migration_0200_adds_pr_host_reading_auto(tmp_path) -> None:
     with sqlite3.connect(path) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(projects)")}
     assert "pr_host" not in columns
+
+
+def test_migration_0206_adds_the_vault_use_funnel_and_round_trips(tmp_path) -> None:
+    """`agents-can-search-and-navigate-the-vault` FR-10 (ACSNV-5): additive only. Two new tables
+    and `spec_requirements.facts`, NULL on a requirement indexed before it; the downgrade drops all
+    three and leaves the requirement."""
+    path = tmp_path / "funnel.db"
+    db_url = f"sqlite+aiosqlite:///{path}"
+    _run(_create_all_at(db_url))
+    with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE vault_searches")
+        conn.execute("DROP TABLE vault_reads")
+        conn.execute("ALTER TABLE spec_requirements DROP COLUMN facts")
+        conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+        conn.execute("INSERT INTO alembic_version (version_num) VALUES ('0205')")
+        conn.execute(
+            "INSERT INTO projects (id, name, created_at) VALUES ('p', 'p', '2026-01-01T00:00:00Z')"
+        )
+        conn.execute(
+            "INSERT INTO spec_documents (id, project_id, path, title, kind, phase, rigor, "
+            "acronym_chosen, created_at, updated_at) VALUES ('d', 'p', 'spec/x/spec.json', 'x', "
+            "'change-spec', 'exploring', 'none', 0, '2026-01-01', '2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO spec_requirements (id, project_id, document_id, identifier, key, state, "
+            "digest, digest_version, anchor, observed_at, created_at) VALUES ('r', 'p', 'd', "
+            "'FR-1', 'k', 'active', 'g', 1, '', '2026-01-01', '2026-01-01')"
+        )
+        conn.commit()
+    _upgrade_to(db_url, "0206")
+    with sqlite3.connect(path) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        searches = {r[1] for r in conn.execute("PRAGMA table_info(vault_searches)")}
+        reads = {r[1] for r in conn.execute("PRAGMA table_info(vault_reads)")}
+        facts = conn.execute("SELECT facts FROM spec_requirements WHERE id = 'r'").fetchone()
+    assert {"vault_searches", "vault_reads"} <= tables
+    assert searches == {
+        "id", "project_id", "agent", "run_id", "query", "filters", "shown_ids", "at"
+    }  # fmt: skip
+    assert reads == {"id", "project_id", "entry_id", "agent", "run_id", "at"}
+    assert facts == (None,)
+    _downgrade_to(db_url, "0205")
+    with sqlite3.connect(path) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(spec_requirements)")}
+        kept = conn.execute("SELECT identifier FROM spec_requirements").fetchall()
+    assert not {"vault_searches", "vault_reads"} & tables
+    assert "facts" not in columns and kept == [("FR-1",)]

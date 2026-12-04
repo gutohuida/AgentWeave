@@ -75,6 +75,9 @@ class IndexedRequirement:
     # The wording as declared, recorded on each revision (migration 0131). Not part of identity or
     # meaning — the digest is — and absent for a retired requirement, which declares none.
     statement: Optional[str] = None
+    # The vault fact ids it cites, in order and once each (migration 0206, FR-10 of
+    # `agents-can-search-and-navigate-the-vault`); `[]` for a retired one, which cites nothing.
+    facts: Tuple[str, ...] = ()
 
 
 def requirements_from_payload(
@@ -116,6 +119,7 @@ def requirements_from_payload(
                 state=ACTIVE,
                 anchor=requirement_anchor(identifier),
                 statement=requirement.statement,
+                facts=tuple(dict.fromkeys(requirement.facts or ())),
             )
         )
 
@@ -248,6 +252,7 @@ async def reindex_document(
                 digest=declared.digest,
                 digest_version=spec_digest.CANONICALIZATION_VERSION,
                 anchor=declared.anchor,
+                facts=list(declared.facts),
                 observed_at=observed,
             )
             session.add(row)
@@ -280,6 +285,7 @@ async def reindex_document(
             row.digest = declared.digest
             row.digest_version = spec_digest.CANONICALIZATION_VERSION
         row.anchor = declared.anchor
+        row.facts = list(declared.facts)
         row.observed_at = observed
 
         # One revision, classified by what actually happened to it. A requirement
@@ -331,6 +337,7 @@ async def reindex_document(
         # it was removed, and evidence pinned to it stays interpretable.
         row.state = RETIRED
         row.anchor = ""
+        row.facts = []
         row.observed_at = observed
         session.add(
             _revision(

@@ -718,24 +718,33 @@ async def search_vault_entries(
     with why it matched (`agents-can-search-and-navigate-the-vault` FR-1 to FR-4): `{hits, total}`,
     and `unfiltered_total` when the filters left nothing. Archived entries and text held on
     another machine are never answered. 400 for a query under two characters, or a filter that is
-    not one. Read-only, and no model is asked anything."""
-    from ... import vault
+    not one. Each answered search is logged with its run and the ids it showed (FR-10); a 400 is
+    not. No model is asked anything."""
+    from ... import vault, vault_access
     from . import vault as vault_routes
 
     root, private = await vault_routes.roots(session, actor.project_id)
+    filters = {"kind": kind, "type": type, "since": since, "source": source}
     try:
-        return await asyncio.to_thread(
-            vault.search_entries,
-            root,
-            private,
-            query,
-            kind=kind,
-            type=type,
-            since=since,
-            source=source,
-        )
+        answer = await asyncio.to_thread(vault.search_entries, root, private, query, **filters)
     except vault.VaultError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    # Logged for the use funnel (FR-10) in its own transaction, after the answer exists: a log
+    # that cannot be written is reported, and never fails the search.
+    try:
+        async with async_session_factory() as own:
+            await vault_access.record_search(
+                own,
+                actor.project_id,
+                actor.agent,
+                actor.run_id,
+                query,
+                filters,
+                [hit["id"] for hit in answer["hits"]],
+            )
+    except Exception:
+        logger.warning("could not log a vault search in %s", actor.project_id, exc_info=True)
+    return answer
 
 
 @router.get("/vault/entries/{entry_id}")
@@ -749,7 +758,8 @@ async def read_vault_entry(
 
     The first page of an entry that exists counts as one read by an agent
     (`the-vault-map-is-shaped-by-what-agents-ask-for`), recorded against the credential's agent
-    (`the-vault-names-who-read-an-entry`); a later page, and a 404, do not.
+    (`the-vault-names-who-read-an-entry`) and logged with its run, for the use funnel
+    (`agents-can-search-and-navigate-the-vault` FR-10); a later page, and a 404, do not.
     """
     from ... import vault_access
     from . import vault as vault_routes
@@ -760,6 +770,9 @@ async def read_vault_entry(
             async with async_session_factory() as own:
                 count = await vault_access.record_fetch(
                     own, actor.project_id, entry_id, actor.agent
+                )
+                await vault_access.record_read(
+                    own, actor.project_id, entry_id, actor.agent, actor.run_id
                 )
                 readers = await vault_access.readers_for(own, actor.project_id)
             entry = vault_access.annotate(entry, count, readers.get(entry_id))

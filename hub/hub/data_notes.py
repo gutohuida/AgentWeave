@@ -38,6 +38,29 @@ GUIDANCE = (
     "with `vault_append`."
 )
 
+#: The vault's use funnel per entry (`agents-can-search-and-navigate-the-vault` FR-10): how often a
+#: search showed it, how often the same run read it afterwards, how many requirements cite it. The
+#: note quotes it, and the tests run it as quoted.
+FUNNEL_QUERY = """with shown as (  -- one row per entry per search that showed it
+  select s.id as search_id, s.run_id, s.at, j.value as entry_id
+  from vault_searches s, json_each(s.shown_ids) j),
+cited as (  -- active requirements citing each fact
+  select j.value as entry_id, count(distinct q.id) as n
+  from spec_requirements q, json_each(q.facts) j
+  where q.state = 'active'
+  group by j.value)
+select sh.entry_id as "Entry",
+       count(distinct sh.search_id) as "Shown",
+       count(distinct r.id) as "Read after search",
+       coalesce(c.n, 0) as "Cited by requirements"
+from shown sh
+left join vault_reads r
+  on r.run_id = sh.run_id and r.entry_id = sh.entry_id and r.at > sh.at
+left join cited c on c.entry_id = sh.entry_id
+group by sh.entry_id
+order by 2 desc, 1
+limit 50"""
+
 #: The known traps, as (heading, text). The note is seeded with all of them; a note seeded before
 #: a trap was added gets that trap appended at the next seeding, never rewritten.
 TRAPS: Tuple[Tuple[str, str], ...] = (
@@ -146,6 +169,27 @@ archive in the project's current archive folder is read; one left behind by a fo
 not. When the archive cannot be read (its file is missing or damaged, or a table lacks a column
 the live one has), the query answers from live rows and its result's `archive_note` names each
 table left out and why; otherwise `archive_note` is null.""",
+    ),
+    (
+        "The vault's use funnel: searches, reads after a search, citations",
+        f"""Agents' vault searches are in `vault_searches`, one row per answered search: `agent`, `run_id`,
+`query`, `filters` (JSON, only the filters given: `kind`, `type`, `since`, `source`), `shown_ids`
+(JSON list of the hit ids shown, in hit order, at most five) and `at`. Each read of an entry's
+first page by an agent is a row of `vault_reads` (`entry_id`, `agent`, `run_id`, `at`); a later page
+is not. "Read after a search" is not stored: it is a read in the same `run_id` of an id that search
+showed, at a later `at`. A read of an entry no search showed (an id the agent already had) is not
+one. `vault_fetches` and `vault_readers` hold counts with no run, so they cannot answer it; and
+reads and searches made before these tables existed have no row.
+
+Which facts a requirement cites is `spec_requirements.facts` (JSON list of `fct-` ids), written when
+the requirement index next reads the document. NULL there means not indexed since the column was
+added, not "cites none" (`[]`); a retired requirement still lists `[]`, so count only
+`state = 'active'`. Expand the JSON lists with `json_each`, and count distinct searches and reads,
+since one entry can be shown by several searches of the same run.
+
+```sql
+{FUNNEL_QUERY}
+```""",
     ),
     (
         "A send-back's fault side is its latest send_back_faults row",

@@ -18,7 +18,8 @@ from sqlalchemy import and_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .db.models import VaultFetch, VaultReader
+from .db.models import VaultFetch, VaultRead, VaultReader, VaultSearch
+from .utils import short_id
 
 #: An entry's count and when it was last read, as `counts_for` returns them.
 Count = Tuple[int, str]
@@ -71,6 +72,50 @@ async def record_fetch(
         )
     )
     return count, _iso(last.scalar_one())
+
+
+async def record_read(
+    db: AsyncSession, project_id: str, entry_id: str, agent: str, run_id: str
+) -> None:
+    """Log one read of *entry_id*'s first page by *run_id* (`agents-can-search-and-navigate-the-
+    vault` FR-10): what tells a read that followed a search in the same run."""
+    db.add(
+        VaultRead(
+            id=f"vrd-{short_id()}",
+            project_id=project_id,
+            entry_id=entry_id,
+            agent=agent,
+            run_id=run_id,
+            at=datetime.now(timezone.utc),
+        )
+    )
+    await db.commit()
+
+
+async def record_search(
+    db: AsyncSession,
+    project_id: str,
+    agent: str,
+    run_id: str,
+    query: str,
+    filters: Dict[str, Optional[str]],
+    shown_ids: List[str],
+) -> None:
+    """Log one agent search as it was answered (FR-10): the filters actually given, and the ids
+    shown in hit order."""
+    db.add(
+        VaultSearch(
+            id=f"vsr-{short_id()}",
+            project_id=project_id,
+            agent=agent,
+            run_id=run_id,
+            query=query,
+            filters={name: value for name, value in filters.items() if value is not None},
+            shown_ids=list(shown_ids),
+            at=datetime.now(timezone.utc),
+        )
+    )
+    await db.commit()
 
 
 async def counts_for(db: AsyncSession, project_id: str) -> Dict[str, Count]:
