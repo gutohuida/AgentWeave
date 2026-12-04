@@ -75,14 +75,27 @@ async def update_charter(
     if charter is None or charter.project_id != project_id:
         raise HTTPException(status_code=404, detail="Charter not found")
 
+    validate_charter_update(charter, body)
+    write_charter_update(charter, body)
+    await session.commit()
+    await session.refresh(charter)
+    return charter
+
+
+def validate_charter_update(charter: Charter, body: CharterUpdate) -> None:
+    """Judge a charter change. `CharterUpdate` already bounds both fields, so nothing more is
+    refused; kept as its own step so a settings proposal's Apply runs the same three as this route
+    (`agents-propose-settings-changes-the-operator-edits-and-applies`, D3). A charter save has no
+    follow-up after its commit."""
+    del charter, body
+
+
+def write_charter_update(charter: Charter, body: CharterUpdate) -> None:
+    """Write a charter change, without committing."""
     if body.name is not None:
         charter.name = body.name
     if body.content is not None:
         charter.content = body.content
-
-    await session.commit()
-    await session.refresh(charter)
-    return charter
 
 
 @router.delete("/{charter_id}", status_code=status.HTTP_204_NO_CONTENT)

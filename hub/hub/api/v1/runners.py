@@ -3,6 +3,7 @@
 See openspec/changes/runner-agent-charter-separation/specs/runner-registry/spec.md.
 """
 
+from dataclasses import dataclass
 from typing import Any, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -208,12 +209,35 @@ async def update_runner(
     project: Tuple[str, str] = Depends(get_project),
     session: AsyncSession = Depends(get_session),
 ):
+    """Change a runner: validated, written, committed, then followed up, each step its own function
+    so a settings proposal's Apply runs the same ones
+    (`agents-propose-settings-changes-the-operator-edits-and-applies`, D3)."""
     project_id, _ = project
     binaries.forget()  # D4: which CLIs exist is looked up again when runners change
     runner = await session.get(Runner, runner_id)
     if runner is None or runner.project_id != project_id:
         raise HTTPException(status_code=404, detail="Runner not found")
+    change = await validate_runner_update(session, project_id, runner, body)
+    write_runner_update(runner, change)
+    await session.commit()
+    await session.refresh(runner)
+    await after_runner_update_commit(project_id)
+    return runner
 
+
+@dataclass
+class RunnerChange:
+    """A runner change `validate_runner_update` accepted: the body, and the provider it leaves."""
+
+    body: RunnerUpdate
+    provider_config: Any
+
+
+async def validate_runner_update(
+    session: AsyncSession, project_id: str, runner: Runner, body: RunnerUpdate
+) -> RunnerChange:
+    """Judge *body* against *runner*: raises `HTTPException` with the Runners screen's refusal,
+    having written nothing."""
     model_sent = "model" in body.model_fields_set
     model = body.model if model_sent else runner.model
     flags = body.flags if body.flags is not None else runner.flags
@@ -269,24 +293,29 @@ async def update_runner(
         # every other respect -- it is refused at launch until its flags are fixed (D2).
         _refuse(posture_flags_problem(runner.cli, body.flags))
 
-    if body.name is not None:
-        runner.name = body.name
-    if model_sent:
-        runner.model = body.model
-    if body.flags is not None:
-        runner.flags = body.flags
-    runner.provider_config = provider_config
-    if transport_sent:
+    return RunnerChange(body=body, provider_config=provider_config)
+
+
+def write_runner_update(runner: Runner, change: RunnerChange) -> None:
+    """Write a validated change to *runner*, without committing."""
+    if change.body.name is not None:
+        runner.name = change.body.name
+    if "model" in change.body.model_fields_set:
+        runner.model = change.body.model
+    if change.body.flags is not None:
+        runner.flags = change.body.flags
+    runner.provider_config = change.provider_config
+    if "transport" in change.body.model_fields_set:
         # Changing it drops every conversation's session made on the other transport at that
         # conversation's next turn (D2, `foreign_session_cli`); a turn already running finishes
         # on the transport it started on.
-        runner.transport = body.transport
+        runner.transport = change.body.transport
 
-    await session.commit()
-    await session.refresh(runner)
-    # A new model or provider changes whether the agents bound to it can run (their set-up items).
+
+async def after_runner_update_commit(project_id: str) -> None:
+    """A new model or provider changes whether the agents bound to it can run (their set-up
+    items)."""
     await publish_setup_changed(project_id)
-    return runner
 
 
 @router.delete("/{runner_id}", status_code=status.HTTP_204_NO_CONTENT)

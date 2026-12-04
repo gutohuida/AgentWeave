@@ -6327,7 +6327,7 @@ def propose_settings_change(entries: List[Dict[str, Any]], summary: str = "") ->
     setting the change needs.
 
     `entries` is a list of `{"setting", "value", "purpose"}`. `setting` is a dotted address:
-    `project.<field>` (`project.generated_files`, `project.allow_agent_jobs`; `project.checks` is
+    `project.<field>` (`project.main_branch`, `project.allow_agent_jobs`; `project.checks` is
     the whole list), `project.checks.<check name>.<field>` (`project.checks.ui-lint.timeout_seconds`),
     `agent.<name>.<field>` or `agent.<name>.config.<key>`, `runner.<runner id>.<field>`,
     `charter.<charter id>.<field>`, `job.<job id>.<field>`, `manager_job.<key>.<field>`.
