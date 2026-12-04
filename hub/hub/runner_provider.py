@@ -319,8 +319,11 @@ def runner_probe_config(runner_row: Any, project_row: Any = None) -> dict:
         # F599: a stored flag that overrides the model or the posture makes it not launchable.
         "flags": list(getattr(runner_row, "flags", None) or []),
     }
-    if runner_row.cli == "opencode" and project_row is not None:
-        config["opencode_providers"] = getattr(project_row, "opencode_providers", None)
+    if runner_row.cli == "opencode":
+        # The project whose worker home a one-shot call of this runner runs in.
+        config["project_id"] = getattr(runner_row, "project_id", None)
+        if project_row is not None:
+            config["opencode_providers"] = getattr(project_row, "opencode_providers", None)
     return config
 
 
