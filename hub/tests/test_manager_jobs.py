@@ -67,6 +67,7 @@ async def test_the_listing_offers_the_firing_choice_on_exactly_the_jobs_with_a_b
             "pre-mortem",
             "overview-note",
             "send-back-classifier",
+            "vault-alias-pass",
         }
         == set(manager.HAS_BUTTON)
     )
@@ -114,6 +115,7 @@ async def test_each_job_says_whether_it_can_run_without_a_runner(app, auth_heade
         manager.PRE_MORTEM: True,
         manager.OVERVIEW_NOTE: True,
         manager.SEND_BACK_CLASSIFIER: True,
+        manager.ALIAS_PASS: True,
         manager.MENDER: True,
     }
 

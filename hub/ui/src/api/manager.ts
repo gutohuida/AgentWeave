@@ -22,10 +22,11 @@ export interface ManagerJob {
   default_model?: { id: string; label: string } | null
   /** Fire on the job's triggers, or only on its button. The route lists it for every job; only a job
    *  with a `firing_choice` can change it. */
-  mode?: 'automatic' | 'button'
+  mode?: 'automatic' | 'button' | null
   /** A job with a button: the choice between it and automatic firing, in words. Null on the others;
-   *  absent on a Hub that predates it, which shows no choice until it restarts. */
-  firing_choice?: { button: string; where: string; automatic: string } | null
+   *  absent on a Hub that predates it, which shows no choice until it restarts. `automatic` is null
+   *  for a job that fires only on its button (the vault alias pass), whose `mode` is then null. */
+  firing_choice?: { button: string; where: string; automatic: string | null } | null
   /** A job with a button: what all its firings in this project recorded, summed. */
   usage_total?: JobUsageTotal
 }
@@ -331,6 +332,20 @@ export function useLabelPastSendBacks() {
   const projectId = useConfigStore((state) => state.selectedProjectId)
   return useMutation({
     mutationFn: () => postJson<unknown>(`/api/v1/projects/${projectId}/manager/jobs/send-back-classifier/run`),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'manager', 'runs'] })
+    },
+  })
+}
+
+/** "Add aliases": the vault alias pass, run once over the facts without aliases
+ *  (`agents-can-search-and-navigate-the-vault` FR-9). Refused with 409 `{code, reason}` while the job
+ *  is off, has no runner, or is running already. */
+export function useAddAliases() {
+  const queryClient = useQueryClient()
+  const projectId = useConfigStore((state) => state.selectedProjectId)
+  return useMutation({
+    mutationFn: () => postJson<unknown>(`/api/v1/projects/${projectId}/manager/jobs/vault-alias-pass/run`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'manager', 'runs'] })
     },

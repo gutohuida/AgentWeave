@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useProjectConversations } from '@/api/agentChat'
 import { readableApiError } from '@/api/client'
-import { isNoManager, managerRefusal, useLabelPastSendBacks, useManagerJobs, useManagerRun, useManagerRunLog, useUpdateManagerJob } from '@/api/manager'
+import { isNoManager, managerRefusal, useAddAliases, useLabelPastSendBacks, useManagerJobs, useManagerRun, useManagerRunLog, useUpdateManagerJob } from '@/api/manager'
 import { useModelCatalog } from '@/api/modelCatalog'
 import { useRunners } from '@/api/runners'
 import { useVaultMap } from '@/api/vault'
@@ -67,6 +67,7 @@ export function ManagerSection({
   const { data: catalog, error: catalogError } = useModelCatalog()
   const update = useUpdateManagerJob()
   const labelPast = useLabelPastSendBacks()
+  const addAliases = useAddAliases()
   const { data: vaultEntries, error: vaultError } = useVaultMap()
   const { data: conversations } = useProjectConversations(projectId ?? null)
   const entryNames = new Map((vaultEntries ?? []).map((entry) => [entry.id, entry.name]))
@@ -148,6 +149,14 @@ export function ManagerSection({
           started: labelPast.isSuccess,
           refusal: labelPast.error ? managerRefusal(labelPast.error, 'Past send-backs could not be labelled.') : null,
           onPress: () => labelPast.mutate(),
+        },
+        'vault-alias-pass': {
+          description: 'Gives every fact without aliases one to five words to be searched by, and changes nothing else. Facts that have aliases are skipped, so pressing it again sends only those still without.',
+          startedNote: 'Adding aliases. Its report — how many got aliases, were skipped and failed, and what it cost — appears in the run log below when it ends.',
+          pending: addAliases.isPending,
+          started: addAliases.isSuccess,
+          refusal: addAliases.error ? managerRefusal(addAliases.error, 'Aliases could not be added.') : null,
+          onPress: () => addAliases.mutate(),
         },
       }}
       now={new Date()}

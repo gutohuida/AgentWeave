@@ -181,7 +181,7 @@ export function ManagerSettings({
                   />
                 }
               />
-              {job.firing_choice && job.mode ? (
+              {job.firing_choice?.automatic && job.mode ? (
                 <SettingsRow
                   label="Fires"
                   inactive={!job.enabled}
