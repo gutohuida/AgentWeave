@@ -34,14 +34,14 @@ async def test_fact_uses_one_fact(app, auth_headers, run_headers, tmp_path) -> N
 
     cited = await ask(x)
     assert cited.status_code == 200, cited.text
-    uses = cited.json()["uses"]
+    uses = cited.json()["requirements"]
     assert len(uses) == 1
     assert uses[0]["document"] == PATH
     assert uses[0]["identifier"].startswith("FR-")
     assert uses[0]["statement"] == "Refunds are logged."
 
     uncited = await ask(y)
-    assert uncited.status_code == 200 and uncited.json()["uses"] == []
+    assert uncited.status_code == 200 and uncited.json()["requirements"] == []
 
     assert (await ask("fct-nope")).status_code == 404
     assert (await ask(january)).status_code == 404  # a source is not a fact

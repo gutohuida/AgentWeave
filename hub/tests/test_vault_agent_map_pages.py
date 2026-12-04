@@ -46,7 +46,7 @@ async def test_map_pages_cover_once(app, auth_headers, tmp_path) -> None:
     assert whole.status_code == 200, whole.text
     everything = [e["id"] for e in whole.json()["entries"]]
     assert len(everything) == 120
-    assert "cursor" not in whole.json()
+    assert "next_cursor" not in whole.json()
 
     seen, sizes, cursor = [], [], None
     while True:
@@ -57,7 +57,7 @@ async def test_map_pages_cover_once(app, auth_headers, tmp_path) -> None:
         assert body["total"] == 120
         sizes.append(len(body["entries"]))
         seen += [e["id"] for e in body["entries"]]
-        cursor = body["cursor"]
+        cursor = body["next_cursor"]
         if cursor is None:
             break
     assert sizes == [50, 50, 20]
@@ -121,11 +121,11 @@ async def test_a_read_between_pages_moves_nothing(app, auth_headers, tmp_path) -
     late = operator[110]["id"]
     read = await app.get(f"{AGENT_ACTIONS}/vault/entries/{late}", headers=headers)
     assert read.status_code == 200, read.text
-    cursor = first["cursor"]
+    cursor = first["next_cursor"]
     while cursor:
         page = (
             await app.get(f"{AGENT_ACTIONS}/vault/map", params={"cursor": cursor}, headers=headers)
         ).json()
         seen += [e["id"] for e in page["entries"]]
-        cursor = page["cursor"]
+        cursor = page["next_cursor"]
     assert len(seen) == 120 and set(seen) == set(ids)

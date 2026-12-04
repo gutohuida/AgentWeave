@@ -969,7 +969,7 @@ def vault_map(
     facts that cite it), sources newest first and each source's facts newest first; the order does
     not change as entries are read, so paging stays stable. Each entry
     has its `id`, `type`, `name`, `fetches`, `lesson` and `opening` lines. `total` is how many
-    entries there are under the filters, and `cursor` is what to pass back as `cursor` for the next
+    entries there are under the filters, and `next_cursor` is what to pass back as `cursor` for the next
     page (null on the last). Filters: `kind` (`source` or `fact`), `type`, `since` (YYYY-MM-DD) and
     `source` (a `src-` id). Read one entry in full with `vault_read`. To find what answers a
     question, use `vault_search` first: the map is for browsing. An entry with `available: false`
@@ -987,7 +987,7 @@ def vault_fact_uses(fact_id: str) -> Dict[str, Any]:
     """The requirements that cite one vault fact (`fct-…`).
 
     Each use is the requirement's spec `document` path, its `identifier` and its `statement`. A
-    fact no requirement cites answers an empty `uses` list; an unknown fact is not found.
+    fact no requirement cites answers an empty `requirements` list; an unknown fact is not found.
     """
     return _hub_request("GET", f"/vault/facts/{fact_id}/uses")
 

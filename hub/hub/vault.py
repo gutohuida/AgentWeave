@@ -819,7 +819,7 @@ def page_map(
     source: Optional[str] = None,
 ) -> Dict[str, Any]:
     """One page of *entries* (the map in the order it is shown) for an agent: at most `MAP_PAGE`
-    of those passing the filters, `total` under them, and `cursor` for the next page (null on the
+    of those passing the filters, `total` under them, and `next_cursor` for the next page (null on the
     last). A cursor is the offset the page starts at; reading every page in turn returns each entry
     once. Raises VaultError (400) for a filter or cursor that is not one."""
     _check_filters(kind, type, since, source)
@@ -851,7 +851,7 @@ def page_map(
     return {
         "entries": kept[start:end],
         "total": len(kept),
-        "cursor": str(end) if end < len(kept) else None,
+        "next_cursor": str(end) if end < len(kept) else None,
     }
 
 

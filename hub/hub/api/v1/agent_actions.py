@@ -638,7 +638,7 @@ async def read_vault_map(
 ):
     """A page of the project's knowledge vault map, in a fixed order (sources newest first, each
     followed by the facts citing it, newest first; reads never change it): at most 50
-    entries, `total` under the filters, and `cursor` for the next page (null on the last; a call with no arguments answers the first page). 400 for a filter or cursor that
+    entries, `total` under the filters, and `next_cursor` for the next page (null on the last; a call with no arguments answers the first page). 400 for a filter or cursor that
     is not one (`agents-can-search-and-navigate-the-vault` FR-5).
 
     Read-only. The one vault route here that writes is `POST /vault/reports`, and it writes only a
@@ -673,7 +673,7 @@ async def read_vault_fact_uses(
     actor: AgentActor = Depends(get_agent_actor),
     session: AsyncSession = Depends(get_session),
 ):
-    """The requirements citing one fact: `{fact, uses: [{document, identifier, statement}]}`,
+    """The requirements citing one fact: `{fact, requirements: [{document, identifier, statement}]}`,
     empty for a fact no requirement cites; 404 for an unknown fact
     (`agents-can-search-and-navigate-the-vault` FR-6). Read-only."""
     from ... import vault, vault_spec_check
@@ -697,7 +697,7 @@ async def read_vault_fact_uses(
     citations = next((u["citations"] for u in found if u["fact"] == fact_id), [])
     return {
         "fact": fact_id,
-        "uses": [
+        "requirements": [
             {"document": c["document"], "identifier": c["requirement"], "statement": c["statement"]}
             for c in citations
         ],
