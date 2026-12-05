@@ -539,6 +539,21 @@ async def test_the_pointer_stays_one_line_however_large_the_vault(
     assert "src-" not in per_turn
 
 
+def test_turn_index_names_search_first_whatever_the_size() -> None:
+    # agents-can-search-and-navigate-the-vault FR-11 (turn-line): search to find an entry, the map
+    # as a paged browse, no entry named, one line that differs only in the count.
+    small = vault.render_turn_index([{"id": f"src-{i:012x}"} for i in range(3)])
+    large = vault.render_turn_index([{"id": f"fct-{i:012x}"} for i in range(3000)])
+    for lines in (small, large):
+        assert len(lines) == 2 and lines[0] == "### Knowledge vault"
+        line = lines[1]
+        assert "`vault_search(query)` finds the entries" in line
+        assert "`vault_map()` browses them a page at a time" in line
+        assert line.index("vault_search") < line.index("vault_map")
+        assert "src-" not in line and "fct-" not in line
+    assert small[1].replace("with 3 entries", "with 3000 entries") == large[1]
+
+
 def test_one_entry_is_named_in_the_singular() -> None:
     lines = vault.render_turn_index([{"id": "src-0123456789ab"}])
     assert "with 1 entry (" in lines[1]

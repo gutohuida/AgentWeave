@@ -628,19 +628,123 @@ async def get_readable_checkpoint(
 
 @router.get("/vault/map")
 async def read_vault_map(
+    cursor: Optional[str] = None,
+    kind: Optional[str] = None,
+    type: Optional[str] = None,  # noqa: A002 -- the filter's own name
+    since: Optional[str] = None,
+    source: Optional[str] = None,
     actor: AgentActor = Depends(get_agent_actor),
     session: AsyncSession = Depends(get_session),
 ):
-    """The project's knowledge vault map, as the operator's `GET /vault/map` answers it.
+    """A page of the project's knowledge vault map, in a fixed order (sources newest first, each
+    followed by the facts citing it, newest first; reads never change it): at most 50
+    entries, `total` under the filters, and `next_cursor` for the next page (null on the last; a call with no arguments answers the first page). 400 for a filter or cursor that
+    is not one (`agents-can-search-and-navigate-the-vault` FR-5).
 
     Read-only. The one vault route here that writes is `POST /vault/reports`, and it writes only a
     report: what an agent says is wrong, for the manager to look into
     (`a-working-agent-tells-the-manager-an-entry-is-wrong`). Knowledge itself is written by the
     operator and the manager.
     """
+    from ... import vault, vault_access
     from . import vault as vault_routes
 
-    return await vault_routes.read_map(session, actor.project_id)
+    root, private = await vault_routes.roots(session, actor.project_id)
+    # Paged in the map's own order, which no read changes; only the page is given its counts, so
+    # a vault_read between two pages cannot move an entry across a cursor.
+    whole = await asyncio.to_thread(vault.build_map, root, private)
+    try:
+        page = vault.page_map(
+            whole, cursor=cursor, kind=kind, type=type, since=since, source=source
+        )
+    except vault.VaultError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    counts = await vault_access.counts_for(session, actor.project_id)
+    readers = await vault_access.readers_for(session, actor.project_id)
+    page["entries"] = [
+        vault_access.annotate(e, counts.get(e["id"]), readers.get(e["id"])) for e in page["entries"]
+    ]
+    return page
+
+
+@router.get("/vault/facts/{fact_id}/uses")
+async def read_vault_fact_uses(
+    fact_id: str,
+    actor: AgentActor = Depends(get_agent_actor),
+    session: AsyncSession = Depends(get_session),
+):
+    """The requirements citing one fact: `{fact, requirements: [{document, identifier, statement}]}`,
+    empty for a fact no requirement cites; 404 for an unknown fact
+    (`agents-can-search-and-navigate-the-vault` FR-6). Read-only."""
+    from ... import vault, vault_spec_check
+    from . import vault as vault_routes
+
+    root, private = await vault_routes.roots(session, actor.project_id)
+    entry = await asyncio.to_thread(vault.read_entry, root, private, fact_id, 0)
+    if entry is None or entry.get("kind") != "fact":
+        raise HTTPException(status_code=404, detail=f"No fact '{fact_id}'")
+    workspace = await vault_routes.project_workspace.resolve_project_workspace(
+        session, actor.project_id
+    )
+    listed = [
+        (d.path, d.title or "")
+        for d in await vault_routes.spec_lifecycle.list_documents(session, actor.project_id)
+    ]
+    documents, _unreadable = await asyncio.to_thread(
+        vault_spec_check.read_documents, workspace, sorted(listed)
+    )
+    found = vault_spec_check.fact_uses(documents, {}, lambda: set())
+    citations = next((u["citations"] for u in found if u["fact"] == fact_id), [])
+    return {
+        "fact": fact_id,
+        "requirements": [
+            {"document": c["document"], "identifier": c["requirement"], "statement": c["statement"]}
+            for c in citations
+        ],
+    }
+
+
+@router.get("/vault/search-entries")
+async def search_vault_entries(
+    query: str = Query(...),
+    kind: Optional[str] = None,
+    type: Optional[str] = None,  # noqa: A002 -- the filter's own name
+    since: Optional[str] = None,
+    source: Optional[str] = None,
+    actor: AgentActor = Depends(get_agent_actor),
+    session: AsyncSession = Depends(get_session),
+):
+    """At most five vault entries, sources and facts alike, matching `query`, best first, each
+    with why it matched (`agents-can-search-and-navigate-the-vault` FR-1 to FR-4): `{hits, total}`,
+    and `unfiltered_total` when the filters left nothing. Archived entries and text held on
+    another machine are never answered. 400 for a query under two characters, or a filter that is
+    not one. Each answered search is logged with its run and the ids it showed (FR-10); a 400 is
+    not. No model is asked anything."""
+    from ... import vault, vault_access
+    from . import vault as vault_routes
+
+    root, private = await vault_routes.roots(session, actor.project_id)
+    filters = {"kind": kind, "type": type, "since": since, "source": source}
+    try:
+        answer = await asyncio.to_thread(vault.search_entries, root, private, query, **filters)
+    except vault.VaultError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    # Logged for the use funnel (FR-10) in its own transaction, after the answer exists: a log
+    # that cannot be written is reported, and never fails the search.
+    try:
+        async with async_session_factory() as own:
+            await vault_access.record_search(
+                own,
+                actor.project_id,
+                actor.agent,
+                actor.run_id,
+                query,
+                filters,
+                [hit["id"] for hit in answer["hits"]],
+            )
+    except Exception:
+        logger.warning("could not log a vault search in %s", actor.project_id, exc_info=True)
+    return answer
 
 
 @router.get("/vault/entries/{entry_id}")
@@ -654,7 +758,8 @@ async def read_vault_entry(
 
     The first page of an entry that exists counts as one read by an agent
     (`the-vault-map-is-shaped-by-what-agents-ask-for`), recorded against the credential's agent
-    (`the-vault-names-who-read-an-entry`); a later page, and a 404, do not.
+    (`the-vault-names-who-read-an-entry`) and logged with its run, for the use funnel
+    (`agents-can-search-and-navigate-the-vault` FR-10); a later page, and a 404, do not.
     """
     from ... import vault_access
     from . import vault as vault_routes
@@ -665,6 +770,9 @@ async def read_vault_entry(
             async with async_session_factory() as own:
                 count = await vault_access.record_fetch(
                     own, actor.project_id, entry_id, actor.agent
+                )
+                await vault_access.record_read(
+                    own, actor.project_id, entry_id, actor.agent, actor.run_id
                 )
                 readers = await vault_access.readers_for(own, actor.project_id)
             entry = vault_access.annotate(entry, count, readers.get(entry_id))

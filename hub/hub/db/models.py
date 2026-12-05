@@ -1712,6 +1712,59 @@ class VaultReader(Base):
     )
 
 
+class VaultSearch(Base):
+    """One agent's `vault_search`, as it was answered (migration 0206).
+
+    `agents-can-search-and-navigate-the-vault` FR-10. The agent and run come from the run's
+    credential; `shown_ids` are the ids of the hits the agent was shown, in hit order. Written in
+    its own transaction after the search is answered, so a failed write never fails the search.
+    Whether a shown entry was then read is a query over `vault_reads` (same run, later `at`), not
+    stored here.
+    """
+
+    __tablename__ = "vault_searches"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), nullable=False)
+    # The agent that searched, from the run's credential.
+    agent: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The run that searched, from its credential: what a read after this search is matched on.
+    run_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The query as the agent wrote it.
+    query: Mapped[str] = mapped_column(Text, nullable=False)
+    # The filters given, `{kind, type, since, source}` with only those named; `{}` for none.
+    filters: Mapped[Dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    # The ids of the hits shown, in hit order (at most five); `[]` when nothing matched.
+    shown_ids: Mapped[List[str]] = mapped_column(JSON, nullable=False, default=list)
+    # When the search was answered.
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+    __table_args__ = (Index("ix_vault_searches_project_run", "project_id", "run_id"),)
+
+
+class VaultRead(Base):
+    """One agent's `vault_read` of an entry's first page, by run (migration 0206).
+
+    `agents-can-search-and-navigate-the-vault` FR-10: what a search's shown ids are matched against
+    to tell a read that followed a search in the same run. Written beside `VaultFetch` and
+    `VaultReader` by the same read; reads before this table existed have no row.
+    """
+
+    __tablename__ = "vault_reads"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), nullable=False)
+    # The entry read (`src-` or `fct-`).
+    entry_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The agent and run that read it, from the run's credential.
+    agent: Mapped[str] = mapped_column(String(64), nullable=False)
+    run_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # When it was read.
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+    __table_args__ = (Index("ix_vault_reads_project_run", "project_id", "run_id"),)
+
+
 class VaultSettings(Base):
     """Where a project's knowledge vault puts what it is given (migration 0124).
 
@@ -3204,6 +3257,10 @@ class SpecRequirement(Base):
     digest_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     # Where it sits in the rendered document, as a fragment reference.
     anchor: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    # The vault fact ids the requirement cites in its `facts`, as a JSON list (migration 0206,
+    # `agents-can-search-and-navigate-the-vault` FR-10); `[]` when it cites none. NULL on a row not
+    # reindexed since the column was added: its citations are unknown, not none.
+    facts: Mapped[Optional[List[str]]] = mapped_column(JSON, nullable=True)
     # When the index last agreed with the file.
     observed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)

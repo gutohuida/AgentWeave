@@ -88,7 +88,9 @@ from hub.db.models import (
     TurnUsage,
     UnlistedTestFailure,
     VaultFetch,
+    VaultRead,
     VaultReader,
+    VaultSearch,
     VaultSettings,
     WorkerInvocation,
     WorkspaceFingerprint,
@@ -151,6 +153,8 @@ PROJECT_SCOPED_TABLE_NAMES = [
     "vault_settings",
     "vault_fetches",
     "vault_readers",
+    "vault_searches",
+    "vault_reads",
     "trace_spans",
     "trace_settings",
     "event_logs",
@@ -399,6 +403,26 @@ async def _seed_full_project(session, project_id: str, tag: str) -> None:
     )
     session.add(
         VaultReader(project_id=project_id, entry_id=f"entry-{tag}", agent=f"agent-{tag}", count=2)
+    )
+    session.add(
+        VaultSearch(
+            id=f"vsr-{tag}",
+            project_id=project_id,
+            agent=f"agent-{tag}",
+            run_id=f"run-{tag}",
+            query="landing",
+            filters={},
+            shown_ids=[f"entry-{tag}"],
+        )
+    )
+    session.add(
+        VaultRead(
+            id=f"vrd-{tag}",
+            project_id=project_id,
+            entry_id=f"entry-{tag}",
+            agent=f"agent-{tag}",
+            run_id=f"run-{tag}",
+        )
     )
     session.add(AgentHeartbeat(id=f"heartbeat-{tag}", project_id=project_id, agent=f"agent-{tag}"))
     session.add(

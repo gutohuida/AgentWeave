@@ -101,6 +101,10 @@ _SQLITE_FUNCTION = 31
 _SQLITE_RECURSIVE = 33
 _ALLOWED_ACTIONS = frozenset({_SQLITE_SELECT, _SQLITE_RECURSIVE})
 
+#: SQLite's table-valued JSON functions, read as a table named so in `main` (a JSON list column,
+#: `vault_searches.shown_ids` for one, is expanded with them).
+_JSON_TABLE_FUNCTIONS = frozenset({"json_each", "json_tree"})
+
 #: How many SQLite VM instructions run between two looks at the clock.
 _PROGRESS_STEPS = 10_000
 
@@ -607,6 +611,11 @@ def _run_sync(
                 # schema. The anti-join's rowid-only lookup (no column) carries no view as its
                 # source, so it is admitted on a table a view covers.
                 if db in sources and (source in views or (not arg2 and arg1 in views)):
+                    return sqlite3.SQLITE_OK
+                # `json_each` and `json_tree` are SQLite's own table-valued functions over their
+                # argument, which a view already scoped: no storage, and the per-query `main` is
+                # an empty in-memory database no query can write to.
+                if db == "main" and arg1 in _JSON_TABLE_FUNCTIONS:
                     return sqlite3.SQLITE_OK
                 table = arg1 or "?"
                 why = NOT_QUERYABLE_TABLES.get(

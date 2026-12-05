@@ -191,6 +191,8 @@ async def test_every_row_is_the_projects_own_whatever_the_query_says(seeded):
         "with tasks as (select * from main.tasks) select * from tasks",
         "select * from deleted_projects",
         "select * from alembic_version",
+        "select j.value from json_each((select json_group_array(id) from main.tasks)) j",
+        "select j.value from tasks t, json_each(t.id) j, main.tasks m",
     ],
 )
 async def test_nothing_reaches_around_the_views(seeded, sql):
@@ -299,6 +301,24 @@ async def test_a_recursive_cte_is_a_read(seeded):
         "select sum(x) from c",
     )
     assert result["rows"] == [[15]]
+
+
+async def test_json_each_expands_a_list_and_stays_in_the_project(seeded):
+    """A JSON list column (`vault_searches.shown_ids`) is counted per element with `json_each`
+    (`agents-can-search-and-navigate-the-vault` FR-10); it reads only what a view gave it."""
+    result = await run_query(
+        A,
+        "select count(*) from (select json_group_array(id) as ids from tasks) t, "
+        "json_each(t.ids) j",
+    )
+    every = await run_query(A, "select count(*) from tasks")
+    assert result["rows"] == every["rows"]
+    leaked = await run_query(
+        A,
+        "select j.value from (select json_group_array(id) as ids from tasks) t, json_each(t.ids) j",
+    )
+    own = await run_query(A, "select id from tasks")
+    assert sorted(leaked["rows"]) == sorted(own["rows"])
 
 
 # ------------------------------------------------------------------------------------- FR-5

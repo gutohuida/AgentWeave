@@ -232,7 +232,7 @@ export default function SettingsProposals({ go }: ScreenProps) {
             </Button>
           </div>
           <div>
-            <Caption>In the conversation, under the message of the turn that proposed it</Caption>
+            <Caption>In the thread, under the message of the turn that proposed it</Caption>
             <ConversationSlice />
           </div>
           <div>
