@@ -108,6 +108,9 @@ const SSE_EVENT_TYPES = [
   'project_opened',
   'project_relocated',
   'project_settings_updated',
+  // A settings proposal made, or applied or discarded (spec agents-propose-settings-changes-..., D6).
+  'settings_proposal_created',
+  'settings_proposal_decided',
   'agent_archived',
   'agent_unarchived',
   // A manager run started or ended (`manager.manager_run`, and the mender's runs), and failures
@@ -941,7 +944,23 @@ function applyInvalidation(queryClient: QueryClient, event: SSEEvent): void {
           // The stored settings, which the Overview's Collaboration block reads: a change made from
           // any other surface would otherwise leave it showing the old value until a reload.
           inv({ queryKey: ['project', pid, 'settings'] })
+          // A proposal's rows show each setting's current value, read when the list is (FR-6, FR-7).
+          inv({ queryKey: ['project', pid, 'settings-proposals'] })
           break
+        case 'settings_proposal_created':
+        case 'settings_proposal_decided': {
+          // The conversation's card, Overview's list and the top bar's badge all read this (D6).
+          inv({ queryKey: ['project', pid, 'settings-proposals'] })
+          // A new one takes its place in its conversation's timeline (D5).
+          const conversationId = (event.data as { conversation_id?: string | null } | null)?.conversation_id
+          if (event.type === 'settings_proposal_created' && conversationId) {
+            inv({
+              predicate: (q) =>
+                q.queryKey[0] === 'project' && q.queryKey[1] === pid && q.queryKey[4] === 'chat' && q.queryKey[5] === conversationId,
+            })
+          }
+          break
+        }
       }
   // An event naming a conversation moves the conversation lists (the rail's, and that agent's).
   // A streamed line or reading moves nothing a conversation list shows beyond what is applied in

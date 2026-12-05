@@ -37,6 +37,8 @@ const THREAD_EVENTS = new Set([
   'job_fired',
   'chapters_updated',
   'agent_output',
+  'settings_proposal_created',
+  'settings_proposal_decided',
 ])
 /** Bursts of events (a run streams many) become one refresh. Well inside the five seconds. */
 const REFRESH_AFTER_MS = 400

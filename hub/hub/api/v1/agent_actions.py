@@ -2097,6 +2097,70 @@ async def read_model_record(
     return await model_record(session, actor.project_id)
 
 
+class SettingsProposalEntryIn(RequestModel):
+    """One setting a proposal names. Typed loosely on purpose: `settings_proposals.create` judges
+    each entry and refuses naming it, which a request-validation 422 could not do."""
+
+    setting: Any = None
+    value: Any = None
+    purpose: Any = None
+
+
+class SettingsProposalCreate(RequestModel):
+    summary: str = Field(default="", max_length=2000)
+    entries: List[SettingsProposalEntryIn] = Field(default_factory=list)
+
+
+@router.post("/settings-proposals", status_code=status.HTTP_201_CREATED)
+async def propose_settings_change(
+    body: SettingsProposalCreate,
+    actor: AgentActor = Depends(get_agent_actor),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Ask the operator to change settings, as a proposal (`agents-propose-settings-changes-the-
+    operator-edits-and-applies`, FR-1, D4). Changes nothing: only the operator's Apply does (FR-3). The
+    proposal is recorded with this run's agent, run and conversation, never with the body's."""
+    from ... import settings_proposals
+
+    try:
+        proposal = await settings_proposals.create(
+            session,
+            actor.project_id,
+            source="agent",
+            entries=[entry.model_dump() for entry in body.entries],
+            summary=body.summary,
+            from_agent=actor.agent,
+            run_id=actor.run_id,
+            conversation_id=await conversation_id_for_run(session, actor.run_id),
+        )
+    except settings_proposals.ProposalRefusedError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=422, detail=exc.detail()) from exc
+    presented = await settings_proposals.present(session, proposal)
+    return {
+        "id": proposal.id,
+        "status": proposal.status,
+        "entries": [
+            {"setting": entry["setting"], "label": entry["label"], "group": entry["group"]}
+            for entry in presented["entries"]
+        ],
+    }
+
+
+@router.get("/settings")
+async def read_settings(
+    prefix: str = Query("", max_length=512),
+    actor: AgentActor = Depends(get_agent_actor),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """The current value of every setting a proposal may name whose address starts with
+    *prefix* (FR-13). Credentials are never read, and every value is redacted (D7)."""
+    from ... import settings_registry
+
+    reader = settings_registry.Reader(session, actor.project_id)
+    return {"settings": await reader.read_settings(prefix)}
+
+
 @router.get("/spec/evidence")
 async def list_evidence_for_agent(
     identifier: Optional[str] = Query(None),

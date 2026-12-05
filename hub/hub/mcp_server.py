@@ -6371,6 +6371,51 @@ def read_model_record() -> Dict[str, Any]:
 
 
 @_tool()
+def propose_settings_change(entries: List[Dict[str, Any]], summary: str = "") -> Dict[str, Any]:
+    """Ask the operator to change this project's settings, as one object they edit and apply.
+
+    You cannot change a setting yourself; this puts the change in front of the operator as one
+    object in this thread and on the Overview screen, and nothing changes until they apply
+    it. They may edit any value or remove any setting first; they cannot add one, so name every
+    setting the change needs.
+
+    `entries` is a list of `{"setting", "value", "purpose"}`. `setting` is a dotted address:
+    `project.<field>` (`project.main_branch`, `project.allow_agent_jobs`; `project.checks` is
+    the whole list), `project.checks.<check name>.<field>` (`project.checks.ui-lint.timeout_seconds`),
+    `agent.<name>.<field>` or `agent.<name>.config.<key>`, `runner.<runner id>.<field>`,
+    `charter.<charter id>.<field>`, `job.<job id>.<field>`, `manager_job.<key>.<field>`.
+    `read_settings` lists every address with its current value. `value` is what the setting
+    should become, as its settings route takes it. `purpose` says why, and is required.
+    `summary` is one line for the whole change.
+
+    Answers `{"id", "status": "open", "entries": [{"setting", "label", "group"}]}`. Refused
+    `422`, naming the entry by index and its `setting`, with `code` `unknown_setting`,
+    `credential_setting` (a credential such as a profile's env_vars is never named),
+    `credential_value` (a value carrying a secret), `purpose_missing`, `overlapping_settings` or
+    `no_entries`; a refused proposal records nothing. You are not told the outcome: read the
+    settings later to see whether it was applied.
+    """
+    return _hub_request(
+        "POST",
+        "/settings-proposals",
+        {"entries": list(entries or []), "summary": summary},
+    )
+
+
+@_tool()
+def read_settings(prefix: str = "") -> Dict[str, Any]:
+    """Read the current value of this project's settings, each by the address a change names.
+
+    Answers `{"settings": [{"setting", "label", "group", "value"}]}` for every setting whose
+    address starts with `prefix` (`project.checks.ui-lint.`, `agent.Developer.`); an empty prefix
+    lists them all. Credentials are never listed, and any value that looks like a secret comes
+    back as `<redacted>`. Use it to name a setting for `propose_settings_change`, and afterwards to
+    see whether the operator applied it.
+    """
+    return _hub_request("GET", "/settings", params={"prefix": prefix})
+
+
+@_tool()
 def read_shells() -> Dict[str, Any]:
     """Read the operator's shells in this thread's Terminal tab: what they show now.
 

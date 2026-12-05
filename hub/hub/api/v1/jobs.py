@@ -1192,14 +1192,37 @@ async def update_job(
     agent_identity: Optional[str] = Header(default=None, alias="X-AgentWeave-Agent"),
     run_identity: Optional[str] = Header(default=None, alias="X-AgentWeave-Run"),
 ):
-    """Update job fields (enabled, name, message, cron, session_mode)."""
+    """Update job fields (enabled, name, message, cron, session_mode).
+
+    Validated, written, committed, then followed up, each step its own function so a settings
+    proposal's Apply runs the same ones (`agents-propose-settings-changes-the-operator-edits-and-
+    applies`, D3)."""
     project_id, _ = project
     await _require_agent_job_allowance(session, project_id, agent_identity, run_identity)
     job = await session.get(AIJob, job_id)
     if job is None or job.project_id != project_id:
         raise HTTPException(status_code=404, detail="Job not found")
-    loop_ended = False
+    await validate_job_update(session, project_id, job, body)
+    update_scheduler = await write_job_update(
+        session, project_id, job, body, agent_identity, run_identity
+    )
+    await session.commit()
+    await session.refresh(job)
+    await after_job_update_commit(session, job, update_scheduler)
 
+    loop_summaries = await _batch_loop_summaries(session, [job_id])
+    job.loop = loop_summaries.get(job_id)
+    return job
+
+
+async def validate_job_update(
+    session: AsyncSession, project_id: str, job: AIJob, body: JobUpdate
+) -> None:
+    """The refusals judged before anything is staged: an archived or ended job switched on, a
+    missing agent, `work_needs_evidence`. The rest (a loop field on a plain job, a cron expression,
+    resume on a loop) are judged as `write_job_update` stages them, against the loop state the
+    earlier fields leave; nothing is committed before either."""
+    job_id = job.id
     # F222: archiving is the one way to retire a job, and it hides the job (and its loop) from the
     # default listings. Re-enabling one used to be accepted, which registered it with the scheduler
     # while it stayed hidden: an archived loop claimed a task and spent a turn on it, the exact
@@ -1271,6 +1294,20 @@ async def update_job(
             ),
         )
 
+
+async def write_job_update(
+    session: AsyncSession,
+    project_id: str,
+    job: AIJob,
+    body: JobUpdate,
+    agent_identity: Optional[str],
+    run_identity: Optional[str],
+) -> bool:
+    """Stage *body* onto *job* and its loop, with its event rows and deferred frames, without
+    committing. A refusal raises `HTTPException` with nothing committed. Answers whether the
+    scheduler must be told after the commit."""
+    job_id = job.id
+    loop_ended = False
     # `a-flow-is-configured-from-its-own-tab` D2. The default agent is operator-only: this body is
     # also the agent plane's `PATCH /agent-actions/jobs/{id}`, and a run that could re-point a loop
     # at itself would, under `control="creator"`, decide what enters its queue. Checked before
@@ -1525,18 +1562,19 @@ async def update_job(
     if loop_stopped_event is not None:
         defer_broadcast(session, project_id, "loop_stopped", loop_stopped_event)
     defer_broadcast(session, project_id, "job_updated", {"id": job_id, "enabled": job.enabled})
+    return update_scheduler
 
-    await session.commit()
-    await session.refresh(job)
+
+async def after_job_update_commit(
+    session: AsyncSession, job: AIJob, update_scheduler: bool
+) -> None:
+    """Hand the committed job to the scheduler, where its schedule or switch changed."""
+    job_id = job.id
 
     # Update scheduler. `update_job` is remove-then-add, so handing it the job it should now be
     # running under is the same statement as registering one for the first time.
     if update_scheduler:
         await _hand_job_to_scheduler(session, job_id, job if job.enabled else None)
-
-    loop_summaries = await _batch_loop_summaries(session, [job_id])
-    job.loop = loop_summaries.get(job_id)
-    return job
 
 
 @router.delete("/{job_id}")

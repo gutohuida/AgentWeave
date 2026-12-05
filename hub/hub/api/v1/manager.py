@@ -4,7 +4,7 @@
 recent firings. The jobs are `hub/hub/manager.py`'s registry; a job's row holds only the choice.
 """
 
-from typing import List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
@@ -53,7 +53,26 @@ async def update_manager_job(
     project: Tuple[str, str] = Depends(get_project),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
+    """Change one manager job: validated, written, then committed, each step its own function so a
+    settings proposal's Apply runs the same ones
+    (`agents-propose-settings-changes-the-operator-edits-and-applies`, D3). The job has no
+    follow-up after its commit."""
     project_id = project[0]
+    fields = await validate_manager_job_update(session, project_id, key, body)
+    try:
+        await write_manager_job_update(session, project_id, key, fields)
+    except HTTPException:
+        await session.rollback()
+        raise
+    await session.commit()
+    return await manager.get_job(session, project_id, key)
+
+
+async def validate_manager_job_update(
+    session: AsyncSession, project_id: str, key: str, body: JobUpdate
+) -> Dict[str, Any]:
+    """Judge a change to the job *key*: raises `HTTPException` with the Manager screen's refusal,
+    having written nothing; answers the fields `write_manager_job_update` stores."""
     if manager.job_spec(key) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No job '{key}'")
     # Omitted means unchanged and null means cleared, as on the settings route.
@@ -100,18 +119,22 @@ async def update_manager_job(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=undeclared_model_reason(runner.cli, model),
                 )
+    return fields
+
+
+async def write_manager_job_update(
+    session: AsyncSession, project_id: str, key: str, fields: Dict[str, Any]
+) -> None:
+    """Write a validated change, without committing. Turning the mender on can still be refused
+    here (409), because whether its agent can be made is known only by making it; the caller then
+    rolls the session back, so nothing of the change is kept."""
     row = await manager.set_job(session, project_id, key, **fields)
     if key == manager.MENDER and row.enabled:
         # The mender is an agent (`stalls.py`): turning it on makes or updates that agent, and a
         # project agent already named `mender` refuses it rather than being taken over.
-        from ... import stalls
-
         agent, refusal = await stalls.ensure_mender(session, project_id)
         if agent is None:
-            await session.rollback()
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
-    await session.commit()
-    return await manager.get_job(session, project_id, key)
 
 
 @router.post("/jobs/chapters/run", status_code=status.HTTP_202_ACCEPTED)
