@@ -64,6 +64,7 @@ from hub.db.models import (
     RunDivergence,
     Runner,
     SendBackFault,
+    SettingsProposal,
     SetupDismissal,
     SpecCriterionConfirmation,
     SpecDocument,
@@ -154,6 +155,7 @@ PROJECT_SCOPED_TABLE_NAMES = [
     "trace_spans",
     "trace_settings",
     "event_logs",
+    "settings_proposals",
     "conversations",
     "checkpoint_notes",
     "chapter_versions",
@@ -399,6 +401,16 @@ async def _seed_full_project(session, project_id: str, tag: str) -> None:
     )
     session.add(
         VaultReader(project_id=project_id, entry_id=f"entry-{tag}", agent=f"agent-{tag}", count=2)
+    )
+    session.add(
+        SettingsProposal(
+            id=f"sprop-{tag}",
+            project_id=project_id,
+            source="agent",
+            from_agent=f"agent-{tag}",
+            summary="raise the cap",
+            entries=[],
+        )
     )
     session.add(AgentHeartbeat(id=f"heartbeat-{tag}", project_id=project_id, agent=f"agent-{tag}"))
     session.add(

@@ -1989,7 +1989,7 @@ async def read_model_record(
     return await model_record(session, actor.project_id)
 
 
-class SettingsProposalEntryIn(BaseModel):
+class SettingsProposalEntryIn(RequestModel):
     """One setting a proposal names. Typed loosely on purpose: `settings_proposals.create` judges
     each entry and refuses naming it, which a request-validation 422 could not do."""
 
