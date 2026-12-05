@@ -70,6 +70,7 @@ BUILD_RETROSPECTIVE = "build-retrospective"
 PRE_MORTEM = "pre-mortem"
 OVERVIEW_NOTE = "overview-note"
 SEND_BACK_CLASSIFIER = "send-back-classifier"
+ALIAS_PASS = "vault-alias-pass"
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,8 @@ class FiringChoice:
 
     button: str
     where: str
-    automatic: str
+    # None: the job fires only on its button, never on its own, so it offers no choice.
+    automatic: Optional[str]
 
 
 @dataclass(frozen=True)
@@ -224,6 +226,20 @@ JOBS = (
             automatic="when a send-back's side is pending or contested",
         ),
     ),
+    JobSpec(
+        key=ALIAS_PASS,
+        title="Vault alias pass",
+        description=(
+            "Gives every fact on this machine that has no aliases one to five short words or "
+            "phrases an agent might search for it with, none already in its claim, so search "
+            "finds it by them. It changes nothing else in a fact, and leaves one it fails on as "
+            "it was. Runs only when you press Add aliases, never on its own; pressing it again "
+            "sends only the facts still without aliases. Needs a runner; a cheap model will do. "
+            "Off: facts keep only the aliases distillation gave them."
+        ),
+        trigger="button",
+        firing_choice=FiringChoice(button="Add aliases", where="the Manager page", automatic=None),
+    ),
     # The one entry that is an agent, not a one-shot spawn (`stalls.py`): its runner and model
     # become the `mender` agent's, and a stall briefs it through the ordinary queue.
     JobSpec(
@@ -244,6 +260,12 @@ JOBS = (
 
 _BY_KEY = {spec.key: spec for spec in JOBS}
 HAS_BUTTON = tuple(spec.key for spec in JOBS if spec.firing_choice is not None)
+#: The jobs with a button whose firing the operator chooses: automatic, or the button only.
+HAS_MODE = tuple(
+    spec.key
+    for spec in JOBS
+    if spec.firing_choice is not None and spec.firing_choice.automatic is not None
+)
 
 
 def job_spec(key: str) -> Optional[JobSpec]:
@@ -265,9 +287,16 @@ def _listed(spec: JobSpec, row: Optional[ManagerJob]) -> Dict[str, Any]:
         "runner_id": row.runner_id if row is not None else None,
         "model": row.model if row is not None else None,
         "automatic": bool(row.automatic) if row is not None else True,
-        "mode": "automatic" if row is None or row.automatic else "button",
+        "mode": _mode(spec, row),
         "firing_choice": asdict(spec.firing_choice) if spec.firing_choice is not None else None,
     }
+
+
+def _mode(spec: JobSpec, row: Optional[ManagerJob]) -> Optional[str]:
+    """Automatic or button only; None for a job that only ever fires on its button."""
+    if spec.firing_choice is not None and spec.firing_choice.automatic is None:
+        return None
+    return "automatic" if row is None or row.automatic else "button"
 
 
 async def _mender_default(

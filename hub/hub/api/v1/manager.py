@@ -18,6 +18,7 @@ from ... import (
     pre_mortem,
     send_back_classifier,
     stalls,
+    vault_aliases,
 )
 from ...auth import get_project
 from ...db.engine import get_session
@@ -80,12 +81,12 @@ async def validate_manager_job_update(
         fields.pop("enabled", None)
     mode = fields.pop("mode", None)
     if mode is not None:
-        if key not in manager.HAS_BUTTON:
+        if key not in manager.HAS_MODE:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="mode chooses between automatic firing and the button, and only the "
                 "chapters, build retrospective, pre-mortem, overview note and send-back classifier "
-                "jobs have a button",
+                "jobs have that choice",
             )
         fields["automatic"] = mode == "automatic"
     runner_id = fields.get("runner_id")
@@ -190,6 +191,26 @@ async def label_past_send_backs(
     try:
         await send_back_classifier.start_backfill(session, project[0])
     except send_back_classifier.CannotClassifyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": exc.code, "reason": exc.reason},
+        ) from exc
+    return {"started": True}
+
+
+@router.post("/jobs/vault-alias-pass/run", status_code=status.HTTP_202_ACCEPTED)
+async def add_aliases(
+    project: Tuple[str, str] = Depends(get_project),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """'Add aliases': the one-off alias pass (`agents-can-search-and-navigate-the-vault` FR-9).
+    Gives every fact without aliases its aliases and changes nothing else; one that has some is
+    skipped, so a second press sends only the facts still without. Refused (409 `{code, reason}`)
+    while the job is off (`disabled`), has no runner (`no_runner`) or is running already
+    (`already_running`); the pass runs after the answer and reports in its firing."""
+    try:
+        await vault_aliases.start(session, project[0])
+    except vault_aliases.CannotAliasError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": exc.code, "reason": exc.reason},

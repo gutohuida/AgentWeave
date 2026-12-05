@@ -110,7 +110,7 @@ class Requirement(_Part):
     )
     facts: Optional[List[str]] = Field(
         default=None,
-        description="The vault facts this requirement rests on, by id (fct- followed by 12 hex characters): cite only ids you read with vault_map or vault_read. Cite the fact rather than quoting it, so that when a newer source contradicts it, or it is corrected, this requirement carries a warning on its spec page. Leave it out when nothing in the vault backs the requirement.",
+        description="The vault facts this requirement rests on, by id (fct- followed by 12 hex characters): cite only ids you found with vault_search or read with vault_read. Cite the fact rather than quoting it, so that when a newer source contradicts it, or it is corrected, this requirement carries a warning on its spec page. Leave it out when nothing in the vault backs the requirement.",
     )
 
 
@@ -841,7 +841,7 @@ def validate_payload(raw: Any) -> SpecPayload:
             if wrong:
                 raise PayloadError(
                     "facts must list vault fact ids, fct- followed by 12 hex characters, read "
-                    f"with vault_map or vault_read; not {wrong[0]!r}",
+                    f"with vault_search or vault_read; not {wrong[0]!r}",
                     field=f"{where}.facts",
                 )
 

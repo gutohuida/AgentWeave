@@ -1,7 +1,7 @@
 """Agents propose settings changes the operator edits and applies -- the proposals table
 
-Revision ID: 0206
-Revises: 0205
+Revision ID: 0207
+Revises: 0206
 Create Date: 2026-12-04 22:00:00.000000
 
 `agents-propose-settings-changes-the-operator-edits-and-applies` (Tier 2), task
@@ -21,8 +21,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0206"
-down_revision = "0205"
+revision = "0207"
+down_revision = "0206"
 branch_labels = None
 depends_on = None
 

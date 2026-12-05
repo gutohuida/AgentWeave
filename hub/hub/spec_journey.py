@@ -647,8 +647,8 @@ _REQUIREMENTS = (
     "its modal (MUST, SHOULD, MAY), and a rationale where the reason is not obvious. Ground each in "
     "what the code does today. A slice is about a dozen requirements or fewer.\n"
     "- A requirement may list, in `facts`, the vault facts you used for it, by id (`fct-` and 12 "
-    "hex characters, read with `vault_map` or `vault_read`). A requirement nothing in the vault "
-    "backs lists none; that is fine and draws no warning."
+    "hex characters, found with `vault_search` or read with `vault_read`). A requirement nothing "
+    "in the vault backs lists none; that is fine and draws no warning."
 )
 
 _ACCEPTANCE = (
