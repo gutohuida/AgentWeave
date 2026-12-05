@@ -249,7 +249,11 @@ def see(page, proposal_id=None, seconds=30):
         return False
 
 
-def badge(page):
+def badge(page, seconds=30):
+    """The Overview tab's badge text, or None when the tab shows none. The top bar draws only once
+    the project list has loaded, which can come seconds after Overview's cards, so wait for the tab
+    itself first: reading before it exists would see no badge on a page that has one."""
+    page.locator('[data-testid="project-tab-overview"]').first.wait_for(state="visible", timeout=seconds * 1000)
     tab = page.locator('[data-testid="project-tab-overview"] .aw-topbar-tab-count')
     return tab.first.inner_text().strip() if tab.count() else None
 
@@ -372,7 +376,11 @@ def drive(hub, browser, args):
         who = "you" if decided_by in (None, "operator", "user") else decided_by
         for where, which in (("Overview", "overview"), ("the conversation", "conversation")):
             page = page_for(which)
-            page.reload(wait_until="domcontentloaded")
+            # The conversation is a record, so a reload must still draw the decided card. Overview
+            # lists open proposals and keeps one decided in front of the operator for the rest of
+            # that page's session (design D6), so it is read as it stands, without a reload.
+            if which == "conversation":
+                page.reload(wait_until="domcontentloaded")
             if not see(page, proposal_id(), seconds=wait_seconds()):
                 problems.append(f"{where}: no card")
                 continue
