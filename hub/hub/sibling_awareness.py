@@ -210,7 +210,7 @@ async def _repo_root(session: AsyncSession, project_id: str) -> Optional[Path]:
         root = (await project_workspace.resolve_project_workspace(session, project_id)).root
     except Exception:  # noqa: BLE001 -- no workspace, no comparison
         return None
-    return root if worktrees.is_git_repo(root) else None
+    return root if await asyncio.to_thread(worktrees.is_git_repo, root) else None
 
 
 async def landing_branch(session: AsyncSession, task: Task, repo_root: Path) -> Optional[str]:
@@ -227,7 +227,7 @@ async def landing_branch(session: AsyncSession, task: Task, repo_root: Path) -> 
     if project is not None and project.main_branch:
         candidates.append(project.main_branch)
     for name in candidates:
-        if worktrees._resolves(repo_root, name):
+        if await asyncio.to_thread(worktrees._resolves, repo_root, name):
             return name
     return None
 
@@ -255,7 +255,7 @@ async def _compare_with_running(
     """*task*'s branch against each running sibling's (and its landing branch's), as the tips
     stand now. Empty when *task* has no branch yet."""
     ours = _task_branch(task)
-    if ours is None or not worktrees._resolves(repo_root, ours):
+    if ours is None or not await asyncio.to_thread(worktrees._resolves, repo_root, ours):
         return []
     others: List[Tuple[Optional[Task], str]] = []
     for sibling in await running_siblings(session, task):
