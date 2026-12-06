@@ -141,7 +141,7 @@ export function RoadmapSlices(props: RoadmapSlicesProps) {
             : unbuiltPrerequisites(slice, slices)
           const offered = slice.offersDrafting ?? offers.has(slice.key)
           const early = slice.offersDrafting === undefined && offered && waiting.length > 0
-          const movable = slice.state === 'not_drafted' || slice.state === 'drafting'
+          const movable = slice.state === 'not_drafted' || slice.state === 'drafting' || slice.state === 'approved'
           const ahead = slices.slice(0, i).length
           // Warn, don't refuse: a slice moved ahead of one it builds after keeps its link, and says so.
           const outOfOrder = slice.buildsAfter.filter((k) => slices.findIndex((s) => s.key === k) > i)
