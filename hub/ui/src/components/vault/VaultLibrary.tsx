@@ -11,7 +11,10 @@ import { VaultReader, type VaultFact, type VaultFilePreview } from './VaultReade
 import { ContradictionCard, ReportCard, type VaultActionResult } from './VaultReview'
 import { VaultStorageDialog } from './VaultStorageDialog'
 import { VaultFactList, VaultOverview, VaultSearchResults, type FactUses, type TextSearch } from './VaultOverview'
+import { VaultLessonList, type LessonsData } from './VaultLessons'
+import type { VaultLessonFilter } from '@/lib/navigation'
 import {
+  LESSON_KIND,
   VAULT_KINDS,
   baseName,
   canExtract,
@@ -90,6 +93,16 @@ export interface VaultLibraryProps {
     fileError?: string | null
     focusFactId?: string | null
   }
+  /** The lesson items (`GET /vault/lessons`); absent on a Hub that predates them, which then offers
+   *  no Lessons filter. */
+  lessons?: LessonsData
+  /** The Lessons filter and the state it shows, as the address holds them (P8); null while another
+   *  filter is chosen. */
+  lessonFilter?: VaultLessonFilter | null
+  onLessonFilter?: (next: VaultLessonFilter | null) => void
+  onRetireLesson?: (id: string, reason: string) => VaultActionResult
+  /** Settings › Manager, which the empty Lessons list points to. */
+  onOpenManager?: () => void
   now: Date
 }
 
@@ -101,6 +114,7 @@ type Filter =
   | { kind: 'folder'; folder: string }
   | { kind: 'contradictions' }
   | { kind: 'reports' }
+  | { kind: 'lessons' }
 
 export function VaultLibrary(props: VaultLibraryProps) {
   const { entries, settings, selectedId, onSelect, now } = props
@@ -136,10 +150,24 @@ export function VaultLibrary(props: VaultLibraryProps) {
     },
     [onQueryChange],
   )
-  const [chosen, setFilter] = React.useState<Filter>(overviewOn ? { kind: 'overview' } : { kind: 'all' })
+  const [chosen, setChosen] = React.useState<Filter>(overviewOn ? { kind: 'overview' } : { kind: 'all' })
+  // The Lessons filter lives in the address, the others here; choosing another leaves Lessons.
+  const lessonsOn = props.lessons !== undefined && Boolean(props.lessonFilter) && props.onLessonFilter !== undefined
+  const onLessonFilter = props.onLessonFilter
+  const setFilter = (next: Filter) => {
+    if (lessonsOn) onLessonFilter?.(null)
+    setChosen(next)
+  }
   // The Overview and Facts views need the facts' uses; a container that stops passing them (a Hub
   // that turned out to predate them) gets the library as it was.
-  const filter: Filter = !overviewOn && (chosen.kind === 'overview' || chosen.kind === 'facts') ? { kind: 'all' } : chosen
+  const filter: Filter = lessonsOn
+    ? { kind: 'lessons' }
+    : !overviewOn && (chosen.kind === 'overview' || chosen.kind === 'facts')
+      ? { kind: 'all' }
+      : chosen
+  const lessons = props.lessons
+  const lessonList = lessons?.state === 'ready' ? lessons.lessons : null
+  const lessonFilter: VaultLessonFilter = props.lessonFilter ?? 'all'
   const sourceTotal = entries.filter((e) => e.kind !== 'fact').length
   const factTotal = entries.length - sourceTotal
   const searching = overviewOn && Boolean(query.trim())
@@ -190,7 +218,8 @@ export function VaultLibrary(props: VaultLibraryProps) {
   }, [sources])
 
   const reviewing = filter.kind === 'contradictions' || filter.kind === 'reports'
-  const showResults = searching && !reviewing
+  const showLessons = filter.kind === 'lessons'
+  const showResults = searching && !reviewing && !showLessons
   const showOverview = !showResults && filter.kind === 'overview'
   const showFacts = !showResults && filter.kind === 'facts'
   const visible = sources.filter(
@@ -203,6 +232,12 @@ export function VaultLibrary(props: VaultLibraryProps) {
   )
   const grouped = filter.kind === 'all' && !query.trim()
   const selected = reviewing ? null : (sources.find((e) => e.id === selectedId) ?? null)
+  // An open lesson's block: as listed, else as its read answered it.
+  const selectedLesson =
+    selected?.type === LESSON_KIND.type
+      ? (lessonList?.find((one) => one.id === selected.id)?.lesson ??
+        (props.page?.id === selected.id && typeof props.page.lesson === 'object' ? props.page.lesson : null))
+      : null
   const factIds = new Set(props.facts.map((f) => f.id))
   const readerContradictions = contradictions.filter((c) => c.status !== 'resolved' && c.facts.some((f) => factIds.has(f)))
   const openEntry = (id: string) => {
@@ -240,7 +275,9 @@ export function VaultLibrary(props: VaultLibraryProps) {
           ? `${filter.folder}/`
           : filter.kind === 'contradictions'
             ? 'Disagreements'
-            : 'Reports'
+            : filter.kind === 'lessons'
+              ? 'Lessons'
+              : 'Reports'
 
   return (
     <div className="vault-library" data-testid="vault-page" data-reading={selected ? 'true' : 'false'} {...bind}>
@@ -313,6 +350,17 @@ export function VaultLibrary(props: VaultLibraryProps) {
               onClick={() => setFilter({ kind: 'type', type: k.type })}
             />
           ))}
+          {lessons !== undefined && onLessonFilter ? (
+            <SideRow
+              icon={LESSON_KIND.icon}
+              kind={LESSON_KIND.type}
+              label={LESSON_KIND.plural}
+              count={lessonList?.length}
+              active={lessonsOn}
+              testId="vault-side-lessons"
+              onClick={() => onLessonFilter(lessonsOn ? lessonFilter : 'all')}
+            />
+          ) : null}
         </ul>
 
         {contradictions.length || reports.length ? (
@@ -373,9 +421,11 @@ export function VaultLibrary(props: VaultLibraryProps) {
         <header className="vault-list-head">
           <h2 className="vault-list-title">
             {filterTitle}
-            {showOverview || showResults ? null : (
+            {showOverview || showResults || (showLessons && !lessonList) ? null : (
               <span className="vault-list-count">
-                {filter.kind === 'contradictions'
+                {showLessons
+                  ? (lessonFilter === 'all' ? lessonList ?? [] : (lessonList ?? []).filter((one) => one.lesson.state === lessonFilter)).length
+                  : filter.kind === 'contradictions'
                   ? contradictions.length
                   : filter.kind === 'reports'
                     ? reports.length
@@ -427,6 +477,18 @@ export function VaultLibrary(props: VaultLibraryProps) {
                 <p>No facts yet. The manager draws them from each source you add; Extract facts on a source asks it now.</p>
               </div>
             )
+          ) : showLessons && lessons && onLessonFilter ? (
+            <VaultLessonList
+              data={lessons}
+              filter={lessonFilter}
+              onFilter={onLessonFilter}
+              query={query}
+              onClearQuery={() => setQuery('')}
+              selectedId={selectedId}
+              onOpen={onSelect}
+              onOpenManager={props.onOpenManager}
+              now={now}
+            />
           ) : filter.kind === 'contradictions' ? (
             <div className="vault-review" data-testid="vault-contradictions">
               <p className="vault-review-intro">
@@ -485,7 +547,7 @@ export function VaultLibrary(props: VaultLibraryProps) {
               <EntryRow key={e.id} entry={e} factCount={factCounts[e.id] ?? 0} active={e.id === selectedId} wide={!selected} ambiguous={duplicates.has(e.name)} onOpen={() => onSelect(e.id)} onExtract={props.onExtractFacts} onDelete={props.onDelete} now={now} />
             ))
           )}
-          {!reviewing && !showOverview && !showFacts && !showResults && archived.length ? (
+          {!reviewing && !showOverview && !showFacts && !showResults && !showLessons && archived.length ? (
             <section className="vault-archived" data-testid="vault-archived" aria-label="Archived sources">
               <p className="vault-group-head">
                 Archived
@@ -540,6 +602,8 @@ export function VaultLibrary(props: VaultLibraryProps) {
           onEdit={props.onEdit}
           onReplaceFile={props.onReplaceFile}
           onArchive={props.onArchive}
+          lesson={selectedLesson}
+          onRetireLesson={props.onRetireLesson}
           onClose={() => onSelect(null)}
           {...props.reader}
           now={now}
