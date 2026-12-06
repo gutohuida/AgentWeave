@@ -3,7 +3,7 @@
 code for a baseline (LAITS-8 runs it green).
 
 Drives the trial Hub :8010 (never :8000, never this repository's project) with a throwaway project in
-a fresh directory under the main checkout's testbed/. Real agents, real turns:
+a fresh directory under ~/.agentweave/drive-projects/. Real agents, real turns:
 
   * agents Builder and Checker on a Haiku runner build two small change documents as flows at
     Reviewed; Checker holds a seeded running run throughout, so the operator is the approver;
@@ -43,6 +43,7 @@ code 3 and a line `CANNOT SATISFY: ...` and does not retry: the agent running it
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import secrets
 import socket
@@ -58,7 +59,10 @@ from datetime import datetime, timezone
 sys.stdout.reconfigure(encoding="utf-8")
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-TRIAL = pathlib.Path.home() / ".agentweave" / "hub" / "profiles" / "trial"
+# The profile :8010 serves: its bootstrap-key.txt and agentweave.db. LESSONS_DRIVE_PROFILE names another
+# when the trial database is behind this checkout's migrations and the Hub on :8010 runs on a fresh one.
+TRIAL = pathlib.Path(os.environ.get("LESSONS_DRIVE_PROFILE")
+                     or pathlib.Path.home() / ".agentweave" / "hub" / "profiles" / "trial")
 HUB = "http://127.0.0.1:8010"
 DB = TRIAL / "agentweave.db"
 STAMP = time.strftime("%Y%m%d-%H%M%S")
@@ -168,10 +172,9 @@ def git(root, *args):
 
 
 def testbed():
-    """The main checkout's testbed/: the Hub refuses a project inside `.agentweave/tasks`."""
-    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                            cwd=REPO, check=True, capture_output=True, text=True).stdout.strip()
-    return pathlib.Path(common).parent / "testbed" / "lessons-drive" / STAMP
+    """A fresh directory outside this repository: the trial Hub has the repository registered as a
+    project, so one under testbed/ or `.agentweave/tasks` is refused as nested (project_nested)."""
+    return pathlib.Path.home() / ".agentweave" / "drive-projects" / "lessons-drive" / STAMP
 
 
 def preflight():
@@ -295,6 +298,12 @@ class Project:
         code, out = api("PUT", f"{self.base}/project/documents/{doc}/content",
                         {"document": payload(title, name, word)})
         setup(code == 200, f"{title}: document saved ({code} {str(out)[:400]})")
+        # Approval is refused until an agent has confirmed each criterion against the code; the held
+        # run's credential is that agent's.
+        code, out = api("POST", "/agent-actions/spec/documents/confirm-criteria",
+                        {"path": doc, "confirmations": [{"criterion": f"splits-{name}", "kind": "new"}]},
+                        key=self.token)
+        setup(code == 200, f"{title}: criterion confirmed ({code} {str(out)[:300]})")
         _, read = api("GET", f"{self.base}/project/spec?path={quoted}")
         code, out = api("POST", f"{self.base}/project/documents/phase?path={quoted}&to=approved",
                         {"reason": "drive", "approve_anyway": True,
