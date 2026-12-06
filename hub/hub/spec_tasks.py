@@ -191,6 +191,18 @@ def _title_for(entry: Dict[str, Any]) -> str:
     return _title_from(entry.get("description") or "")
 
 
+def _files_for(entry: Dict[str, Any]) -> List[str]:
+    """The repo-relative paths *entry* declares it will edit, in its order, each once
+    (`parallel-tasks-see-what-their-siblings-changed`, FR-1). `[]` where it declares none, which a
+    task reads as unknown, not as touching nothing."""
+    declared = entry.get("files")
+    out: List[str] = []
+    for path in declared if isinstance(declared, list) else []:
+        if isinstance(path, str) and path.strip() and path.strip() not in out:
+            out.append(path.strip())
+    return out
+
+
 def _render_criterion(criterion: Dict[str, Any]) -> Optional[str]:
     """One line per criterion, or `None` for one that states no standard (design D8).
 
@@ -423,6 +435,7 @@ async def materialise(
             loop_id=owning_loop.id if owning_loop is not None else None,
             acceptance_criteria=criteria or None,
             builder=(entry.get("builder") or None),
+            declared_files=_files_for(entry),
         )
         # Declared while a build of the document runs (a reopened document re-approved): the
         # task joins that build, at its level, as it joins the build's flow above (slice D).
@@ -482,8 +495,8 @@ async def _refresh(
 ) -> Optional[RefreshedTask]:
     """Bring an open declared task's description of the work up to what *entry* now says.
 
-    Title, description, criteria, and links to **this** document's requirements; nothing else.
-    Links are set by difference, so a link the entry still names keeps its row and its actor, and a
+    Title, description, criteria, declared files, and links to **this** document's requirements;
+    nothing else. Links are set by difference, so a link the entry still names keeps its row and its actor, and a
     task nothing changed for is not reported. Unresolved names are left in the task's free-text
     references as they were: that record belongs to the approval that wrote it.
     """
@@ -499,6 +512,10 @@ async def _refresh(
     if (task.acceptance_criteria or None) != (criteria or None):
         task.acceptance_criteria = criteria or None
         fields.append("acceptance_criteria")
+    files = _files_for(entry)
+    if list(task.declared_files or []) != files:
+        task.declared_files = files
+        fields.append("declared_files")
 
     current = set(
         (

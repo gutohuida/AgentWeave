@@ -399,6 +399,10 @@ class TaskResponse(BaseModel):
     # task is only held or rejected, or names only a commit older than the task's tip. A warning,
     # never a refusal; never persisted.
     completion_warnings: List[str] = Field(default_factory=list)
+    # On the answer to an accepted move to `completed` only: each other task whose work changes
+    # the same paths as this one's and merges cleanly with it, `{"task", "paths"}` (`parallel-
+    # tasks-see-what-their-siblings-changed`, FR-6). Information; never persisted.
+    sibling_overlaps: List[Any] = Field(default_factory=list)
     # What filing this against a spec did to its build, or why it joined none
     # (`stopped-stays-stopped`). Only the create route's answer has it.
     build_note: Optional[str] = None
@@ -466,6 +470,9 @@ class TaskResponse(BaseModel):
     # to the specification it implements.
     spec_document_id: Optional[str] = Field(default=None, max_length=64)
     spec_task_key: Optional[str] = Field(default=None, max_length=128)
+    # The repo-relative paths the spec task declared it would edit (`tasks.declared_files`,
+    # `parallel-tasks-see-what-their-siblings-changed` FR-1). `[]` is unknown, not "touches nothing".
+    files: List[str] = Field(default_factory=list)
     # Which loop's queue this task belongs to. `TaskCreate` has accepted `loop_id` since the column
     # existed and the response never carried it back, so `POST /tasks {"loop_id": …}` answered 201
     # with `loop_id: null` while the loop's own summary already counted the task in its queue. The
