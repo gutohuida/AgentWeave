@@ -218,6 +218,12 @@ export function ManagerSettings({
                   <Icon name="warning" size={13} /> On, but it has no runner, so it will not run.
                 </p>
               ) : null}
+              {job.same_family_as?.length ? (
+                <p className="aw-inline-warning" data-testid={`manager-job-${job.key}-same-family`}>
+                  <Icon name="warning" size={13} /> Same model family as {sameFamilyNames(job.same_family_as, jobs)}, so it
+                  may share the blind spots of the lessons it checks. Choose a model of another family.
+                </p>
+              ) : null}
               </>
               )}
             </div>
@@ -233,6 +239,14 @@ export function ManagerSettings({
   )
 }
 
+
+/** The deriving jobs a challenger shares a model family with, by their titles: "Build retrospective
+ *  and Send-back lessons". A job this Hub does not list is not named by its key (P20). */
+function sameFamilyNames(keys: string[], jobs: ManagerJob[]): string {
+  const titles = keys.flatMap((key) => jobs.filter((job) => job.key === key).map((job) => job.title))
+  if (titles.length === 0) return 'the job that derives lessons'
+  return titles.length > 1 ? `${titles.slice(0, -1).join(', ')} and ${titles[titles.length - 1]}` : titles[0]
+}
 
 /** `check_now` → "Check now": the trigger as words. */
 /** A job's button as a row of its entry, with what the press did said beneath it rather than hidden. */
