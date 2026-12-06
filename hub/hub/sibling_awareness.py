@@ -626,6 +626,25 @@ async def check_hand_in(
         [(row.task_id, landing_queue.target_shas(row)) for row in queued],
         settled,
     )
+    # Landed work the Hub merged into this branch (FR-7) is held by it, so git no longer shows it
+    # as a difference; it still changed files this task changed, and merged cleanly: an overlap.
+    told = {c["with_task"] for c in conflicts} | {o["task"] for o in overlaps}
+    for row in (
+        await session.execute(
+            select(TaskCollision)
+            .where(
+                TaskCollision.task_id == task.id,
+                TaskCollision.kind == "brought_in",
+                TaskCollision.target == landing,
+            )
+            .order_by(TaskCollision.sequence)
+        )
+    ).scalars():
+        if row.other_task_id not in told and row.paths:
+            told.add(row.other_task_id)
+            overlaps.append(
+                {"task": row.other_task_id, "paths": list(row.paths), "target": landing}
+            )
     named: Dict[str, str] = {}
     for task_id in {c["with_task"] for c in conflicts} | {o["task"] for o in overlaps}:
         other = await session.get(Task, task_id) if task_id else None
