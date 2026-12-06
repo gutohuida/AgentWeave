@@ -341,6 +341,10 @@ async def compare_at_turn_end(run_id: str) -> None:
             # A review or any other run on a task no longer being written compares nothing.
             if task is None or task.status not in RUNNING_STATUSES:
                 return
+            # Landed work a run or uncommitted changes held off is brought in now (D6), before
+            # the comparison, so what is compared is the branch as the next turn will find it.
+            await retry_deferred(session, task)
+            await session.commit()
             repo_root = await _repo_root(session, task.project_id)
             if repo_root is None:
                 return
@@ -403,12 +407,14 @@ async def briefing_lines(
     try:
         conflicts: List[str] = []
         overlaps: List[str] = []
+        notes = await landing_notes(session, task, run_id=run_id)
         repo_root = await _repo_root(session, task.project_id)
         if repo_root is not None:
             found = await _compare_with_running(session, task, repo_root, with_landing=False)
             await _write_comparisons(session, task, found, run_id)
             conflicts, overlaps = _collision_lines(found)
-        body: List[str] = [*conflicts, *overlaps]
+        body: List[str] = [line for note in notes for line in note.splitlines()]
+        body += [*conflicts, *overlaps]
         predicted = await predicted_overlaps(session, task)
         recorded = await _latest_paths(session, task.id, "predicted_overlap") if predicted else {}
         for sibling, paths in predicted:
@@ -671,3 +677,358 @@ async def record_hand_in_refused(
             await session.commit()
     except Exception:  # noqa: BLE001 -- the refusal stands without its record
         logger.warning("could not record the refused hand-in of %s", task.id, exc_info=True)
+
+
+# ---------------------------------------------------------------------------
+# Landed work brought into running branches, and the landing note (FR-7, FR-8; D6, D7, D8)
+# ---------------------------------------------------------------------------
+
+#: A landing note's cap, in lines (D8).
+MAX_NOTE_LINES = 20
+
+#: Hunk-header symbols named per file (D7).
+MAX_SYMBOLS = 5
+
+#: The kinds of row a landing writes for a running task; `brought_in` and `conflict` carry a note.
+_LANDING_KINDS: Tuple[str, ...] = ("brought_in", "conflict", "deferred")
+
+#: The exclusion the Hub's merge into a checkout holds: the one a run start takes (D6).
+EXCLUSION = "run_task_binding.task_checkout_lock"
+
+
+def _changed_between(repo_root: Path, base: str, sha: str) -> Set[str]:
+    done = worktrees._run_git(repo_root, "diff", "--name-only", base, sha, check=False)
+    if done.returncode != 0:
+        return set()
+    return {line.strip() for line in done.stdout.splitlines() if line.strip()}
+
+
+def hunk_symbols(repo_root: Path, base: str, sha: str, path: str) -> List[str]:
+    """The text git puts after the second `@@` of each hunk of *path*'s change from *base* to
+    *sha* -- the function or class the change sits in, for any language git knows -- de-duplicated
+    in order, at most `MAX_SYMBOLS` (D7). `[]` where git reports none."""
+    done = worktrees._run_git(repo_root, "diff", "-U0", base, sha, "--", path, check=False)
+    found: List[str] = []
+    for line in done.stdout.splitlines() if done.returncode == 0 else []:
+        if not line.startswith("@@"):
+            continue
+        _, _, rest = line[2:].partition("@@")
+        symbol = rest.strip().rstrip(":{").strip()[:80]
+        if symbol and symbol not in found:
+            found.append(symbol)
+        if len(found) == MAX_SYMBOLS:
+            break
+    return found
+
+
+def _note(
+    repo_root: Path,
+    landed_rid: str,
+    base: str,
+    sha: str,
+    paths: Sequence[str],
+    *,
+    merged_as: Optional[str] = None,
+    conflict: Sequence[str] = (),
+) -> str:
+    """The landing note one running task is told (FR-8, Contract), at most `MAX_NOTE_LINES`."""
+    lines = [f"{landed_rid} landed {sha[:12]}, changing files your task changes too:"]
+    room = MAX_NOTE_LINES - 2
+    for n, path in enumerate(paths):
+        if n == room - 1 and len(paths) > room:
+            lines.append(f"  ... and {len(paths) - n} more files.")
+            break
+        symbols = hunk_symbols(repo_root, base, sha, path)
+        lines.append(f"  {path} ({', '.join(symbols)})" if symbols else f"  {path}")
+    if merged_as is not None:
+        lines.append(
+            f"-- merged into your branch as {merged_as[:12]}; record your evidence again: "
+            "evidence recorded before this merge names an older commit."
+        )
+    else:
+        lines.append(
+            f"-- conflicts with your branch in {', '.join(conflict)}; "
+            f"run git merge --no-ff {sha}."
+        )
+    return "\n".join(lines)
+
+
+def _checked_out_at(repo_root: Path, branch: str) -> Optional[Path]:
+    """The checkout *branch* is checked out in, or `None`."""
+    done = worktrees._run_git(repo_root, "worktree", "list", "--porcelain", check=False)
+    where: Optional[str] = None
+    for line in done.stdout.splitlines():
+        if line.startswith("worktree "):
+            where = line[len("worktree ") :]
+        elif line == f"branch refs/heads/{branch}" and where:
+            return Path(where)
+    return None
+
+
+def _merge_landed(
+    repo_root: Path, branch: str, sha: str, message: str
+) -> Tuple[str, Optional[str], List[str]]:
+    """Merge *sha* into task branch *branch* (D6). Answers `(outcome, merge commit, conflicted
+    paths)`, outcome one of `merged`, `dirty` (uncommitted changes: nothing touched) or `conflict`
+    (the merge failed and was aborted: the checkout as it was). A branch checked out nowhere is
+    merged with objects only. The caller holds the task's checkout exclusion. Blocking."""
+    identity = (
+        "-c",
+        f"user.name={worktrees.COMMIT_IDENTITY[0]}",
+        "-c",
+        f"user.email={worktrees.COMMIT_IDENTITY[1]}",
+    )
+    checkout = _checked_out_at(repo_root, branch)
+    if checkout is not None:
+        if worktrees._has_uncommitted_changes(checkout):
+            return "dirty", None, []
+        merged = worktrees._run_git(
+            checkout, *identity, "merge", "--no-ff", "-m", message, sha, check=False
+        )
+        if merged.returncode != 0:
+            worktrees._run_git(checkout, "merge", "--abort", check=False)
+            return "conflict", None, worktrees._merge_tree_conflicts(repo_root, branch, sha)
+        return "merged", _rev(checkout, "HEAD"), []
+    old = _rev(repo_root, branch)
+    tree = worktrees._run_git(repo_root, "merge-tree", "--write-tree", branch, sha, check=False)
+    if old is None or tree.returncode != 0:
+        return "conflict", None, worktrees._merge_tree_conflicts(repo_root, branch, sha)
+    commit = worktrees._run_git(
+        repo_root,
+        *identity,
+        "commit-tree",
+        tree.stdout.splitlines()[0].strip(),
+        "-p",
+        old,
+        "-p",
+        sha,
+        "-m",
+        message,
+    ).stdout.strip()
+    worktrees._run_git(repo_root, "update-ref", f"refs/heads/{branch}", commit, old)
+    return "merged", commit, []
+
+
+@dataclass
+class _Landing:
+    """One landed task's work: the commit it landed as on *branch*, and the tip before it."""
+
+    task: Task
+    branch: str
+    base: str
+    sha: str
+    changed: Set[str]
+
+
+async def _bring_into(
+    session: AsyncSession, repo_root: Path, landed: _Landing, task: Task
+) -> Optional[str]:
+    """Bring *landed* into running *task*'s branch, or record why not (FR-7, D6). Answers the
+    kind of row written, `None` where nothing concerned *task*."""
+    from .run_task_binding import task_checkout_lock, tasks_held_by_a_running_turn
+
+    if task.status not in RUNNING_STATUSES or task.id == landed.task.id:
+        return None
+    ours = _task_branch(task)
+    if ours is None or not await asyncio.to_thread(worktrees._resolves, repo_root, ours):
+        return None
+    # Only the branch the task's own work lands on is brought in: another build's branch carries
+    # work that is not this task's to have yet.
+    if await landing_branch(session, task, repo_root) != landed.branch:
+        return None
+    if await asyncio.to_thread(_is_ancestor, repo_root, landed.sha, ours):
+        return None
+    mine = await asyncio.to_thread(_changed_since_base, repo_root, ours, landed.sha)
+    shared = sorted(mine & landed.changed)
+    if not shared:
+        return None
+    rid = landed.task.display_id
+
+    def row(kind: str, *, paths: Sequence[str], commit: Optional[str], detail: str) -> str:
+        session.add(
+            new_row(
+                project_id=task.project_id,
+                kind=kind,
+                task_id=task.id,
+                other_task_id=landed.task.id,
+                paths=paths,
+                target=landed.branch,
+                commit_sha=commit,
+                detail=detail,
+            )
+        )
+        return kind
+
+    async def conflict_row(paths: Sequence[str]) -> str:
+        note = await asyncio.to_thread(
+            _note, repo_root, rid, landed.base, landed.sha, shared, conflict=paths
+        )
+        return row("conflict", paths=paths, commit=landed.sha, detail=note)
+
+    conflict = await asyncio.to_thread(worktrees._merge_tree_conflicts, repo_root, ours, landed.sha)
+    if conflict:
+        return await conflict_row(sorted(set(conflict)))
+    waits = f"{rid} landed {landed.sha[:12]} on {landed.branch}; merging it into {ours} waits"
+    async with task_checkout_lock(task.project_id, task.id):
+        holder = (await tasks_held_by_a_running_turn(session, task.project_id)).get(task.id)
+        if holder is not None:
+            return row(
+                "deferred",
+                paths=shared,
+                commit=landed.sha,
+                detail=f"{waits} for the turn {holder} is running on it to end.",
+            )
+        message = (
+            f"Bring in landed work of {rid} ({landed.task.id})\n\n"
+            f"Merged by the Hub under the task's checkout exclusion ({EXCLUSION}), the one a "
+            "run start takes."
+        )
+        outcome, merge_commit, failed = await asyncio.to_thread(
+            _merge_landed, repo_root, ours, landed.sha, message
+        )
+    if outcome == "dirty":
+        return row(
+            "deferred",
+            paths=shared,
+            commit=landed.sha,
+            detail=f"{waits}: its checkout has uncommitted changes; retried at its next turn end.",
+        )
+    if outcome == "conflict":
+        return await conflict_row(sorted(set(failed)) or shared)
+    note = await asyncio.to_thread(
+        _note, repo_root, rid, landed.base, landed.sha, shared, merged_as=merge_commit
+    )
+    return row("brought_in", paths=shared, commit=merge_commit, detail=note)
+
+
+async def bring_in_landed(
+    project_id: str, branch: str, landed: Sequence[Tuple[str, str, str]]
+) -> None:
+    """After work lands on *branch*: for each `(task id, tip before, landed commit)`, bring it into
+    every running task's branch that changed a file it changed, or record why not (FR-7, D6), with
+    the note the task's next briefing delivers (FR-8). Never raises: the landing already happened.
+    """
+    try:
+        async with async_session_factory() as session:
+            repo_root = await _repo_root(session, project_id)
+            if repo_root is None:
+                return
+            for task_id, base, sha in landed:
+                task = await session.get(Task, task_id)
+                if task is None or not base or not sha:
+                    continue
+                changed = await asyncio.to_thread(_changed_between, repo_root, base, sha)
+                if not changed:
+                    continue
+                landing = _Landing(task, branch, base, sha, changed)
+                for other in await running_siblings(session, task):
+                    await _bring_into(session, repo_root, landing, other)
+                    await session.commit()
+    except Exception:  # noqa: BLE001 -- see docstring
+        logger.warning("bringing landed work into running branches failed", exc_info=True)
+
+
+def schedule_bring_in_landed(
+    project_id: str, branch: str, landed: Sequence[Tuple[str, str, str]]
+) -> None:
+    """Run `bring_in_landed` off the landing's path: a landing never waits on a running task."""
+    try:
+        job = asyncio.get_running_loop().create_task(
+            bring_in_landed(project_id, branch, list(landed))
+        )
+    except RuntimeError:  # no running loop: nothing to schedule on
+        return
+    _pending.add(job)
+    job.add_done_callback(_pending.discard)
+
+
+async def retry_deferred(session: AsyncSession, task: Task) -> None:
+    """At *task*'s turn end, try again each landing whose newest row for it is `deferred` (D6).
+    The caller commits."""
+    rows = (
+        (
+            await session.execute(
+                select(TaskCollision)
+                .where(
+                    TaskCollision.task_id == task.id,
+                    TaskCollision.kind.in_(_LANDING_KINDS),
+                    TaskCollision.commit_sha.is_not(None),
+                )
+                .order_by(TaskCollision.sequence)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    newest: Dict[Optional[str], TaskCollision] = {}
+    for row in rows:
+        newest[row.other_task_id] = row
+    deferred = [r for r in newest.values() if r.kind == "deferred" and r.other_task_id and r.target]
+    if not deferred:
+        return
+    repo_root = await _repo_root(session, task.project_id)
+    if repo_root is None:
+        return
+    for row in deferred:
+        landed_task = await session.get(Task, row.other_task_id)
+        sha = str(row.commit_sha)
+        # The landing merged the task's work as one commit onto the branch: its first parent is
+        # the tip before it.
+        base = await asyncio.to_thread(_rev, repo_root, f"{sha}^1")
+        if landed_task is None or base is None:
+            continue
+        changed = await asyncio.to_thread(_changed_between, repo_root, base, sha)
+        await _bring_into(
+            session, repo_root, _Landing(landed_task, str(row.target), base, sha, changed), task
+        )
+
+
+async def landing_notes(
+    session: AsyncSession, task: Task, *, run_id: Optional[str] = None
+) -> List[str]:
+    """The landing notes *task*'s builder has not been told yet, oldest first, each marked
+    delivered by a `note_delivered` row in the caller's transaction (FR-8, D8: delivered once)."""
+    rows = (
+        (
+            await session.execute(
+                select(TaskCollision)
+                .where(
+                    TaskCollision.task_id == task.id,
+                    TaskCollision.kind.in_(("brought_in", "conflict", "note_delivered")),
+                )
+                .order_by(TaskCollision.sequence)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    waiting: Dict[Optional[str], TaskCollision] = {}
+    for row in rows:
+        if row.kind == "note_delivered":
+            waiting.pop(row.other_task_id, None)
+        elif row.kind == "brought_in" or row.commit_sha:
+            # A conflict row carries a commit only when a landing wrote it.
+            waiting[row.other_task_id] = row
+    notes: List[str] = []
+    for row in sorted(waiting.values(), key=lambda r: r.sequence):
+        notes.append("\n".join(str(row.detail or "").splitlines()[:MAX_NOTE_LINES]))
+        landed_sha = row.commit_sha
+        if row.kind == "brought_in" and row.commit_sha:
+            # The merge commit's second parent is the landed commit (Contract: a note's sha).
+            repo_root = await _repo_root(session, task.project_id)
+            if repo_root is not None:
+                landed_sha = await asyncio.to_thread(_rev, repo_root, f"{row.commit_sha}^2")
+        session.add(
+            new_row(
+                project_id=task.project_id,
+                kind="note_delivered",
+                task_id=task.id,
+                other_task_id=row.other_task_id,
+                paths=list(row.paths or []),
+                target=row.target,
+                commit_sha=landed_sha,
+                run_id=run_id,
+                detail=f"Delivered the landing note of {row.kind} row {row.id}.",
+            )
+        )
+    return notes

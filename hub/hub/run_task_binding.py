@@ -22,6 +22,8 @@ both decides and spawns would be impossible to test without one.
 
 from __future__ import annotations
 
+import asyncio
+import weakref
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Set, Tuple
@@ -573,6 +575,28 @@ def checkout_held_sentence(holder: str, task_id: str) -> str:
         f"{holder} is already running a turn on task {task_id}; "
         f"a task's checkout takes one writing turn at a time."
     )
+
+
+#: One lock per `(project, task)` checkout: the exclusion a run start takes, held from design D8's
+#: read of who holds the task until the trigger call ends, by which point a started turn's `Run`
+#: row is committed (F668). The read and that commit are separated by awaits and the turn
+#: scheduler's lock is per agent, so without it two agents started together on one task both read
+#: "nobody" and both started in its checkout. The Hub's own merge of landed work into a running
+#: task's checkout takes it too (`sibling_awareness`, `parallel-tasks-see-what-their-siblings-
+#: changed` D6), so a run cannot start mid-merge. Weak values: an entry lives only while a caller
+#: holds or waits on it.
+_task_checkout_locks: "weakref.WeakValueDictionary[Tuple[str, str], asyncio.Lock]" = (
+    weakref.WeakValueDictionary()
+)
+
+
+def task_checkout_lock(project_id: str, task_id: str) -> asyncio.Lock:
+    """The exclusion on *task_id*'s checkout that a run start and a Hub merge both take."""
+    key = (project_id, task_id)
+    lock = _task_checkout_locks.get(key)
+    if lock is None:
+        lock = _task_checkout_locks[key] = asyncio.Lock()
+    return lock
 
 
 async def tasks_held_by_a_running_turn(session: AsyncSession, project_id: str) -> Dict[str, str]:

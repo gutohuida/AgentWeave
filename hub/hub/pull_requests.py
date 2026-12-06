@@ -1210,6 +1210,11 @@ async def land(landing_id: str, checks: List[Dict[str, Any]]) -> bool:
             await ci_pushed(session, build, row)
         await session.commit()
         await lq._announce(session, [landing_id])
+    # The task's work is on the build branch now: bring it into the build's running tasks that
+    # changed the same files (`parallel-tasks-see-what-their-siblings-changed`, FR-7, D6).
+    from . import sibling_awareness
+
+    sibling_awareness.schedule_bring_in_landed(project_id, branch, [(task_id, base, pushed.sha)])
     await refresh(build_id, opening=True)
     if ci_on:
         watch_ci(project_id, build_id)
