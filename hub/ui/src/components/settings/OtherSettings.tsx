@@ -4,7 +4,7 @@ import { Icon } from '@/components/common/Icon'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
 import { SettingsGroup, SettingsLoading, SettingsPage } from '@/components/ui/settings'
-import type { ConflictWorkspace, WorkspaceInfo, WorktreeConflict, WorktreeListing } from '@/api/workspace'
+import type { ConflictWorkspace, HubAction, WorkspaceInfo, WorktreeConflict, WorktreeListing } from '@/api/workspace'
 import { formatCount } from '@/lib/format'
 
 /** Project settings → Instructions, Worktrees and Diagnostics. */
@@ -112,6 +112,7 @@ export function WorktreesSettings({
   error,
   conflicts,
   conflictsError,
+  hubActions,
 }: {
   /** Undefined while the Hub has not answered (or no project is selected). */
   listing: WorktreeListing | undefined
@@ -119,6 +120,8 @@ export function WorktreesSettings({
   /** Undefined while the conflict check is running. */
   conflicts?: WorktreeConflict[]
   conflictsError?: boolean
+  /** What the Hub detected and did about tasks sharing files, newest first. */
+  hubActions?: HubAction[]
 }) {
   let body: React.ReactNode
   if (error) {
@@ -210,7 +213,60 @@ export function WorktreesSettings({
     <SettingsPage icon="call_split" title="Worktrees" description="The separate checkouts profiles work in: one per writing profile, and one per task being worked.">
       {body}
       {conflictBody}
+      <HubActionsList actions={hubActions} />
     </SettingsPage>
+  )
+}
+
+const HUB_ACTION_LABELS: Record<string, string> = {
+  overlap: 'Branches overlap',
+  conflict: 'Branches conflict',
+  hand_in_refused: 'Hand-in refused',
+  brought_in: 'Landed work merged in',
+  deferred: 'Merge put off',
+  note_delivered: 'Landing note delivered',
+}
+
+/** What the Hub detected and did about tasks changing the same files, newest first. Each row
+ *  names its kind in words (never by colour alone), the tasks, the files and the time. */
+function HubActionsList({ actions }: { actions?: HubAction[] }) {
+  if (!actions || actions.length === 0) return null
+  return (
+    <div data-testid="hub-actions">
+      <SettingsGroup
+        title={actions.length === 1 ? '1 Hub action, last 7 days' : `${actions.length} Hub actions, last 7 days`}
+        description="What the Hub detected or did when running tasks changed the same files."
+      >
+        <ul className="aw-list">
+          {actions.map((action) => (
+            <li key={action.id} className="aw-list-row aw-list-row-tall" data-testid={`hub-action-${action.id}`}>
+              <span className="aw-list-mark">
+                <Icon name={action.kind === 'conflict' || action.kind === 'hand_in_refused' ? 'warning' : 'call_split'} size={15} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="aw-list-title">
+                  {HUB_ACTION_LABELS[action.kind] ?? action.kind} · {action.task_id}
+                  {action.other_task_id ? ` and ${action.other_task_id}` : ''}
+                </span>
+                <span className="aw-list-sub">
+                  <time dateTime={action.created_at}>{new Date(action.created_at).toLocaleString()}</time>
+                  {action.detail ? ` · ${action.detail}` : ''}
+                </span>
+                {action.paths.length > 0 && (
+                  <ul className="aw-conflict-files">
+                    {action.paths.map((path) => (
+                      <li key={path}>
+                        <code className="aw-path">{path}</code>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </SettingsGroup>
+    </div>
   )
 }
 
