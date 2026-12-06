@@ -2475,6 +2475,8 @@ async def update_task_for_actor(
     completion_checks: Any = None
     completion_note: Optional[str] = None
     handed_over_blocker: Optional[str] = None
+    # FR-6: clean overlaps the hand-in found with other tasks' work, for the completion's answer.
+    sibling_overlaps: List[Dict[str, Any]] = []
     # **Before the transition, not after it** (finding F70). `_guard_reviewer_is_not_the_author`
     # refuses `-> under_review` while the task still names the agent that completed it, and
     # reassigning to a different reviewer in the same PATCH is the most natural way past it.
@@ -2578,13 +2580,15 @@ async def update_task_for_actor(
                 ),
             )
         if body.status == "completed":
+            # A conflicting hand-in is refused first (`SiblingConflictError`, FR-5); a clean
+            # overlap with another task's work is named in the answer as information (FR-6).
             # The project's fast checks, on the work this completion hands to review, before the
             # completion is recorded (`checks-run-before-anyone-reviews`, D4). Here, with nothing
             # staged for a run actor (the operator-only fields are refused above, notes are written
             # below), so a wait of up to two minutes never holds the database's write lock. Raises
             # `ChecksFailedError` (409, with the checks' output) when one fails.
             completion_checks = await run_fast_checks_before_completion(
-                session, task, actor, blocker=body.blocker
+                session, task, actor, blocker=body.blocker, sibling_overlaps=sibling_overlaps
             )
             from ...project_checks import ChecksSkipped
 
@@ -2726,6 +2730,7 @@ async def update_task_for_actor(
         from ...requirement_evidence import completion_warnings
 
         rendered.completion_warnings = await completion_warnings(session, task, actor.run_id)
+        rendered.sibling_overlaps = sibling_overlaps
     if completion_checks is not None:
         # A run that decided a failure of the task's own while this completion committed -- past
         # the budget (D5), or a slow check failing between the fast prefix and this commit -- found

@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -445,3 +446,228 @@ async def briefing_lines(
         hidden = len(body) - (room - 1)
         body = [*body[: room - 1], f"... and {hidden} more."]
     return [*lines, *body, ""]
+
+
+# ---------------------------------------------------------------------------
+# The hand-in (FR-5, FR-6; design D3, D5)
+# ---------------------------------------------------------------------------
+
+#: How many settled landings are searched for the task a landing-branch conflict comes from.
+_ATTRIBUTION_LANDINGS = 200
+
+
+@dataclass
+class HandIn:
+    """What a builder's hand-in found against the branch its work lands on.
+
+    `conflicts`: `[{"paths", "with_task", "target", "merge_command"}]` (Contract), refusing the
+    hand-in. `overlaps`: `[{"task", "paths", "target"}]`, paths both changed that merge cleanly,
+    which the accepted completion names as information."""
+
+    conflicts: List[Dict[str, Any]] = field(default_factory=list)
+    overlaps: List[Dict[str, Any]] = field(default_factory=list)
+    target: Optional[str] = None
+
+
+def _rev(repo_root: Path, name: str) -> Optional[str]:
+    done = worktrees._run_git(
+        repo_root, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", check=False
+    )
+    return (done.stdout.strip() or None) if done.returncode == 0 else None
+
+
+def _is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
+    return (
+        worktrees._run_git(
+            repo_root, "merge-base", "--is-ancestor", ancestor, descendant, check=False
+        ).returncode
+        == 0
+    )
+
+
+def _group(
+    paths: Iterable[str], owners: Sequence[Tuple[str, Set[str]]]
+) -> List[Tuple[Optional[str], List[str]]]:
+    """*paths* grouped by the first owner (task id, paths it changed) that changed each; a path no
+    owner changed goes under `None`. Owners' order is kept, the unowned last."""
+    grouped: Dict[Optional[str], List[str]] = {}
+    for path in sorted(set(paths)):
+        owner = next((task_id for task_id, changed in owners if path in changed), None)
+        grouped.setdefault(owner, []).append(path)
+    keys: List[Optional[str]] = list(
+        dict.fromkeys(task_id for task_id, _ in owners if task_id in grouped)
+    )
+    if None in grouped:
+        keys.append(None)
+    return [(key, grouped[key]) for key in keys]
+
+
+def _hand_in_comparison(
+    repo_root: Path,
+    ours: str,
+    landing: str,
+    queued: Sequence[Tuple[str, Sequence[str]]],
+    settled: Sequence[Tuple[str, Sequence[str]]],
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """`(conflicts, overlaps)` of branch *ours* against *landing* with *queued* approved work
+    merged onto it in landing order (D5), each with the task id it comes from where git can tell.
+    Writes commit objects only (`landing_queue.build_chain`): no checkout, index or ref moves.
+    Blocking: run it in a thread."""
+    from . import landing_queue
+
+    tip = _rev(repo_root, landing)
+    if tip is None:
+        return [], []
+    conflicts: List[Dict[str, Any]] = []
+    overlaps: List[Dict[str, Any]] = []
+
+    # The landing branch itself, its conflicts named by the landed work that changed those paths:
+    # work that reached the branch and that this task's branch does not already hold.
+    owners: List[Tuple[str, Set[str]]] = []
+    for task_id, shas in settled:
+        for sha in shas:
+            if _is_ancestor(repo_root, sha, tip) and not _is_ancestor(repo_root, sha, ours):
+                owners.append((task_id, _changed_since_base(repo_root, sha, ours)))
+                break
+    overlap, conflict = compare_branches(repo_root, ours, tip)
+    for owner, paths in _group(conflict, owners):
+        conflicts.append(
+            {
+                "paths": paths,
+                "with_task": owner,
+                "target": landing,
+                "merge_command": f"git merge --no-ff {tip}",
+            }
+        )
+    for owner, paths in _group([p for p in overlap if p not in conflict], owners):
+        overlaps.append({"task": owner, "paths": paths, "target": landing})
+
+    # Approved work queued to land there, merged on in the order the landing queue applies it.
+    seen = set(conflict)
+    pending = [(task_id, list(shas)) for task_id, shas in queued if shas]
+    chain = landing_queue.build_chain(repo_root, tip, pending)
+    prefixes = dict(zip(chain.tasks, chain.prefixes, strict=False)) if not chain.error else {}
+    for task_id, shas in pending:
+        if all(_is_ancestor(repo_root, sha, tip) for sha in shas):
+            continue  # already on the landing branch: compared above
+        head = shas[-1]
+        found = worktrees._merge_tree_conflicts(repo_root, ours, prefixes.get(task_id, head))
+        new = sorted(set(found) - seen)
+        seen.update(new)
+        if new:
+            conflicts.append(
+                {
+                    "paths": new,
+                    "with_task": task_id,
+                    "target": f"approved {task_id}",
+                    "merge_command": f"git merge --no-ff {head}",
+                }
+            )
+        theirs: Set[str] = set()
+        for sha in shas:
+            theirs |= _changed_since_base(repo_root, sha, ours)
+        shared = sorted((theirs & _changed_since_base(repo_root, ours, head)) - set(found))
+        if shared:
+            overlaps.append({"task": task_id, "paths": shared, "target": f"approved {task_id}"})
+    return conflicts, overlaps
+
+
+async def check_hand_in(
+    session: AsyncSession, task: Task, *, agent: Optional[str] = None
+) -> HandIn:
+    """Test-merge *task*'s branch, as its builder hands it in, with the branch it lands on and the
+    approved work queued to land there (FR-5, FR-6, D5). Commits the builder's uncommitted work to
+    the task branch first, as the fast checks do, so what is compared is what is handed in. Task
+    ids in the answer are readable ids. Reads through *session*; writes no row."""
+    from . import landing_queue
+    from .db.models import TaskLanding
+    from .project_checks import _snapshot_task_checkout
+
+    repo_root = await _repo_root(session, task.project_id)
+    ours = _task_branch(task)
+    if repo_root is None or ours is None:
+        return HandIn()
+    await _snapshot_task_checkout(repo_root, task, agent)
+    if not await asyncio.to_thread(worktrees._resolves, repo_root, ours):
+        return HandIn()
+    landing = await landing_branch(session, task, repo_root)
+    if landing is None:
+        return HandIn()
+    rows = list(
+        (
+            await session.execute(
+                select(TaskLanding)
+                .where(TaskLanding.project_id == task.project_id, TaskLanding.task_id != task.id)
+                .order_by(TaskLanding.created_at.desc(), TaskLanding.id.desc())
+                .limit(_ATTRIBUTION_LANDINGS)
+            )
+        ).scalars()
+    )
+    queued = sorted(
+        (row for row in rows if row.state in landing_queue.OPEN),
+        key=lambda row: (row.order_key, row.id),
+    )
+    settled = [
+        (row.task_id, [row.landed_sha] if row.landed_sha else landing_queue.target_shas(row))
+        for row in rows
+        if row.state not in landing_queue.OPEN
+    ]
+    conflicts, overlaps = await asyncio.to_thread(
+        _hand_in_comparison,
+        repo_root,
+        ours,
+        landing,
+        [(row.task_id, landing_queue.target_shas(row)) for row in queued],
+        settled,
+    )
+    named: Dict[str, str] = {}
+    for task_id in {c["with_task"] for c in conflicts} | {o["task"] for o in overlaps}:
+        other = await session.get(Task, task_id) if task_id else None
+        if other is not None:
+            named[task_id] = other.display_id
+    for item, key in [*((c, "with_task") for c in conflicts), *((o, "task") for o in overlaps)]:
+        rid = named.get(item[key] or "")
+        item[key] = rid
+        if item["target"].startswith("approved "):
+            item["target"] = f"approved {rid or 'work'}"
+    return HandIn(conflicts=conflicts, overlaps=overlaps, target=landing)
+
+
+async def record_hand_in_refused(
+    task: Task, hand_in: HandIn, *, run_id: Optional[str] = None
+) -> None:
+    """Write one `hand_in_refused` row per refused conflict, in its own transaction: the refusal
+    rolls back the completing request's session, and the record of it must stay. Never raises."""
+    try:
+        async with async_session_factory() as session:
+            for item in hand_in.conflicts:
+                rid = item["with_task"]
+                other = None
+                if rid:
+                    other = (
+                        await session.execute(
+                            select(Task.id).where(
+                                Task.project_id == task.project_id,
+                                (Task.readable_id == rid) | (Task.id == rid),
+                            )
+                        )
+                    ).scalar_one_or_none()
+                who = rid or f"its landing branch {hand_in.target}"
+                session.add(
+                    new_row(
+                        project_id=task.project_id,
+                        kind="hand_in_refused",
+                        task_id=task.id,
+                        other_task_id=other,
+                        paths=item["paths"],
+                        target=item["target"],
+                        run_id=run_id,
+                        detail=(
+                            f"{task.display_id}'s hand-in was refused: "
+                            f"{', '.join(item['paths'])} conflict with {who}."
+                        ),
+                    )
+                )
+            await session.commit()
+    except Exception:  # noqa: BLE001 -- the refusal stands without its record
+        logger.warning("could not record the refused hand-in of %s", task.id, exc_info=True)
