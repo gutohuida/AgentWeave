@@ -652,7 +652,9 @@ async def read_vault_map(
     root, private = await vault_routes.roots(session, actor.project_id)
     # Paged in the map's own order, which no read changes; only the page is given its counts, so
     # a vault_read between two pages cannot move an entry across a cursor.
-    whole = await asyncio.to_thread(vault.build_map, root, private)
+    # Only promoted lessons, as the agents' search answers by default (FR-12 of
+    # `lessons-are-items-with-a-trigger-scope-and-life-cycle`); the operator's map shows them all.
+    whole = await asyncio.to_thread(vault.build_map, root, private, promoted_lessons_only=True)
     try:
         page = vault.page_map(
             whole, cursor=cursor, kind=kind, type=type, since=since, source=source

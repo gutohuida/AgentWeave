@@ -2633,8 +2633,13 @@ async def _vault_index_lines(db: AsyncSession, project_id: str) -> List[str]:
     try:
         workspace = await project_workspace.resolve_project_workspace(db, project_id)
         settings = await vault.get_settings(db, project_id)
+        # Counted as the agent's own map lists it: promoted lessons only (FR-12 of
+        # `lessons-are-items-with-a-trigger-scope-and-life-cycle`).
         entries = await asyncio.to_thread(
-            vault.build_map, workspace.root, Path(settings["effective_private_location"])
+            vault.build_map,
+            workspace.root,
+            Path(settings["effective_private_location"]),
+            promoted_lessons_only=True,
         )
     except (project_workspace.ProjectWorkspaceError, OSError) as exc:
         logger.warning("Vault index left out of %s's context: %s", project_id, exc)
