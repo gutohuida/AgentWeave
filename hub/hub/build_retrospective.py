@@ -2276,7 +2276,9 @@ async def list_for_documents(
                 # read in parts records each part's call on its own firing; this is the last's.
                 "spend": manager.firing_spend([data]),
                 "parts": data.get("parts", 1),
-                "vault_source": None,
+                # A firing before lesson entries linked its one `document` source; a newer one
+                # records none, so this is None for it (LAITS-10).
+                "vault_source": data.get("vault_source"),
                 "lesson_entries": data.get("lesson_entries") or [],
                 "report": data.get("report"),
             }
