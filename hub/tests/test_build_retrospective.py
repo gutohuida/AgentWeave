@@ -57,6 +57,10 @@ def finding(text, *cites):
     return br.Finding(text=text, cites=list(cites))
 
 
+def lesson(text, *cites, **fields):
+    return br.LessonDraft(text=text, cites=list(cites), **fields)
+
+
 class _Worker:
     """Stands in for `run_worker`: every call answers *answer*, or fails with a spawn failure."""
 
@@ -837,7 +841,7 @@ async def test_a_readable_id_cites_its_task_and_a_mixed_citation_is_dropped(app)
     )
     record = await _record()
     answer = br.RetrospectiveAnswer(
-        lessons=[finding("by readable id", "RD-1"), finding("half outside", "t1", "t-other")]
+        lessons=[lesson("by readable id", "RD-1"), lesson("half outside", "t1", "t-other")]
     )
     report, grounded = br.build_report(record, answer, at(100))
     assert grounded and report["dropped"] == 1
@@ -868,10 +872,10 @@ async def test_a_requirement_may_be_cited_beside_a_record_but_not_alone(app):
     record = await _record()
     answer = br.RetrospectiveAnswer(
         lessons=[
-            finding("beside a record", "t1", "spreq-1"),
-            finding("by FR id", "t1", "FR-1"),
-            finding("alone", "spreq-1"),
-            finding("another document's", "t1", "spreq-2"),
+            lesson("beside a record", "t1", "spreq-1"),
+            lesson("by FR id", "t1", "FR-1"),
+            lesson("alone", "spreq-1"),
+            lesson("another document's", "t1", "spreq-2"),
         ],
         send_backs=[
             br.SendBackDraft(transition_id="m1", cause="spec", cites=["m1", "spreq-1"]),
@@ -912,7 +916,7 @@ async def test_the_retrospective_reads_the_stored_side_fault_side(app):
 
 @pytest.mark.asyncio
 async def test_the_list_is_newest_first_with_what_the_page_shows(app, auth_headers, worker):
-    fake = worker(br.RetrospectiveAnswer(lessons=[finding("one", "t1")]))
+    fake = worker(br.RetrospectiveAnswer(lessons=[lesson("one", "t1")]))
     await _configure(app, auth_headers, model=HAIKU)
     await _seed(_document(), _task("t1", status="approved"))
     assert await _fire() == "written"
@@ -959,11 +963,34 @@ def distils(monkeypatch):
     return queued
 
 
+@pytest.fixture
+def anchors(monkeypatch):
+    """The files and capabilities the document's tasks declare; the test document has no file."""
+
+    async def fake(plan):
+        return ["hub/a.py"], []
+
+    monkeypatch.setattr(br, "_build_anchors", fake)
+
+
+async def _lesson_entries():
+    from hub import lesson_challenger
+
+    async with async_session_factory() as session:
+        roots = await lesson_challenger._roots(session, P)
+    return vault.list_lessons(roots.project_root, roots.private_root)
+
+
 @pytest.mark.asyncio
-async def test_vault_source_added_once_tracked_dated_and_queued(app, auth_headers, worker, distils):
+async def test_each_lesson_is_a_candidate_entry_and_no_source_is_added(
+    app, auth_headers, worker, distils, anchors
+):
     worker(
         br.RetrospectiveAnswer(
-            lessons=[finding("Write the send-back's class down", "t1")],
+            lessons=[
+                lesson("Write the send-back's class down", "t1", paths=["hub/b.py"]),
+                lesson("Name the file", "t1", rule="Name the file", reason="It was missed."),
+            ],
             improvements=[br.Improvement(label="specs", text="Name the file", cites=["t1"])],
         )
     )
@@ -974,30 +1001,56 @@ async def test_vault_source_added_once_tracked_dated_and_queued(app, auth_header
     assert await _fire() == "written"
     await br.settled()
 
-    (source,) = await _sources(app, auth_headers)
-    assert source["visibility"] == "tracked" and source["dated"]
-    assert "Retro demo" in source["name"]
-    assert distils == [(P, source["id"], distillation.UPLOADED)]
+    assert [s for s in await _sources(app, auth_headers) if s["type"] == "document"] == []
+    assert distils == []
+    entries = await _lesson_entries()
+    assert len(entries) == 2
+    by_rule = {e["lesson"]["rule"]: e["lesson"] for e in entries}
+    assert all(e["lesson"]["state"] == "candidate" for e in entries)
+    assert by_rule["Write the send-back's class down"]["trigger"]["paths"] == ["hub/b.py"]
+    named = by_rule["Name the file"]
+    assert named["trigger"]["paths"] == ["hub/a.py"] and named["reason"] == "It was missed."
+    assert named["cites"] == ["t1"] and named["origin"]["kind"] == "retrospective"
     (listed,) = await _listed(app, auth_headers)
-    assert listed["vault_source"] == source["id"]
-    whole = await app.get(f"{BASE}/vault/entries/{source['id']}", headers=auth_headers)
-    assert whole.status_code == 200, whole.text
-    text = json.dumps(whole.json())
-    assert PATH in text and "Write the send-back's class down" in text and "Name the file" in text
+    assert [row["text"] for row in listed["report"]["lessons"]][0].startswith("Write")
+    assert len(listed["lesson_entries"]) == 2 and listed["vault_source"] is None
+    for section in (
+        "where_time_went",
+        "send_backs",
+        "spec_missed",
+        "staffing",
+        "cost",
+        "friction",
+        "what_worked",
+        "improvements",
+        "lessons",
+    ):
+        assert section in listed["report"]
 
 
 @pytest.mark.asyncio
-async def test_a_failed_or_empty_firing_adds_no_source(app, auth_headers, worker, distils):
+async def test_a_lesson_with_no_trigger_to_draw_is_not_written(app, auth_headers, worker, distils):
+    worker(br.RetrospectiveAnswer(lessons=[lesson("about everything", "t1")]))
+    await _configure(app, auth_headers)
+    await _seed(_document(), _task("t1", status="approved"))
+    assert await _fire() == "written"
+    assert await _lesson_entries() == []
+    (listed,) = await _listed(app, auth_headers)
+    assert listed["report"]["lessons"] and listed["lesson_entries"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_or_empty_firing_writes_no_lesson(app, auth_headers, worker, distils):
     fake = worker(fail=True)
     await _configure(app, auth_headers)
     await _seed(_document(), _task("t1", status="approved"))
     assert await _fire() == "failed"
     # Empty: all the model said was ungrounded.
     fake.fail = False
-    fake.answer = br.RetrospectiveAnswer(lessons=[finding("from nowhere")])
+    fake.answer = br.RetrospectiveAnswer(lessons=[lesson("from nowhere")])
     assert await _fire() == "empty"
     await br.settled()
-    assert await _sources(app, auth_headers) == [] and distils == []
+    assert await _lesson_entries() == [] and distils == []
     empty, failed = await _listed(app, auth_headers)
     assert (empty["outcome"], failed["outcome"]) == ("empty", "failed")
     assert empty["report"]["dropped"] == 1
@@ -1005,9 +1058,9 @@ async def test_a_failed_or_empty_firing_adds_no_source(app, auth_headers, worker
 
 @pytest.mark.asyncio
 async def test_a_vault_that_refuses_the_lessons_leaves_the_report_written(
-    app, auth_headers, worker, distils, monkeypatch
+    app, auth_headers, worker, distils, anchors, monkeypatch
 ):
-    worker(br.RetrospectiveAnswer(lessons=[finding("one", "t1")]))
+    worker(br.RetrospectiveAnswer(lessons=[lesson("one", "t1")]))
     await _configure(app, auth_headers)
     await _seed(_document(), _task("t1", status="approved"))
 
@@ -1018,7 +1071,52 @@ async def test_a_vault_that_refuses_the_lessons_leaves_the_report_written(
     assert await _fire() == "written"
     (listed,) = await _listed(app, auth_headers)
     assert listed["report"] and "did not reach the vault" in listed["detail"]
-    assert listed["vault_source"] is None and distils == []
+    assert listed["lesson_entries"] == [] and distils == []
+
+
+@pytest.mark.asyncio
+async def test_a_finished_build_retires_a_lesson_whose_path_is_gone_and_revalidates_the_rest(
+    app, auth_headers, monkeypatch
+):
+    """Run whether or not the retrospective job is on (it is never configured here)."""
+    from hub import lesson_challenger, lessons
+
+    async def fake(plan):
+        return ["gone/x.py", "kept/y.py"], []
+
+    monkeypatch.setattr(br, "_build_anchors", fake)
+    monkeypatch.setattr(lesson_challenger, "_main_paths", lambda roots: ["kept/y.py"])
+    await _seed(_document(), _task("t1", status="approved"))
+    async with async_session_factory() as session:
+        roots = await lesson_challenger._roots(session, P)
+
+    def promoted(rule, path):
+        entry = lessons.write_candidate(
+            roots.project_root,
+            roots.private_root,
+            rule=rule,
+            reason="why",
+            cites=["t1"],
+            origin={"kind": "retrospective", "build": "build-1"},
+            paths=[path],
+            made_by={"job": "build-retrospective"},
+        )
+        vault.update_lesson(
+            roots.project_root,
+            roots.private_root,
+            entry["id"],
+            lambda b: {**b, "state": "promoted", "last_validated": "2020-01-01"},
+        )
+        return entry["id"]
+
+    gone, kept = promoted("Gone rule", "gone/x.py"), promoted("Kept rule", "kept/y.py")
+    assert await br.revalidate_lessons(P, DOC) == [gone]
+    blocks = {e["id"]: e["lesson"] for e in await _lesson_entries()}
+    assert blocks[gone]["state"] == "retired"
+    assert "gone/x.py" in blocks[gone]["closed"]["reason"]
+    assert blocks[gone]["closed"]["by"] == "revalidation"
+    assert blocks[kept]["state"] == "promoted"
+    assert blocks[kept]["last_validated"] == datetime.now(timezone.utc).date().isoformat()
 
 
 # ---------------------------------------------------------------------------

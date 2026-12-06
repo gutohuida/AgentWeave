@@ -24,7 +24,7 @@ from .test_build_retrospective import (
     _listed,
     _seed,
     _task,
-    finding,
+    lesson,
 )
 
 LIMIT = 11_000
@@ -59,7 +59,7 @@ class _Reader:
     """Answers every call; a reading call's folder is listed and read while the call runs."""
 
     def __init__(self, answer=None, refuse_inline=False) -> None:
-        self.answer = answer or br.RetrospectiveAnswer(lessons=[finding("read it", "t1")])
+        self.answer = answer or br.RetrospectiveAnswer(lessons=[lesson("read it", "t1")])
         self.refuse_inline = refuse_inline
         self.calls = []
 
@@ -184,16 +184,16 @@ async def test_a_part_refused_as_too_long_divides_the_build_by_the_providers_cou
 ):
     """A runner that cannot read files: the first division's part is refused, with a count that
     says the characters ran at one to a token, and the build is divided again to fit it."""
-    monkeypatch.setattr(br, "input_limit", lambda model: 15_000)
+    monkeypatch.setattr(br, "input_limit", lambda model: 16_000)
     monkeypatch.setattr(br, "reads_files", lambda cli: False)
     calls = []
 
     async def fake(**kwargs):
         calls.append(kwargs)
         size = len(kwargs["prompt"])
-        if size > 12_000:  # one character to a token, against a 12,000-token window
-            return _too_long(prompt_tokens=size, limit_tokens=12_000)
-        return _ok(br.RetrospectiveAnswer(lessons=[finding("divided", "t1")]))
+        if size > 13_000:  # one character to a token, against a 13,000-token window
+            return _too_long(prompt_tokens=size, limit_tokens=13_000)
+        return _ok(br.RetrospectiveAnswer(lessons=[lesson("divided", "t1")]))
 
     monkeypatch.setattr(br, "run_worker", fake)
     await _configure(app, auth_headers)
@@ -207,9 +207,9 @@ async def test_a_part_refused_as_too_long_divides_the_build_by_the_providers_cou
     assert await _fire() == "written"
 
     parts = [c for c in calls if c["prompt_version"] == br.PART_PROMPT_VERSION]
-    refused = [c for c in parts if len(c["prompt"]) > 12_000]
+    refused = [c for c in parts if len(c["prompt"]) > 13_000]
     assert len(refused) == 1 and parts[0] is refused[0]
-    # Divided again at 12,000 tokens x one character x the usable share: every part fits.
+    # Divided again at 13,000 tokens x one character x the usable share: every part fits.
     assert len(parts) > 2
-    assert all(len(c["prompt"]) <= 9_600 for c in parts[1:])
+    assert all(len(c["prompt"]) <= 10_400 for c in parts[1:])
     assert calls[-1]["prompt_version"] == br.FINAL_PROMPT_VERSION
