@@ -701,3 +701,33 @@ async def test_a_business_type_filter_returns_no_lesson(app, auth_headers, tmp_p
                 tmp_path, private, "refund basket", type=business, state=state
             )["hits"]
             assert lesson_id not in [h["id"] for h in hits], business
+
+
+@pytest.mark.asyncio
+async def test_each_background_distillation_is_one_distil_work_span(
+    app, auth_headers, monkeypatch, tmp_path
+) -> None:
+    """`distil_in_background` is what `traced_work("distil")` wraps, with its source and trigger;
+    the lesson lookup it makes first opens no span of its own."""
+    import contextlib
+
+    from hub import traces
+
+    opened: list = []
+
+    @contextlib.asynccontextmanager
+    async def work(kind, project_id, *, quiet=False, **attributes):
+        opened.append((kind, project_id, attributes))
+        yield None
+
+    monkeypatch.setattr(traces, "work", work)
+    lesson_id = await _lesson(app, auth_headers, tmp_path)
+    await distillation.distil_in_background("proj-test", lesson_id, trigger=distillation.CHANGED)
+    assert await distillation._is_lesson("proj-test", lesson_id) is True
+    assert opened == [
+        (
+            "distil",
+            "proj-test",
+            {"aw.vault.source.id": lesson_id, "aw.work.trigger": distillation.CHANGED},
+        )
+    ]

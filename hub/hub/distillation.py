@@ -813,9 +813,6 @@ async def unread_note(project_id: str, source_id: str, word: str) -> str:
     return f"{opening} Distil the source to read it."
 
 
-@traces.traced_work(
-    "distil", attributes={"aw.vault.source.id": "source_id", "aw.work.trigger": "trigger"}
-)
 async def _is_lesson(project_id: str, source_id: str) -> bool:
     """Whether *source_id* is a lesson item; False when the project or the source cannot be read,
     which `prepare` then reports as it does today."""
@@ -834,6 +831,9 @@ async def _is_lesson(project_id: str, source_id: str) -> bool:
     return found is not None and found[0].get("type") == vault.LESSON
 
 
+@traces.traced_work(
+    "distil", attributes={"aw.vault.source.id": "source_id", "aw.work.trigger": "trigger"}
+)
 async def distil_in_background(project_id: str, source_id: str, *, trigger: str) -> None:
     """The background entry point: a source that cannot be distilled now is a silent no-op (the
     upload's floor is the source itself), and nothing here raises into the event loop. With the
