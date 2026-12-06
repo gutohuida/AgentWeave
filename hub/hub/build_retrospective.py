@@ -9,8 +9,10 @@ model writes judgements; no number in a report is the model's.
 
 **The report lives on the firing's `manager_job_fired` event**, as spec-vault-check's conflicts do,
 so there is no table and no migration: `list_for_document` reads a document's firings, written or
-not, newest first. A written retrospective also adds one dated, tracked vault source holding its
-lessons, queued for distillation (a no-op while that job is off).
+not, newest first. A written retrospective also writes each of its lessons as a `candidate` lesson
+entry with a trigger (`lessons.write_candidate`); it writes no document source and queues no
+distillation. When a build finishes, whether or not this job is on, the promoted lessons whose
+trigger overlaps the build are re-checked against the main branch (`revalidate_lessons`).
 
 A build too large for one call to the chosen model is **read from files** when the job's runner can
 read them (`review_reading`): the Hub writes the record into the call's working directory, a file
@@ -32,6 +34,7 @@ its own task after the commit.
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import json
 import logging
 import re
@@ -48,12 +51,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from . import (
-    distillation,
     manager,
     model_catalog,
     project_workspace,
     send_back_faults,
     spec_amendments,
+    spec_documents,
     spec_reconcile,
     vault,
 )
@@ -98,7 +101,7 @@ logger = logging.getLogger(__name__)
 JOB = manager.BUILD_RETROSPECTIVE
 REQUESTED = "requested"
 LAST_TASK_APPROVED = "last_task_approved"
-PROMPT_VERSION = "build-retrospective-1"
+PROMPT_VERSION = "build-retrospective-2"
 #: A whole build is a long read; the worker's default of three minutes is for a sentence or two.
 TIMEOUT_SECONDS = 15 * 60
 RECORD_START, RECORD_END = "--- build record ---", "--- end of build record ---"
@@ -177,6 +180,19 @@ class Improvement(BaseModel):
     cites: List[str] = Field(default_factory=list)
 
 
+class LessonDraft(Finding):
+    """A lesson with the trigger that says when it applies (D4). `text` is the lesson as the report
+    shows it; an empty `rule` or `reason` is read as `text`, and an empty trigger is drawn from the
+    build by the Hub (`_trigger_for`)."""
+
+    paths: List[str] = Field(default_factory=list)
+    capability: Optional[str] = None
+    reason_classes: List[str] = Field(default_factory=list)
+    rule: str = ""
+    reason: str = ""
+    example: Optional[str] = None
+
+
 class RetrospectiveAnswer(BaseModel):
     where_time_went: List[Finding] = Field(default_factory=list)
     send_backs: List[SendBackDraft] = Field(default_factory=list)
@@ -186,7 +202,7 @@ class RetrospectiveAnswer(BaseModel):
     friction: List[Finding] = Field(default_factory=list)
     what_worked: List[Finding] = Field(default_factory=list)
     improvements: List[Improvement] = Field(default_factory=list)
-    lessons: List[Finding] = Field(default_factory=list)
+    lessons: List[LessonDraft] = Field(default_factory=list)
 
 
 class CannotReviewError(Exception):
@@ -209,8 +225,10 @@ _READING = (
 )
 _REPLY = (
     "Reply with only a JSON object with these keys: where_time_went, spec_missed, staffing, cost, "
-    "friction, what_worked and lessons, each a list of "
-    '{"text": "...", "cites": ["<id>"]}; send_backs, a list of {"transition_id": "<the send-back '
+    "friction and what_worked, each a list of "
+    '{"text": "...", "cites": ["<id>"]}; lessons, each also with "rule", "reason", "example", '
+    '"paths" (files or folders), "capability" and "reason_classes", which say when it applies; '
+    'send_backs, a list of {"transition_id": "<the send-back '
     'transition\'s id>", "task_id": "<id>", "explanation": "...", '
     '"cites": ["<id>"]}, with one entry for each entry of the record\'s send_backs; and '
     'improvements, a list of {"label": "code_and_checks|specs|staffing_and_running|tooling", '
@@ -1204,6 +1222,24 @@ def _kept_findings(
     return kept, len(drafts) - len(kept)
 
 
+def _kept_lessons(
+    drafts: List[LessonDraft], known: Dict[str, str], requirements: Set[str]
+) -> Tuple[List[Dict[str, Any]], int]:
+    """The grounded lessons, each with its text, cites and whatever trigger fields it gave."""
+    kept: List[Dict[str, Any]] = []
+    for draft in drafts:
+        cites = grounded_cites(draft.cites, known, requirements)
+        if cites is None or not draft.text.strip():
+            continue
+        row: Dict[str, Any] = {"text": draft.text.strip(), "cites": cites}
+        for name in ("paths", "capability", "reason_classes", "rule", "reason", "example"):
+            value = getattr(draft, name)
+            if value:
+                row[name] = value
+        kept.append(row)
+    return kept, len(drafts) - len(kept)
+
+
 def _kept_improvements(
     drafts: List[Improvement], known: Dict[str, str], requirements: Set[str]
 ) -> Tuple[List[Dict[str, Any]], int]:
@@ -1258,7 +1294,8 @@ def grounded_review(record: BuildRecord, answer: RetrospectiveAnswer) -> Tuple[D
     review: Dict[str, Any] = {}
     dropped = 0
     for name in FINDING_SECTIONS:
-        review[name], lost = _kept_findings(getattr(answer, name), known, requirements)
+        keep = _kept_lessons if name == "lessons" else _kept_findings
+        review[name], lost = keep(getattr(answer, name), known, requirements)
         dropped += lost
     review["improvements"], lost = _kept_improvements(answer.improvements, known, requirements)
     dropped += lost
@@ -1287,7 +1324,8 @@ def build_report(
     dropped = dropped_in_parts
     sections: Dict[str, List[Dict[str, Any]]] = {}
     for name in FINDING_SECTIONS:
-        sections[name], lost = _kept_findings(getattr(answer, name), known, requirements)
+        keep = _kept_lessons if name == "lessons" else _kept_findings
+        sections[name], lost = keep(getattr(answer, name), known, requirements)
         dropped += lost
     improvements, lost = _kept_improvements(answer.improvements, known, requirements)
     dropped += lost
@@ -1465,58 +1503,96 @@ def subject_of(plan: Plan, extra: Optional[Dict[str, Any]] = None) -> Dict[str, 
     return {**(extra or {}), "document": plan.document_id, "path": plan.document_path}
 
 
-def vault_content(plan: Plan, report: Dict[str, Any], at: datetime) -> str:
-    """The source a written retrospective adds: its lessons and improvements, each with what it
-    cites, naming the document. A report with neither gives whatever findings it kept."""
-    lines = [
-        f"# Build retrospective of {plan.document_title}",
-        "",
-        f"Document: {plan.document_path} ({plan.document_id})",
-        f"Made: {at.isoformat()}",
-        "",
-    ]
-
-    def add(heading: str, rows: List[Dict[str, Any]]) -> None:
-        if not rows:
-            return
-        lines.extend([f"## {heading}", ""])
-        for row in rows:
-            label = f"[{row['label']}] " if row.get("label") else ""
-            lines.append(f"- {label}{row['text']} (cites: {', '.join(row['cites'])})")
-        lines.append("")
-
-    add("Lessons", report["lessons"])
-    add("What to improve", report["improvements"])
-    if not report["lessons"] and not report["improvements"]:
-        add("What worked", report["what_worked"])
-        for name, heading in (
-            ("where_time_went", "Where the time went"),
-            ("spec_missed", "What the spec missed"),
-            ("staffing", "Staffing"),
-            ("cost", "Cost"),
-            ("friction", "Friction"),
-        ):
-            add(heading, report[name]["findings"])
-    return redact_text_secrets("\n".join(lines))
+async def _build_anchors(plan: Plan) -> Tuple[List[str], List[str]]:
+    """The files the document's tasks declare and the capabilities it changes, read from its
+    payload: where a lesson's trigger is drawn from, and what a finished build is checked against
+    (D5). Neither when the file cannot be read."""
+    try:
+        async with async_session_factory() as db:
+            workspace = await project_workspace.resolve_project_workspace(db, plan.project_id)
+        payload = await asyncio.to_thread(
+            spec_documents.read_payload, workspace, plan.document_path
+        )
+    except Exception:  # noqa: BLE001 -- a missing or unreadable document leaves no anchors
+        return [], []
+    payload = payload or {}
+    files: List[str] = []
+    for task in payload.get("tasks") or []:
+        for path in task.get("files") or [] if isinstance(task, dict) else []:
+            if isinstance(path, str) and path not in files:
+                files.append(path)
+    link = payload.get("capabilities")
+    changes = link.get("changes") if isinstance(link, dict) else None
+    capabilities = [c for c in changes or [] if isinstance(c, str)]
+    return files, capabilities
 
 
-async def _add_lessons(plan: Plan, report: Dict[str, Any], at: datetime) -> Dict[str, Any]:
+def _capability_name(capability: str) -> str:
+    """A capability's folder name, whether it is named by path or by name."""
+    name = capability.strip().replace("\\", "/").strip("/")
+    name = name.removesuffix("/spec.json")
+    return name.rsplit("/", 1)[-1]
+
+
+def _trigger_for(
+    draft: Dict[str, Any], record: BuildRecord, files: List[str], capabilities: List[str]
+) -> Dict[str, Any]:
+    """The trigger of a lesson: what the model gave, else what the build itself shows (D4): the
+    files its tasks declare, the capability it changes, and the reason classes of the send-backs the
+    lesson cites."""
+    classes = list(draft.get("reason_classes") or [])
+    if not classes:
+        cited = set(draft.get("cites") or [])
+        classes = sorted(
+            {
+                move.reason_class
+                for move in record.transitions
+                if move.to_status == "revision_needed"
+                and move.reason_class
+                and (move.id in cited or move.task_id in cited)
+            }
+        )
+    return {
+        "paths": list(draft.get("paths") or files),
+        "capability": draft.get("capability") or (capabilities[0] if capabilities else None),
+        "reason_classes": classes,
+    }
+
+
+async def _add_lessons(plan: Plan, record: BuildRecord, report: Dict[str, Any]) -> List[str]:
+    """Write each lesson of the report as a `candidate` lesson entry (D4), no document source and
+    no distillation, and start each one's challenge. A lesson whose trigger the build cannot fill
+    in is not written. Answers the entries' ids."""
+    from . import lesson_challenger, lessons
+
     async with async_session_factory() as db:
         workspace = await project_workspace.resolve_project_workspace(db, plan.project_id)
         settings = await vault.get_settings(db, plan.project_id)
-    day = at.strftime("%Y-%m-%d")
-    return await asyncio.to_thread(
-        vault.add_source,
-        workspace.root,
-        Path(settings["effective_private_location"]),
-        name=f"Build retrospective of {plan.document_title}, {day}"[: vault.MAX_NAME_CHARS],
-        type="document",
-        content=vault_content(plan, report, at),
-        visibility="tracked",
-        dated=day,
-        added_by="manager",
-        made_by={"job": vault.LESSON_JOB},
-    )
+    private = Path(settings["effective_private_location"])
+    files, capabilities = await _build_anchors(plan)
+    build = record.builds[-1].id if record.builds else None
+    written: List[str] = []
+    for draft in report["lessons"]:
+        trigger = _trigger_for(draft, record, files, capabilities)
+        if not (trigger["paths"] or trigger["capability"] or trigger["reason_classes"]):
+            continue
+        entry = await asyncio.to_thread(
+            lessons.write_candidate,
+            workspace.root,
+            private,
+            rule=redact_text_secrets(draft.get("rule") or draft["text"]),
+            reason=redact_text_secrets(draft.get("reason") or draft["text"]),
+            cites=draft["cites"],
+            origin={"kind": "retrospective", "build": build},
+            paths=trigger["paths"],
+            capability=trigger["capability"],
+            reason_classes=trigger["reason_classes"],
+            example=draft.get("example"),
+            made_by={"job": vault.LESSON_JOB},
+        )
+        written.append(entry["id"])
+        lesson_challenger.fire(plan.project_id, entry["id"])
+    return written
 
 
 async def _ask(
@@ -1707,7 +1783,6 @@ async def review(plan: Plan, *, trigger: str, subject: Dict[str, Any]) -> str:
     if in_parts is not None:
         # This event's `usage` stays its own call's, so nothing that sums firings counts it twice.
         extra["total_cost_usd_micros"] = in_parts.spent
-    source: Optional[Dict[str, Any]] = None
     if in_parts is not None and in_parts.failure is not None:
         outcome, detail = "failed", in_parts.failure
     elif result is None or not result.ok or not isinstance(result.parsed, RetrospectiveAnswer):
@@ -1736,8 +1811,7 @@ async def review(plan: Plan, *, trigger: str, subject: Dict[str, Any]) -> str:
                 how = ""
             detail = f"Reviewed {len(record.tasks)} tasks{how}; {report['dropped']} claims dropped."
             try:
-                source = await _add_lessons(plan, report, now)
-                extra["vault_source"] = source["id"]
+                extra["lesson_entries"] = await _add_lessons(plan, record, report)
             except (vault.VaultError, project_workspace.ProjectWorkspaceError) as exc:
                 detail += f" Its lessons did not reach the vault: {exc}"
     async with async_session_factory() as db:
@@ -1756,13 +1830,6 @@ async def review(plan: Plan, *, trigger: str, subject: Dict[str, Any]) -> str:
             usage=manager.usage_record(result.usage) if result is not None else None,
             answer=manager.answer_record(result),
             extra=extra,
-        )
-    if source is not None:
-        # A no-op while the distillation job is off, and never part of this firing's time.
-        _spawn(
-            distillation.distil_in_background(
-                plan.project_id, source["id"], trigger=distillation.UPLOADED
-            )
         )
     return outcome
 
@@ -1932,6 +1999,7 @@ async def _fire_automatic(project_id: str, document_id: str, task_id: str) -> No
 
 
 _PENDING_KEY = "build_retrospective_pending"
+_REVALIDATE_KEY = "lesson_revalidation_pending"
 
 #: Firings waiting for the run that approved their last task to end, by that run's id. An approval
 #: by a reviewer happens inside the reviewer's turn, whose end and usage are recorded only when it
@@ -1942,6 +2010,85 @@ _run_end_timers: Dict[str, "asyncio.Task[None]"] = {}
 #: How long a firing waits for its approving run to end before it fires anyway: a run that dies
 #: without its end being recorded (a `dead_run` stall) must not hold the build's review forever.
 RUN_END_WAIT_SECONDS = 15 * 60.0
+
+
+def _overlaps_build(trigger: Dict[str, Any], files: List[str], capabilities: List[str]) -> bool:
+    """Whether a lesson's trigger names one of the build's files (by path, folder or glob) or one
+    of the capabilities it changes."""
+    capability = trigger.get("capability")
+    if capability and _capability_name(capability) in {_capability_name(c) for c in capabilities}:
+        return True
+    for pattern in trigger.get("paths") or []:
+        wanted = pattern.strip().replace("\\", "/").strip("/")
+        for path in files:
+            path = path.replace("\\", "/").strip("/")
+            if (
+                wanted
+                and (path == wanted or path.startswith(wanted + "/"))
+                or fnmatch.fnmatchcase(path, pattern)
+                or fnmatch.fnmatchcase(pattern, path)
+            ):
+                return True
+    return False
+
+
+async def revalidate_lessons(project_id: str, document_id: str) -> List[str]:
+    """Re-check the promoted lessons whose trigger overlaps the finished build (D5, FR-9), by
+    the Hub's own reading and no model: one whose every trigger path is gone from the main branch,
+    or whose capability is no longer current, is retired with that reason; any other has its
+    last-validated day set to today. Answers the ids it retired. Never raises."""
+    from . import lesson_challenger, lessons
+
+    try:
+        async with async_session_factory() as db:
+            document = await db.get(SpecDocument, document_id)
+            if document is None:
+                return []
+            plan = Plan(project_id, document.id, document.path, document.title, "", "", None)
+            files, capabilities = await _build_anchors(plan)
+            if not files and not capabilities:
+                return []
+            roots = await lesson_challenger._roots(db, project_id)
+            kept = await asyncio.to_thread(
+                vault.list_lessons, roots.project_root, roots.private_root
+            )
+            on_main = await asyncio.to_thread(lesson_challenger._main_paths, roots)
+            today = datetime.now(timezone.utc).date().isoformat()
+            retired: List[str] = []
+            for item in kept:
+                block = item["lesson"]
+                trigger = block["trigger"]
+                if item["archived"] or block["state"] != lessons.PROMOTED:
+                    continue
+                if not _overlaps_build(trigger, files, capabilities):
+                    continue
+                gone: List[str] = []
+                paths = trigger.get("paths") or []
+                if paths and on_main is not None:
+                    absent = [p for p in paths if not lesson_challenger._on_main(p, on_main)]
+                    if len(absent) == len(paths):
+                        gone.append(
+                            "every trigger path is gone from the main branch: " + ", ".join(absent)
+                        )
+                capability = trigger.get("capability")
+                if capability and not await lesson_challenger._current_capability(
+                    db, project_id, capability
+                ):
+                    gone.append(f"trigger capability {capability} is no longer current")
+                await asyncio.to_thread(
+                    lessons.revalidate,
+                    roots.project_root,
+                    roots.private_root,
+                    item["id"],
+                    gone="; ".join(gone) or None,
+                    today=today,
+                )
+                if gone:
+                    retired.append(item["id"])
+            return retired
+    except Exception:  # noqa: BLE001 -- a background task must not raise
+        logger.warning("lesson revalidation failed for %s", document_id, exc_info=True)
+        return []
 
 
 async def document_done(session: AsyncSession, project_id: str, document_id: str) -> bool:
@@ -1988,6 +2135,9 @@ async def fire_if_document_done(
             .order_by(TaskTransition.sequence.desc())
             .limit(1)
         )
+    session.sync_session.info.setdefault(_REVALIDATE_KEY, {})[
+        (task.project_id, task.spec_document_id)
+    ] = True
     fire_after_commit(session, task, run_id)
 
 
@@ -2059,14 +2209,17 @@ async def settled() -> None:
 def _fire_pending(session: Session) -> None:
     if session.in_nested_transaction():
         return
+    revalidating = session.info.pop(_REVALIDATE_KEY, {})
     pending = session.info.pop(_PENDING_KEY, {})
-    if not pending:
-        return
     try:
         asyncio.get_running_loop()
     except RuntimeError:
+        if not pending and not revalidating:
+            return
         logger.warning("no event loop to fire the retrospective; it will not fire for this event")
         return
+    for project_id, document_id in revalidating:
+        _spawn(revalidate_lessons(project_id, document_id))
     for (project_id, document_id), (task_id, run_id) in pending.items():
         if run_id is None:
             _spawn(_fire_automatic(project_id, document_id, task_id))
@@ -2080,6 +2233,7 @@ def _fire_pending(session: Session) -> None:
 def _drop_pending(session: Session, transaction) -> None:
     if transaction.parent is None:
         session.info.pop(_PENDING_KEY, None)
+        session.info.pop(_REVALIDATE_KEY, None)
 
 
 async def list_for_documents(
@@ -2122,7 +2276,8 @@ async def list_for_documents(
                 # read in parts records each part's call on its own firing; this is the last's.
                 "spend": manager.firing_spend([data]),
                 "parts": data.get("parts", 1),
-                "vault_source": data.get("vault_source"),
+                "vault_source": None,
+                "lesson_entries": data.get("lesson_entries") or [],
                 "report": data.get("report"),
             }
         )
