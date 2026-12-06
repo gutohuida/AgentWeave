@@ -250,12 +250,20 @@ async def record_repeat(
     *,
     build: str,
     entry: str,
+    cites: Iterable[str] = (),
+    reason: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Record that the lesson repeated in *build*, as the candidate *entry* the challenger judged a
-    repeat of it (FR-8), and answer its block. A build already recorded is not counted twice. 409
-    for a lesson that is rejected or retired."""
+    repeat of it (FR-8), and answer its block. *cites* and *reason* are the challenger's: the two
+    entries it judged the same, and why. A build already recorded is not counted twice. 409 for a
+    lesson that is rejected or retired."""
     if not build:
         raise vault.VaultError("A repeat names the build it came from.")
+    repeat: Dict[str, Any] = {"build": build, "entry": entry, "at": _now()}
+    if cites:
+        repeat["cites"] = list(cites)
+    if reason and reason.strip():
+        repeat["reason"] = reason.strip()
 
     def record(current: Dict[str, Any]) -> Dict[str, Any]:
         if current["state"] not in (CANDIDATE, PROMOTED):
@@ -263,11 +271,42 @@ async def record_repeat(
         if build in builds(current):
             return current
         repeats = list(current.get("repeats") or [])
-        repeats.append({"build": build, "entry": entry, "at": _now()})
+        repeats.append(repeat)
         return {**current, "repeats": repeats}
 
     await asyncio.to_thread(vault.update_lesson, project_root, private_root, lesson_id, record)
     return await evaluate_promotion(db, project_id, project_root, private_root, lesson_id)
+
+
+def record_repeat_of(
+    project_root: Path,
+    private_root: Path,
+    lesson_id: str,
+    *,
+    existing: str,
+    reason: str,
+    model: str,
+) -> Dict[str, Any]:
+    """Record on a candidate the challenger's verdict that it repeats lesson *existing* (FR-8): a
+    `stand` naming the lesson it repeats, with no state change and no promotion, since the repeat
+    is counted on *existing* and this candidate is then archived rather than kept as a second
+    lesson. Answers its block; 409 for a lesson that is not a candidate."""
+    if not reason or not reason.strip():
+        raise vault.VaultError("A challenge needs a reason.")
+    challenge = {
+        "verdict": "stand",
+        "reason": reason.strip(),
+        "model": model,
+        "at": _now(),
+        "repeats": existing,
+    }
+
+    def record(current: Dict[str, Any]) -> Dict[str, Any]:
+        if current["state"] != CANDIDATE:
+            raise vault.VaultError(f"This lesson is already {current['state']}.", status=409)
+        return {**current, "challenge": challenge}
+
+    return vault.update_lesson(project_root, private_root, lesson_id, record)
 
 
 def retire(

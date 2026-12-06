@@ -161,6 +161,23 @@ const TRACE_SETTINGS: TraceSettings = {
   retention_days_chosen: false,
 }
 
+// mock state: the lesson challenger on a Claude runner, as the retrospective is, so the route answers
+// `same_family_as` and the entry shows its warning (`lessons-are-items-with-a-trigger-scope-and-life-cycle` D9).
+const LESSON_CHALLENGER_JOB: ManagerJob = {
+  key: 'lesson-challenger',
+  title: 'Lesson challenger',
+  description:
+    "Challenges each candidate lesson as it is written. The Hub first rejects one whose citation resolves to no record, or whose path or capability is not on the main branch; the model then rejects one whose rule claims more than its citations show, or lets it stand, and says when it repeats a lesson already kept, which then records the repeat instead of keeping a second. It never promotes a lesson: a lesson that stands is promoted only when it repeats in two builds or a failed check backs it. Choose a model of another family than the lessons' deriver. Needs a runner. Off: candidates stay unchallenged and are never promoted.",
+  trigger: 'lesson_written',
+  needs_runner: true,
+  enabled: true,
+  runner_id: runners[0]?.id ?? null,
+  model: null,
+  mode: 'automatic',
+  firing_choice: null,
+  same_family_as: ['build-retrospective'],
+}
+
 /** The container a real Project settings route would be: it holds the fetched values, applies a
  *  patch (here to local state, in the app through the settings mutation) and says so in a toast. */
 export default function Settings({ route, go, now }: ScreenProps) {
@@ -176,7 +193,7 @@ export default function Settings({ route, go, now }: ScreenProps) {
     ] as ProjectSettings['checks'],
     generated_files: { paths: ['package-lock.json', 'hub/hub/static/ui/**'], command: 'npm install --package-lock-only && npm run build', timeout_seconds: 600 },
   }))
-  const [jobs, setJobs] = React.useState<ManagerJob[]>([...((managerJobsJson as unknown as { jobs?: ManagerJob[] }).jobs ?? []), PRE_MORTEM_JOB, SEND_BACK_CLASSIFIER_JOB])
+  const [jobs, setJobs] = React.useState<ManagerJob[]>([...((managerJobsJson as unknown as { jobs?: ManagerJob[] }).jobs ?? []), PRE_MORTEM_JOB, SEND_BACK_CLASSIFIER_JOB, LESSON_CHALLENGER_JOB])
   const [accounting, setAccounting] = React.useState<AccountingSnapshot>((accountingJson as unknown as AccountingSnapshot).project ? (accountingJson as unknown as AccountingSnapshot) : LEANER_ACCOUNTING)
   const [instructionText, setInstructionText] = React.useState(instructions.content)
   const [jobList, setJobList] = React.useState<Job[]>(LEANER_JOBS)
