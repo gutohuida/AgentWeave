@@ -62,6 +62,7 @@ from ... import (
     run_secrets,
     run_waits,
     runner_config_guard,
+    sibling_awareness,
     task_workspace,
     tool_server,
     traces,
@@ -4637,6 +4638,9 @@ async def _execute_run(
                     worktree=worktree,
                     snapshot_sha=snapshot_sha,
                 )
+                # Compare this branch with its running siblings' off the request path
+                # (`parallel-tasks-see-what-their-siblings-changed`, D3).
+                sibling_awareness.schedule_turn_end_comparison(run_id)
                 # A run that is over has stopped waiting on anything, so nothing it opened may
                 # still read as answerable. In the same transaction as `ended_at`: the two facts
                 # must not be separable by a reader.
@@ -5869,6 +5873,9 @@ async def _execute_rpc_run(
                     worktree=worktree,
                     snapshot_sha=snapshot_sha,
                 )
+                # Compare this branch with its running siblings' off the request path
+                # (`parallel-tasks-see-what-their-siblings-changed`, D3).
+                sibling_awareness.schedule_turn_end_comparison(run_id)
                 # See `_execute_run`. A no-op on the Codex path's own approvals, which expire
                 # themselves at their `asyncio.TimeoutError` — the guard is `status == "pending"`,
                 # so arriving second changes nothing rather than double-writing.

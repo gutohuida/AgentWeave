@@ -4544,6 +4544,11 @@ async def _compose_loop_briefing(
                 lines.extend([*duty, ""])
         if not is_review:
             lines.extend(await _briefing_revision_lines(session, claimed_task))
+            # What running siblings share with this task (`parallel-tasks-see-what-their-siblings-
+            # changed`, D8): after the revision lines, information only.
+            from . import sibling_awareness
+
+            lines.extend(await sibling_awareness.briefing_lines(session, claimed_task))
 
     if loop.purpose:
         lines.append(f"Purpose: {loop.purpose}")
