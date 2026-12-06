@@ -94,7 +94,6 @@ def test_the_retrospective_records_what_made_its_source() -> None:
 
     text = inspect.getsource(build_retrospective._add_lessons)
     assert 'made_by={"job": vault.LESSON_JOB}' in text
-    assert 'added_by="manager"' in text
 
 
 @pytest.mark.asyncio

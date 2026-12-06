@@ -378,6 +378,10 @@ async def _label_batch(
                     )
                 )
                 outcome.labelled.append(entry)
+                if decided_by == DECIDED_BY_CLASSIFIER:
+                    _settled_after_approval(
+                        db, item.project_id, item.task_id, item.transition_id, label.side
+                    )
             else:
                 outcome.discarded.append(entry)
                 if not item.has_rows:
@@ -620,6 +624,20 @@ async def _backfill_in_background(project_id: str) -> None:
         _backfilling.discard(project_id)
 
 
+def _settled_after_approval(
+    db: AsyncSession, project_id: str, task_id: str, transition_id: str, side: str
+) -> None:
+    """A side settled to work or spec: its lesson is derived once this commits, if the task is
+    approved by then and the send-back has none yet (`send_back_lessons`, FR-4). The backfill does
+    not call this: labelling history is not a send-back fixed now."""
+    from . import send_back_lessons
+
+    if side in send_back_lessons.DERIVING_SIDES:
+        send_back_lessons.fire_after_commit(
+            db, project_id, task_id, transition_id, trigger=send_back_lessons.SIDE_SETTLED
+        )
+
+
 # --- contest and overrule ------------------------------------------------------------------------
 
 
@@ -748,6 +766,7 @@ async def overrule(
             basis=basis[:4000],
         )
     )
+    _settled_after_approval(db, project_id, task_id, transition_id, side)
     await db.commit()
     rows = (await send_back_faults.rows_by_transition(db, [transition_id]))[transition_id]
     return send_back_faults.view(rows)

@@ -29,6 +29,9 @@ export interface ManagerJob {
   firing_choice?: { button: string; where: string; automatic: string | null } | null
   /** A job with a button: what all its firings in this project recorded, summed. */
   usage_total?: JobUsageTotal
+  /** The lesson challenger only: the lesson-deriving jobs whose model is of the same family as its
+   *  own, so they may share blind spots. Empty when none is, or it has no runner. */
+  same_family_as?: string[]
 }
 
 /** `firings` counts the job's firings; each other dimension is summed over those that reported it. */
@@ -346,6 +349,20 @@ export function useAddAliases() {
   const projectId = useConfigStore((state) => state.selectedProjectId)
   return useMutation({
     mutationFn: () => postJson<unknown>(`/api/v1/projects/${projectId}/manager/jobs/vault-alias-pass/run`),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'manager', 'runs'] })
+    },
+  })
+}
+
+/** "Turn old lessons into items": the one-time lesson pass over the old retrospective sources
+ *  (`lessons-are-items-with-a-trigger-scope-and-life-cycle` FR-11). Refused with 409 `{code, reason}`
+ *  once it has run, while the job is off, has no runner, or is running already. */
+export function useTurnOldLessonsIntoItems() {
+  const queryClient = useQueryClient()
+  const projectId = useConfigStore((state) => state.selectedProjectId)
+  return useMutation({
+    mutationFn: () => postJson<unknown>(`/api/v1/projects/${projectId}/manager/jobs/lesson-pass/run`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'manager', 'runs'] })
     },

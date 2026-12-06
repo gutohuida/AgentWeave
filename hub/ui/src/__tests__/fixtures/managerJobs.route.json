@@ -173,6 +173,53 @@
       }
     },
     {
+      "key": "lesson-challenger",
+      "title": "Lesson challenger",
+      "description": "Challenges each candidate lesson as it is written. The Hub first rejects one whose citation resolves to no record, or whose path or capability is not on the main branch; the model then rejects one whose rule claims more than its citations show, or lets it stand, and says when it repeats a lesson already kept, which then records the repeat instead of keeping a second. It never promotes a lesson: a lesson that stands is promoted only when it repeats in two builds or a failed check backs it. Choose a model of another family than the lessons' deriver. Needs a runner. Off: candidates stay unchallenged and are never promoted.",
+      "trigger": "lesson_written",
+      "needs_runner": true,
+      "enabled": false,
+      "runner_id": null,
+      "model": null,
+      "automatic": true,
+      "mode": "automatic",
+      "firing_choice": null,
+      "same_family_as": []
+    },
+    {
+      "key": "send-back-lessons",
+      "title": "Send-back lessons",
+      "description": "Draws one candidate lesson from each send-back whose side is work or spec, once its task is approved, or once its side is settled to work or spec after the approval. The lesson cites the send-back and the approval, and applies to the send-back's reason class and the files the task declares. Send-backs whose side is harness, merge, paperwork or still pending draw none and cost nothing. Each lesson is then challenged. Needs a runner. Off: send-backs leave no lessons.",
+      "trigger": "task_approved",
+      "needs_runner": true,
+      "enabled": false,
+      "runner_id": null,
+      "model": null,
+      "automatic": true,
+      "mode": "automatic",
+      "firing_choice": null
+    },
+    {
+      "key": "lesson-pass",
+      "title": "Lesson pass",
+      "description": "Turns the lessons of the build retrospectives written before lessons were items into candidate lessons: one model call per retrospective source, each lesson then challenged. Each source, and the facts citing only it, is archived once its lessons are written, and stays readable by id; restoring the sources the run lists undoes it. Runs only when you press Turn old lessons into items, never on its own, and once per project. Needs a runner. Off: the old retrospective facts stay among the vault's facts.",
+      "trigger": "button",
+      "needs_runner": true,
+      "enabled": false,
+      "runner_id": null,
+      "model": null,
+      "automatic": true,
+      "mode": null,
+      "firing_choice": {
+        "button": "Turn old lessons into items",
+        "where": "the Manager page",
+        "automatic": null
+      },
+      "usage_total": {
+        "firings": 0
+      }
+    },
+    {
       "key": "mender",
       "title": "Mender",
       "description": "When the project's work stalls -- a merge skipped or failed, a loop with nothing it can start, a refused turn, a dead run, or no progress for 30 minutes -- the mender reads the cause and unblocks the agents on its own: it resolves conflicts and lands the work without review. Before anything hardcore, such as touching changes it did not make, it leaves you a note under Needs you and does not do it; your answer wakes it later. Runs on the runner's CLI default model unless you choose one. Needs a runner. Off: stalls are only recorded.",

@@ -1691,10 +1691,10 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
         ),
         _Operation(
             tool="vault_search",
-            args="query, kind=None, type=None, since=None, source=None",
+            args="query, kind=None, type=None, since=None, source=None, state=None",
             method="GET",
             path="/vault/search-entries",
-            fields=("query", "kind", "type", "since", "source"),
+            fields=("query", "kind", "type", "since", "source", "state"),
             required=("query",),
             text=(
                 "search the project's knowledge vault for the entries that answer a question: at "
@@ -1704,8 +1704,9 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "lesson from a past build, and the sources a fact cites, with the total that "
                 "matched. Filters: kind (source or fact), type, since (YYYY-MM-DD) and source (a "
                 "src- id); when they leave nothing, unfiltered_total says how many match without "
-                "them. Search here before guessing at what the business decided, then read a hit "
-                "with vault_read."
+                "them. Lessons are returned only when promoted unless you pass state (candidate, "
+                "promoted, rejected or retired). Search here before guessing at what the business "
+                "decided, then read a hit with vault_read."
             ),
         ),
         _Operation(
@@ -2632,8 +2633,13 @@ async def _vault_index_lines(db: AsyncSession, project_id: str) -> List[str]:
     try:
         workspace = await project_workspace.resolve_project_workspace(db, project_id)
         settings = await vault.get_settings(db, project_id)
+        # Counted as the agent's own map lists it: promoted lessons only (FR-12 of
+        # `lessons-are-items-with-a-trigger-scope-and-life-cycle`).
         entries = await asyncio.to_thread(
-            vault.build_map, workspace.root, Path(settings["effective_private_location"])
+            vault.build_map,
+            workspace.root,
+            Path(settings["effective_private_location"]),
+            promoted_lessons_only=True,
         )
     except (project_workspace.ProjectWorkspaceError, OSError) as exc:
         logger.warning("Vault index left out of %s's context: %s", project_id, exc)

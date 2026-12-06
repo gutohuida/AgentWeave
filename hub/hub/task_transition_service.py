@@ -1910,6 +1910,13 @@ async def apply_transition(
 
         # After the approving run ends, where a run approved it, so its cost is in the record.
         await build_retrospective.fire_if_document_done(session, task, actor.run_id)
+        # Each send-back of this task whose side is work or spec is drawn into a candidate lesson
+        # once this commits, if the job is on (`send_back_lessons`, FR-4).
+        from . import send_back_lessons
+
+        send_back_lessons.fire_after_commit(
+            session, task.project_id, task.id, trigger=send_back_lessons.TASK_APPROVED
+        )
         # A prerequisite is met at approval (FR-6): each task waiting on this one is asked again,
         # and released to its builder once nothing else holds it (FR-3).
         await release_waiting_dependents(session, task, actor)
