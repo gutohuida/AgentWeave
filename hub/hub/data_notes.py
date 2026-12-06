@@ -220,6 +220,14 @@ group by 1
 order by 3 desc
 ```""",
     ),
+    (
+        "task_collisions rows are changes, and declared_files [] means unknown",
+        """`task_collisions` is append-only: one row per event, by `kind` (`predicted_overlap`,
+`overlap`, `conflict`, `hand_in_refused`, `brought_in`, `deferred`, `note_delivered`). A pair's
+row is written again only when its result changed, so count rows as changes, not pairs; a pair's
+current state is its newest row (highest `sequence`). `paths` is a JSON list (`json_each`).
+`tasks.declared_files` `[]` means unknown, not "touches nothing".""",
+    ),
 )
 
 #: The worked examples, one per chart kind, as (kind, question, query). Each reads only `tasks` and

@@ -138,7 +138,8 @@ async def _waiting(session: AsyncSession, task: Any) -> bool:
     return not (await evaluate_dependencies(session, task)).refuses
 
 
-def _briefing(task: Any) -> str:
+async def _briefing(session: AsyncSession, task: Any) -> str:
+    from . import sibling_awareness
     from .scheduler import _briefing_completion_lines
 
     lines = [
@@ -148,6 +149,8 @@ def _briefing(task: Any) -> str:
     if (task.description or "").strip():
         lines += [task.description.strip(), ""]
     lines += _briefing_completion_lines(task, is_flow=False)
+    # What running siblings share with this task, as in a flow's briefing (D8).
+    lines += await sibling_awareness.briefing_lines(session, task)
     return "\n".join(lines).strip()
 
 
@@ -207,7 +210,7 @@ async def _queue(
             origin_type="agent" if origin_agent else "operator",
             origin_agent=origin_agent,
             content="\n".join(
-                [_briefing(task), "", *await _briefing_revision_lines(session, task)]
+                [await _briefing(session, task), "", *await _briefing_revision_lines(session, task)]
             ).strip(),
             hop_depth=hop_depth,
             conversation_id=conversation.id,

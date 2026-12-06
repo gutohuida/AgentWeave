@@ -486,9 +486,13 @@ def update_task(
 ) -> Dict[str, Any]:
     """Update a task's lifecycle status, notes, or the requirements it serves.
 
-    Moving a task to "completed" runs the project's fast checks (lint, format) on your committed
-    work, merged onto the main branch; your uncommitted changes are committed to the task branch
-    first. This can take up to two minutes. When a fast check fails, the completion is refused with
+    Moving a task to "completed" first test-merges your committed work with the branch it lands on
+    and with approved work queued to land there; your uncommitted changes are committed to the
+    task branch first. A conflict refuses the completion (`merge_conflict`), naming the paths, the
+    task they conflict with and the `git merge` to run: merge, resolve, commit and complete again.
+    An overlap that merges cleanly is named in the answer's `sibling_overlaps`. It then runs the
+    project's fast checks (lint, format) on your work merged onto the main branch. This can take
+    up to two minutes. When a fast check fails, the completion is refused with
     their output: fix what it reports and complete the task again. The project's other checks run
     after, and a review starts only once they pass. The answer's `completion_warnings` names each
     requirement whose evidence from this task is only held or rejected, or names an older commit:
