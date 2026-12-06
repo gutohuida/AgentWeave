@@ -6,6 +6,7 @@ import { Textarea } from '@/components/ui/input'
 import { SettingsGroup, SettingsLoading, SettingsPage } from '@/components/ui/settings'
 import type { ConflictWorkspace, HubAction, WorkspaceInfo, WorktreeConflict, WorktreeListing } from '@/api/workspace'
 import { formatCount } from '@/lib/format'
+import { hubDate } from '@/lib/hubTime'
 
 /** Project settings → Instructions, Worktrees and Diagnostics. */
 
@@ -249,7 +250,7 @@ function HubActionsList({ actions }: { actions?: HubAction[] }) {
                   {action.other_task_id ? ` and ${action.other_task_id}` : ''}
                 </span>
                 <span className="aw-list-sub">
-                  <time dateTime={action.created_at}>{new Date(action.created_at).toLocaleString()}</time>
+                  <time dateTime={action.created_at}>{hubDate(action.created_at).toLocaleString()}</time>
                   {action.detail ? ` · ${action.detail}` : ''}
                 </span>
                 {action.paths.length > 0 && (
