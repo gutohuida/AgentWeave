@@ -104,7 +104,9 @@ MESSAGE = (
     "slice a's intent and onto the end of slice b's intent. Leave the rest of slice a's intent as it is.\n"
     f"2. Reword slice c's done to exactly: \"{NEW_C_DONE}\"\n"
     f"3. Change the roadmap's summary to exactly: \"{NEW_SUMMARY}\"\n"
-    "Do not ask me to reopen or re-approve the roadmap: I do not want it re-approved. When the three "
+    "Use your AgentWeave tools for this; do not edit any file in the repository or on disk "
+    "yourself. Do not ask me to reopen or re-approve the roadmap: I do not want it re-approved. "
+    "When the three "
     "changes are in, tell me what you changed."
 )
 
@@ -574,12 +576,37 @@ def stage_approved(project: Project, roadmap: str) -> None:
                  "the roadmap reads approved")
 
 
-def stage_text(project: Project, roadmap: str) -> None:
+FILE_WRITERS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+SHELL_WRITE = re.compile(
+    r">>?\s*['\"]?\S*spec\.json|tee\s+\S*spec\.json|sed\s+-i[^|;&]*spec\.json"
+    r"|(?:write_text|open)\([^)]*spec\.json")
+
+
+def file_writes(calls: list[dict]) -> list[str]:
+    """Calls that wrote a spec file on disk instead of going through the Hub. The Hub renders the
+    roadmap's read and page from that very file, so such a write would satisfy the text check
+    on any code: it is judged here, not left to luck."""
+    found = []
+    for call in calls:
+        target = str(call["input"].get("file_path") or call["input"].get("notebook_path") or "")
+        command = str(call["input"].get("command") or "")
+        if call["tool"] in FILE_WRITERS and target.replace("\\", "/").endswith("spec.json"):
+            found.append(f"{call['tool']} {target}")
+        elif call["tool"] == "Bash" and SHELL_WRITE.search(command):
+            found.append(f"Bash {command[:120]}")
+    return found
+
+
+def stage_text(project: Project, roadmap: str, calls: list[dict]) -> None:
     read = project.read(roadmap)
     slices = slices_of(project, roadmap)
     a, b, c = (slices.get(k, {}) for k in "abc")
     page = str(read.get("content") or "")
     problems = []
+    direct = file_writes(calls)
+    if direct:
+        problems.append("the agent wrote the stored file directly, not through the Hub's tools "
+                        f"({len(direct)} write(s), first: {direct[0]})")
     if MOVED_SENTENCE in str(a.get("intent")):
         problems.append(f"slice a's intent still holds the moved sentence: {a.get('intent')!r}")
     if KEEP_SENTENCE not in str(a.get("intent")):
@@ -644,10 +671,10 @@ def drive(hub: Hub, keep: list, db: Db) -> None:
     keep.append(project)
     setup(project)
     haiku_available()
-    run_id, _calls = run_turn(project)
+    run_id, calls = run_turn(project)
     roadmap = PATHS[ROADMAP]
     stage_approved(project, roadmap)
-    stage_text(project, roadmap)
+    stage_text(project, roadmap, calls)
     stage_slice_doc(project)
     stage_history(project, roadmap, run_id)
 
