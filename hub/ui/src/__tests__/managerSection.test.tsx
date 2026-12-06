@@ -406,12 +406,13 @@ describe('Project settings → Manager', () => {
     expect(menuSelect('Pre-mortem firing')).toHaveTextContent('Automatic')
     for (const { key, title, firing_choice } of managerJobsRoute.jobs) {
       if (!['build-retrospective', 'chapters', 'pre-mortem', 'overview-note', 'send-back-classifier'].includes(key)) {
-        if (key !== 'vault-alias-pass') expect(firing_choice).toBeNull()
+        if (!['vault-alias-pass', 'lesson-pass'].includes(key)) expect(firing_choice).toBeNull()
         expect(screen.queryByRole('button', { name: `${title} firing` })).toBeNull()
       }
     }
     // The alias pass fires only on its button: it has a button and no choice of firing.
     expect(within(screen.getByTestId('manager-job-vault-alias-pass')).queryByText(/Button only/)).toBeNull()
+    expect(within(screen.getByTestId('manager-job-lesson-pass')).queryByText(/Button only/)).toBeNull()
     expect(within(screen.getByTestId('manager-job-build-retrospective')).getByText(/Button only: just when you press Review this build on a spec document's page/)).toBeInTheDocument()
 
     await openMenuSelect(user, 'Build retrospective firing')
@@ -486,6 +487,39 @@ describe('Project settings → Manager', () => {
     const refusal = await within(entry).findByRole('alert')
     expect(refusal).toHaveTextContent('The alias pass is already running.')
     expect(refusal).not.toHaveTextContent('already_running')
+    expect(posts).toHaveLength(2)
+  })
+
+  // one-time-pass (LAITS-7): Turn old lessons into items on the lesson pass's own entry. The 409 body
+  // is what `POST /manager/jobs/lesson-pass/run` answers once it has run (`hub/tests/test_lesson_pass.py`).
+  it('draws Turn old lessons into items on the lesson pass’s entry, and says a second run is refused in words', async () => {
+    const user = userEvent.setup()
+    const posts: string[] = []
+    let answer: { status: number; body: unknown } = { status: 202, body: { started: true } }
+    manager = (url, init) => {
+      if (init?.method === 'POST' && url.includes('/manager/jobs/lesson-pass/run')) {
+        posts.push(url)
+        return answer
+      }
+      if (url.includes('/manager/jobs')) return { status: 200, body: managerJobsRoute }
+      if (url.includes('/manager/runs')) return runLog([], url)
+      return undefined
+    }
+    render(<ManagerSection />, { wrapper })
+    const entry = await screen.findByTestId('manager-job-lesson-pass')
+    expect(screen.getAllByRole('button', { name: 'Turn old lessons into items' })).toHaveLength(1)
+
+    await user.click(within(entry).getByRole('button', { name: 'Turn old lessons into items' }))
+    expect(await within(entry).findByRole('status')).toHaveTextContent('Turning old lessons into items.')
+    expect(posts).toEqual(['http://hub/api/v1/projects/proj-a/manager/jobs/lesson-pass/run'])
+
+    answer = {
+      status: 409, body: { detail: { code: 'already_run', reason: 'The old lessons have already been turned into items in this project; the pass runs once. Its report is in the run log.' } },
+    }
+    await user.click(within(entry).getByRole('button', { name: 'Turn old lessons into items' }))
+    const refusal = await within(entry).findByRole('alert')
+    expect(refusal).toHaveTextContent('the pass runs once')
+    expect(refusal).not.toHaveTextContent('already_run')
     expect(posts).toHaveLength(2)
   })
 

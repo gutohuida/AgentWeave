@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useProjectConversations } from '@/api/agentChat'
 import { readableApiError } from '@/api/client'
-import { isNoManager, managerRefusal, useAddAliases, useLabelPastSendBacks, useManagerJobs, useManagerRun, useManagerRunLog, useUpdateManagerJob } from '@/api/manager'
+import { isNoManager, managerRefusal, useAddAliases, useLabelPastSendBacks, useManagerJobs, useManagerRun, useManagerRunLog, useTurnOldLessonsIntoItems, useUpdateManagerJob } from '@/api/manager'
 import { useModelCatalog } from '@/api/modelCatalog'
 import { useRunners } from '@/api/runners'
 import { useVaultMap } from '@/api/vault'
@@ -68,6 +68,7 @@ export function ManagerSection({
   const update = useUpdateManagerJob()
   const labelPast = useLabelPastSendBacks()
   const addAliases = useAddAliases()
+  const lessonPass = useTurnOldLessonsIntoItems()
   const { data: vaultEntries, error: vaultError } = useVaultMap()
   const { data: conversations } = useProjectConversations(projectId ?? null)
   const entryNames = new Map((vaultEntries ?? []).map((entry) => [entry.id, entry.name]))
@@ -157,6 +158,14 @@ export function ManagerSection({
           started: addAliases.isSuccess,
           refusal: addAliases.error ? managerRefusal(addAliases.error, 'Aliases could not be added.') : null,
           onPress: () => addAliases.mutate(),
+        },
+        'lesson-pass': {
+          description: 'Turns the lessons of the old build retrospectives into candidate lessons, each then challenged, and archives those retrospectives and the facts drawn only from them. Runs once in this project.',
+          startedNote: 'Turning old lessons into items. Its report — how many candidates were made, rejected and promoted, and which sources were archived — appears in the run log below when it ends.',
+          pending: lessonPass.isPending,
+          started: lessonPass.isSuccess,
+          refusal: lessonPass.error ? managerRefusal(lessonPass.error, 'The old lessons could not be turned into items.') : null,
+          onPress: () => lessonPass.mutate(),
         },
       }}
       now={new Date()}

@@ -73,9 +73,9 @@ SEND_BACK_CLASSIFIER = "send-back-classifier"
 ALIAS_PASS = "vault-alias-pass"
 LESSON_CHALLENGER = "lesson-challenger"
 SEND_BACK_LESSONS = "send-back-lessons"
-#: The jobs that derive lessons, whose model family the challenger's is compared with (D9). The
-#: one-time pass is registered by its own task; a key not registered yet is simply never configured.
-LESSON_DERIVERS = (BUILD_RETROSPECTIVE, SEND_BACK_LESSONS, "lesson-pass")
+LESSON_PASS = "lesson-pass"
+#: The jobs that derive lessons, whose model family the challenger's is compared with (D9).
+LESSON_DERIVERS = (BUILD_RETROSPECTIVE, SEND_BACK_LESSONS, LESSON_PASS)
 
 
 @dataclass(frozen=True)
@@ -272,6 +272,22 @@ JOBS = (
             "challenged. Needs a runner. Off: send-backs leave no lessons."
         ),
         trigger="task_approved",
+    ),
+    JobSpec(
+        key=LESSON_PASS,
+        title="Lesson pass",
+        description=(
+            "Turns the lessons of the build retrospectives written before lessons were items into "
+            "candidate lessons: one model call per retrospective source, each lesson then "
+            "challenged. Each source, and the facts citing only it, is archived once its lessons "
+            "are written, and stays readable by id; restoring the sources the run lists undoes it. "
+            "Runs only when you press Turn old lessons into items, never on its own, and once per "
+            "project. Needs a runner. Off: the old retrospective facts stay among the vault's facts."
+        ),
+        trigger="button",
+        firing_choice=FiringChoice(
+            button="Turn old lessons into items", where="the Manager page", automatic=None
+        ),
     ),
     # The one entry that is an agent, not a one-shot spawn (`stalls.py`): its runner and model
     # become the `mender` agent's, and a stall briefs it through the ordinary queue.
