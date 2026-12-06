@@ -293,3 +293,28 @@ async def test_route_search_state(app, auth_headers, tmp_path) -> None:
     assert [h["id"] for h in rejected.json()["hits"]] == [ids["rejected"]]
     bad = await found(state="approved")
     assert bad.status_code == 400 and "state" in bad.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_agent_map_lists_only_the_promoted_lesson(app, auth_headers, tmp_path) -> None:
+    """The agents' `vault_map` hides candidate, rejected and retired lessons, as their search
+    does by default; the operator's own map still lists every one (LAITS-9)."""
+    settings = await app.get("/api/v1/projects/proj-test/vault/settings", headers=auth_headers)
+    private = Path(settings.json()["effective_private_location"])
+    ids = _lessons_in_every_state(tmp_path, private)
+    note = _source(tmp_path, "Frobnicate notes", "frobnicate\n", type="note")
+    headers = await _run_headers("run-lesson-map", "alpha")
+
+    got = await app.get(f"{AGENT_ACTIONS}/vault/map", headers=headers)
+    assert got.status_code == 200, got.text
+    listed = {e["id"] for e in got.json()["entries"]}
+    assert listed == {ids["promoted"], note}
+    assert got.json()["total"] == 2
+    lessons_only = await app.get(
+        f"{AGENT_ACTIONS}/vault/map", params={"type": "lesson"}, headers=headers
+    )
+    assert [e["id"] for e in lessons_only.json()["entries"]] == [ids["promoted"]]
+
+    operator = await app.get("/api/v1/projects/proj-test/vault/map", headers=auth_headers)
+    assert operator.status_code == 200, operator.text
+    assert set(ids.values()) <= {e["id"] for e in operator.json()["entries"]}

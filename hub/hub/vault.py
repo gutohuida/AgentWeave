@@ -877,13 +877,25 @@ def _newest_first(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(entries, key=lambda entry: (entry["created_at"], entry["id"]), reverse=True)
 
 
-def build_map(project_root: Path, private_root: Path) -> List[Dict[str, Any]]:
+def build_map(
+    project_root: Path, private_root: Path, *, promoted_lessons_only: bool = False
+) -> List[Dict[str, Any]]:
     """Every source, newest first, each followed by the facts that cite it, newest first. A fact
     whose sources are all absent is listed at the end. Facts carry their derived flags. An archived
-    source, and a fact whose cited sources are all archived, are left out (D7)."""
+    source, and a fact whose cited sources are all archived, are left out (D7).
+
+    *promoted_lessons_only* (the agents' map) leaves out every lesson item that is not
+    `promoted`, as the agents' search does by default: an agent reaches a candidate, rejected or
+    retired lesson only by asking `vault_search` for that state (`lessons-are-items-with-a-
+    trigger-scope-and-life-cycle` FR-12)."""
     records = _records(project_root, private_root)
     sources = _newest_first(
-        [record.listed(record.text()) for record in records.values() if not record.archived]
+        [
+            record.listed(record.text())
+            for record in records.values()
+            if not record.archived
+            and not (promoted_lessons_only and lesson_state(record.meta) not in (None, "promoted"))
+        ]
     )
     flags = _all_flags(project_root, private_root)
     facts = _newest_first(

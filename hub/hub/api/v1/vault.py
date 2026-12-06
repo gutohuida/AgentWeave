@@ -19,6 +19,9 @@ closes one the manager referred.
 
 `a-requirement-is-checked-against-what-the-vault-recorded`: a spec document's warnings from the
 vault (`vault_spec_check.py`), and checking a document again now.
+
+`lessons-are-items-with-a-trigger-scope-and-life-cycle` (FR-10): the operator lists the lesson items
+by state and retires one with a reason (`lessons.py` makes the change).
 """
 
 import asyncio
@@ -41,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ... import (
     distillation,
+    lessons,
     project_workspace,
     spec_lifecycle,
     vault,
@@ -78,6 +82,12 @@ class SourceUpload(BaseModel):
 class Resolution(BaseModel):
     stands: Optional[str] = Field(max_length=64)  # required; null means neither fact stands
     note: str = Field(max_length=4000)
+
+    model_config = {"extra": "forbid"}
+
+
+class LessonRetire(BaseModel):
+    reason: str = Field(max_length=4000)
 
     model_config = {"extra": "forbid"}
 
@@ -488,6 +498,58 @@ async def list_archived_vault_sources(
     """The archived sources, newest first; the map does not list them."""
     root, private = await roots(session, project[0])
     return {"sources": await asyncio.to_thread(vault.list_archived, root, private)}
+
+
+@router.get("/lessons")
+async def list_vault_lessons(
+    state: Optional[str] = Query(default=None, max_length=16),
+    project: Tuple[str, str] = Depends(get_project),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """The lesson items, newest first, each as `{id, name, created_at, lesson}` with its whole
+    block; with `state`, only those in it (FR-10). A candidate archived as a repeat of another lesson
+    is not listed: its repeat is counted on that lesson. 400 for a state that is not a lesson's."""
+    if state is not None and state not in vault.LESSON_STATES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"state must be one of {', '.join(vault.LESSON_STATES)}, not {state!r}.",
+        )
+    root, private = await roots(session, project[0])
+    found = await asyncio.to_thread(vault.list_lessons, root, private)
+    return {
+        "lessons": [
+            {
+                "id": one["id"],
+                "name": one["name"],
+                "created_at": one["created_at"],
+                "lesson": one["lesson"],
+            }
+            for one in found
+            if not one["archived"] and (state is None or one["lesson"]["state"] == state)
+        ]
+    }
+
+
+@router.post("/lessons/{lesson_id}/retire")
+async def retire_vault_lesson(
+    lesson_id: str,
+    body: LessonRetire,
+    project: Tuple[str, str] = Depends(get_project),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """The operator retires a lesson with a reason: it is recorded as closed by the operator, now,
+    and stays readable. Answers `{id, name, lesson}`; 400 for no reason, 404 for no such lesson,
+    409 for one already retired."""
+    root, private = await roots(session, project[0])
+    try:
+        block = await asyncio.to_thread(
+            lessons.retire, root, private, lesson_id, by="operator", reason=body.reason
+        )
+    except vault.VaultError as exc:
+        raise _refused(exc) from exc
+    found = await asyncio.to_thread(vault.source_text, root, private, lesson_id)
+    name = found[0]["name"] if found is not None else lesson_id
+    return {"id": lesson_id, "name": name, "lesson": block}
 
 
 @router.get("/sources/{source_id}/file")

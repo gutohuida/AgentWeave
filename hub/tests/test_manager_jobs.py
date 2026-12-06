@@ -68,6 +68,7 @@ async def test_the_listing_offers_the_firing_choice_on_exactly_the_jobs_with_a_b
             "overview-note",
             "send-back-classifier",
             "vault-alias-pass",
+            "lesson-pass",
         }
         == set(manager.HAS_BUTTON)
     )
@@ -117,6 +118,8 @@ async def test_each_job_says_whether_it_can_run_without_a_runner(app, auth_heade
         manager.SEND_BACK_CLASSIFIER: True,
         manager.ALIAS_PASS: True,
         manager.LESSON_CHALLENGER: True,
+        manager.SEND_BACK_LESSONS: True,
+        manager.LESSON_PASS: True,
         manager.MENDER: True,
     }
 

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ... import (
     build_retrospective,
     chapters_job,
+    lesson_pass,
     manager,
     overview_note_job,
     pre_mortem,
@@ -211,6 +212,26 @@ async def add_aliases(
     try:
         await vault_aliases.start(session, project[0])
     except vault_aliases.CannotAliasError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": exc.code, "reason": exc.reason},
+        ) from exc
+    return {"started": True}
+
+
+@router.post("/jobs/lesson-pass/run", status_code=status.HTTP_202_ACCEPTED)
+async def turn_old_lessons_into_items(
+    project: Tuple[str, str] = Depends(get_project),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """'Turn old lessons into items': the one-time lesson pass
+    (`lessons-are-items-with-a-trigger-scope-and-life-cycle` FR-11). Refused (409 `{code, reason}`)
+    once it has run in this project (`already_run`), while the job is off (`disabled`), has no
+    runner (`no_runner`) or is running already (`already_running`); the pass runs after the answer
+    and reports `{made, rejected, promoted, archived_sources}` in its firing."""
+    try:
+        await lesson_pass.start(session, project[0])
+    except lesson_pass.CannotPassError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": exc.code, "reason": exc.reason},
