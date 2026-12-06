@@ -252,11 +252,13 @@ async def record_repeat(
     entry: str,
     cites: Iterable[str] = (),
     reason: Optional[str] = None,
+    paths: Iterable[str] = (),
 ) -> Dict[str, Any]:
     """Record that the lesson repeated in *build*, as the candidate *entry* the challenger judged a
     repeat of it (FR-8), and answer its block. *cites* and *reason* are the challenger's: the two
-    entries it judged the same, and why. A build already recorded is not counted twice. 409 for a
-    lesson that is rejected or retired."""
+    entries it judged the same, and why. *paths* are the candidate's trigger paths: the same mistake
+    made in another file widens the lesson's trigger to that file, so it applies where it recurred.
+    A build already recorded is not counted twice. 409 for a lesson that is rejected or retired."""
     if not build:
         raise vault.VaultError("A repeat names the build it came from.")
     repeat: Dict[str, Any] = {"build": build, "entry": entry, "at": _now()}
@@ -268,6 +270,11 @@ async def record_repeat(
     def record(current: Dict[str, Any]) -> Dict[str, Any]:
         if current["state"] not in (CANDIDATE, PROMOTED):
             raise vault.VaultError(f"This lesson is already {current['state']}.", status=409)
+        trigger = dict(current.get("trigger") or {})
+        known = list(trigger.get("paths") or [])
+        wider = known + [path for path in dict.fromkeys(paths) if path and path not in known]
+        if wider != known:
+            current = {**current, "trigger": {**trigger, "paths": wider}}
         if build in builds(current):
             return current
         repeats = list(current.get("repeats") or [])
