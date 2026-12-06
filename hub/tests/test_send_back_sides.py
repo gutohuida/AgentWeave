@@ -30,7 +30,11 @@ from hub.db.models import (
 from hub.task_transitions import FAULT_DECIDERS, FAULT_PENDING, FAULT_SIDES
 
 from . import test_every_send_back_says_why as says_why
-from .test_check_runs_that_did_not_judge_the_work import _conflicting_main, _settle
+from .test_check_runs_that_did_not_judge_the_work import (
+    _conflicting_main,
+    _settle,
+    conflict_after_hand_in,
+)
 from .test_checks_run_before_review import (
     TASK,
     _builder_task,
@@ -262,8 +266,9 @@ async def test_every_path_stores_a_side(app, auth_headers, reviewer, tmp_path, p
 # --- FR-2 plain sides by rule --------------------------------------------------------------------
 
 
-async def test_rule_merge_conflict_is_merge_with_no_worker_call(app, tmp_path):
+async def test_rule_merge_conflict_is_merge_with_no_worker_call(app, tmp_path, monkeypatch):
     """merge-and-flaky-by-rule, first half: the checks' conflict send-back."""
+    conflict_after_hand_in(monkeypatch)
     await _builder_task(tmp_path, content="x = 1\n")
     await _configure([_lint(tmp_path)])
     _conflicting_main(tmp_path)
