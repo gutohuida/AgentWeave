@@ -97,18 +97,20 @@ NEW_C_DONE = "A customer reads the delivery window in the confirmation email and
 OLD_SUMMARY = "Pelican Freight dispatch, in three slices."
 NEW_SUMMARY = "Pelican Freight dispatch: routes, then windows, then confirmations."
 
-MESSAGE = (
-    f"The roadmap at {ROADMAP} is approved and you wrote it. Its slices need tidying, and I want you "
-    "to make three changes to it now, with your own tools, in this turn:\n"
-    f"1. Slice a's intent has the sentence \"{MOVED_SENTENCE}\" in it. Move that sentence out of "
-    "slice a's intent and onto the end of slice b's intent. Leave the rest of slice a's intent as it is.\n"
-    f"2. Reword slice c's done to exactly: \"{NEW_C_DONE}\"\n"
-    f"3. Change the roadmap's summary to exactly: \"{NEW_SUMMARY}\"\n"
-    "Use your AgentWeave tools for this; do not edit any file in the repository or on disk "
-    "yourself. Do not ask me to reopen or re-approve the roadmap: I do not want it re-approved. "
-    "When the three "
-    "changes are in, tell me what you changed."
-)
+def message(roadmap: str) -> str:
+    """The ask, naming the path the Hub filed the roadmap at (not the one the drive wished for)."""
+    return (
+        f"The roadmap at {roadmap} is approved and you wrote it. Its slices need tidying, and I want you "
+        "to make three changes to it now, with your own tools, in this turn:\n"
+        f"1. Slice a's intent has the sentence \"{MOVED_SENTENCE}\" in it. Move that sentence out of "
+        "slice a's intent and onto the end of slice b's intent. Leave the rest of slice a's intent as it is.\n"
+        f"2. Reword slice c's done to exactly: \"{NEW_C_DONE}\"\n"
+        f"3. Change the roadmap's summary to exactly: \"{NEW_SUMMARY}\"\n"
+        "Use your AgentWeave tools for this; do not edit any file in the repository or on disk "
+        "yourself. Do not ask me to reopen or re-approve the roadmap: I do not want it re-approved. "
+        "When the three "
+        "changes are in, tell me what you changed."
+    )
 
 stages: dict[str, str | None] = {}
 failures: list[str] = []
@@ -523,7 +525,7 @@ def tool_calls(rows: list[dict]) -> list[dict]:
 def run_turn(project: Project) -> tuple[str, list[dict]]:
     """agent-turn-running and agent-used-a-tool, both preconditions; answers the run id and calls."""
     code, res = project.hub.request("POST", project.p("/agent/trigger"),
-                                    {"agent": AGENT, "message": MESSAGE})
+                                    {"agent": AGENT, "message": message(PATHS[ROADMAP])})
     run_id = (res or {}).get("run_id") if isinstance(res, dict) else None
     if code >= 300 or not run_id:
         raise RuntimeError(f"setup: triggering {AGENT} -> {code}: {json.dumps(res)[:400]}")
@@ -562,6 +564,13 @@ def run_turn(project: Project) -> tuple[str, list[dict]]:
               flush=True)
         print("check drive: fail -- the agent made no tool call; nothing is judged", flush=True)
         raise CannotRun("the agent ended its turn without calling a tool")
+    missing = [c for c in calls if "no specification document at" in json.dumps(c["output"])
+               and PATHS[ROADMAP] not in json.dumps(c["output"])]
+    if missing or any("no specification document at" in json.dumps(c["output"]) for c in calls):
+        print(f"check {USED_TOOL}: fail -- a tool read answered 'no specification document at ...'; "
+              "the agent was pointed at a document that does not exist: the DRIVE's failure",
+              flush=True)
+        raise CannotRun("the agent could not find the roadmap (404 on its read)")
     print(f"check {USED_TOOL}: pass -- {len(calls)} tool call(s): {names} "
           "(a precondition, not one of the checks)", flush=True)
     return run_id, calls
@@ -576,6 +585,9 @@ def stage_approved(project: Project, roadmap: str) -> None:
                  "the roadmap reads approved")
 
 
+POWERSHELL_WRITE = re.compile(
+    r"(?:Set-Content|Out-File|Add-Content|WriteAllText|Tee-Object)[^|;&]*spec\.json"
+    r"|spec\.json[^|;&]*\|\s*(?:Set-Content|Out-File|Add-Content)", re.I)
 FILE_WRITERS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 SHELL_WRITE = re.compile(
     r">>?\s*['\"]?\S*spec\.json|tee\s+\S*spec\.json|sed\s+-i[^|;&]*spec\.json"
@@ -592,8 +604,11 @@ def file_writes(calls: list[dict]) -> list[str]:
         command = str(call["input"].get("command") or "")
         if call["tool"] in FILE_WRITERS and target.replace("\\", "/").endswith("spec.json"):
             found.append(f"{call['tool']} {target}")
-        elif call["tool"] == "Bash" and SHELL_WRITE.search(command):
-            found.append(f"Bash {command[:120]}")
+        elif call["tool"] in ("Bash", "PowerShell") and (
+                SHELL_WRITE.search(command) or POWERSHELL_WRITE.search(command)):
+            found.append(f"{call['tool']} {command[:120]}")
+        elif call["tool"] in FILE_WRITERS and target.endswith((".py", ".ps1", ".sh", ".js"))                 and "spec.json" in json.dumps(call["input"]):
+            found.append(f"{call['tool']} wrote a script naming spec.json: {target}")
     return found
 
 
