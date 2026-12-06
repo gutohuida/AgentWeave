@@ -152,6 +152,10 @@ class Contradictions(BaseModel):
 DECISION_NOT_DISTILLED = (
     "A decision source is not distilled: it restates facts the vault already holds."
 )
+LESSON_NOT_DISTILLED = (
+    "A lesson is not distilled: it is a process lesson, not a business fact "
+    "(`lessons-are-items-with-a-trigger-scope-and-life-cycle` D6)."
+)
 
 
 class CannotDistilError(Exception):
@@ -241,6 +245,8 @@ async def prepare(project_id: str, source_id: str) -> Plan:
     meta, text = found
     if meta.get("type") == vault.DECISION:
         raise CannotDistilError(DECISION_NOT_DISTILLED)
+    if meta.get("type") == vault.LESSON:
+        raise CannotDistilError(LESSON_NOT_DISTILLED)
     data: Optional[bytes] = None
     if text is None:
         held = await asyncio.to_thread(vault.file_of, root, private, source_id)
@@ -807,14 +813,35 @@ async def unread_note(project_id: str, source_id: str, word: str) -> str:
     return f"{opening} Distil the source to read it."
 
 
+async def _is_lesson(project_id: str, source_id: str) -> bool:
+    """Whether *source_id* is a lesson item; False when the project or the source cannot be read,
+    which `prepare` then reports as it does today."""
+    try:
+        async with async_session_factory() as db:
+            workspace = await project_workspace.resolve_project_workspace(db, project_id)
+            settings = await vault.get_settings(db, project_id)
+    except project_workspace.ProjectWorkspaceError:
+        return False
+    found = await asyncio.to_thread(
+        vault.source_text,
+        workspace.root,
+        Path(settings["effective_private_location"]),
+        source_id,
+    )
+    return found is not None and found[0].get("type") == vault.LESSON
+
+
 @traces.traced_work(
     "distil", attributes={"aw.vault.source.id": "source_id", "aw.work.trigger": "trigger"}
 )
 async def distil_in_background(project_id: str, source_id: str, *, trigger: str) -> None:
     """The background entry point: a source that cannot be distilled now is a silent no-op (the
     upload's floor is the source itself), and nothing here raises into the event loop. With the
-    job on, it is one run that ends with a record however it ends (`manager.manager_run`)."""
+    job on, it is one run that ends with a record however it ends (`manager.manager_run`). A
+    lesson returns before any firing: lessons are never distilled (D6)."""
     if not await manager.job_enabled(project_id, manager.DISTILLATION):
+        return
+    if await _is_lesson(project_id, source_id):
         return
     subject = {"source": source_id}
     try:
