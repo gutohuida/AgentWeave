@@ -22,7 +22,7 @@ import logging
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Dict, Iterable, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1305,6 +1305,46 @@ class ChecksFailedError(TransitionRefusedError):
         super().__init__(message)
 
 
+class SiblingConflictError(TransitionRefusedError):
+    """A builder's completion whose work does not merge with the branch it lands on, or with the
+    approved work queued to land there (`parallel-tasks-see-what-their-siblings-changed`, FR-5).
+
+    409: the work forbids it, not the asker. Refused in the builder's live turn, before any check
+    run starts, so nothing is sent back and no review starts; its body names each conflict's paths,
+    the task they conflict with where the Hub can tell, and the merge to run."""
+
+    http_status = 409
+
+    def __init__(self, task: Task, hand_in) -> None:
+        lines = []
+        for item in hand_in.conflicts:
+            who = (
+                f"{item['with_task']}'s work"
+                if item["with_task"]
+                else f"work on {hand_in.target or 'its landing branch'}"
+            )
+            lines.append(
+                f"- {', '.join(item['paths'])}: conflicts with {who} ({item['target']}). "
+                f"Run `{item['merge_command']}` in the task's checkout and resolve it."
+            )
+        message = (
+            f"Task {task.display_id} was not completed: its work does not merge cleanly with the "
+            f"branch it lands on ({hand_in.target}) and the approved work queued to land there.\n"
+            + "\n".join(lines)
+            + f"\n\nThe task's checkout is .agentweave/tasks/{task.id} (relative to the project "
+            "root). Merge, resolve, commit, then move the task to completed again. Nothing was "
+            "sent back, no check run was started and no review starts."
+        )
+        self.refusal = _ChecksRefusal(
+            "merge_conflict",
+            message,
+            task_id=task.id,
+            target=hand_in.target,
+            conflicts=list(hand_in.conflicts),
+        )
+        super().__init__(message)
+
+
 class ChecksPendingError(TransitionRefusedError):
     """An agent taking completed work into review while its checks are undecided or have failed
     with the task's own failure (FR-9, D8). 409: the work's state forbids it, not the asker."""
@@ -1351,7 +1391,11 @@ class HandedOver:
 
 
 async def run_fast_checks_before_completion(
-    session: AsyncSession, task: Task, actor: Actor, blocker: Optional[str] = None
+    session: AsyncSession,
+    task: Task,
+    actor: Actor,
+    blocker: Optional[str] = None,
+    sibling_overlaps: Optional[List[Dict[str, Any]]] = None,
 ):
     """An agent's move to `completed` waits for the project's fast checks on the work its review
     would be given, and is refused with their output when one fails (FR-2..FR-4, D4).
@@ -1378,8 +1422,19 @@ async def run_fast_checks_before_completion(
             if (blocker or "").strip():
                 return HandedOver(blocker.strip())
             raise UnchangedCompletionError(task)
-    from . import project_checks
+    from . import project_checks, sibling_awareness
 
+    # FR-5, FR-6 (D3, D5): work that does not merge with its landing branch, or with approved work
+    # queued to land there, is refused now, in the builder's turn, before a check run is asked
+    # for; a clean overlap is told to the caller as information.
+    hand_in = await sibling_awareness.check_hand_in(session, task, agent=actor.agent)
+    if hand_in.conflicts:
+        await sibling_awareness.record_hand_in_refused(task, hand_in, run_id=actor.run_id)
+        raise SiblingConflictError(task, hand_in)
+    if sibling_overlaps is not None:
+        sibling_overlaps.extend(
+            {"task": item["task"], "paths": item["paths"]} for item in hand_in.overlaps
+        )
     outcome = await project_checks.fast_checks_at_completion(session, task, actor.agent)
     if isinstance(outcome, project_checks.ChecksSkipped):
         return outcome

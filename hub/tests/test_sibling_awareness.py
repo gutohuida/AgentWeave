@@ -496,3 +496,217 @@ async def test_next_turn_collisions_in_both_briefings(
             assert text.index("Conflicts with") < text.index("Overlaps")
         else:
             assert "SIB-A" not in text, "a sibling handed in is not a running sibling"
+
+
+# ---------------------------------------------------------------------------
+# FR-5 and FR-6: hand_in_refused, queued_and_pr_branch, clean_overlap_hand_in
+# ---------------------------------------------------------------------------
+
+from hub import project_checks, pull_requests  # noqa: E402
+from hub.db.models import Build, Project, TaskLanding, TaskTransition  # noqa: E402
+
+from .test_review_turn import _roster  # noqa: E402
+
+TASK_A = "task-aaaaaaaaaaaa"
+TASK_B = "task-bbbbbbbbbbbb"
+
+
+@pytest.fixture
+def no_check_run(monkeypatch):
+    """Records each fast-check run a completion asks for; a refused hand-in asks for none."""
+    started = []
+
+    async def fast_checks(session, task, agent):
+        started.append(task.id)
+        return project_checks.ChecksSkipped("stubbed")
+
+    monkeypatch.setattr(project_checks, "fast_checks_at_completion", fast_checks)
+    return started
+
+
+def _hand_in_repo(root, a_files, b_files):
+    """main holding x.py and y.py; A's and B's task branches off it, each changing its files.
+    Answers A's tip."""
+    _git(root, "init", "-q", "-b", "main")
+    (root / "x.py").write_text(X_BASE)
+    (root / "y.py").write_text(Y_BASE)
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "base")
+    _branch(root, worktrees.task_branch_name(TASK_A), a_files)
+    _branch(root, worktrees.task_branch_name(TASK_B), b_files)
+    return _git(root, "rev-parse", worktrees.task_branch_name(TASK_A))
+
+
+def _land(root, onto, sha):
+    """Merge *sha* into branch *onto*, as a landing does, and come back to main."""
+    _git(root, "checkout", "-q", onto)
+    _git(root, "merge", "-q", "--no-ff", "-m", f"Land {sha[:12]}", sha)
+    _git(root, "checkout", "-q", "main")
+
+
+async def _hand_in_tasks(app, auth_headers, bind_runner, a_sha, *, landing_state, build=None):
+    """Task A approved with one landing in *landing_state*; task B running, its builder's run
+    holding it. Answers the builder's headers."""
+    await _roster(app, auth_headers, bind_runner, "Developer", "QA")
+    async with async_session_factory() as db:
+        (await db.get(Project, PROJECT)).main_branch = "main"
+        if build is not None:
+            db.add(
+                Build(
+                    id=build,
+                    project_id=PROJECT,
+                    document_id="doc-sib-pr",
+                    driver="flow",
+                    level="reviewed",
+                    landing="pull_request",
+                )
+            )
+        for task_id, rid, status in (
+            (TASK_A, "SIB-A", "approved"),
+            (TASK_B, "SIB-B", "in_progress"),
+        ):
+            db.add(
+                Task(
+                    id=task_id,
+                    readable_id=rid,
+                    project_id=PROJECT,
+                    title=f"Work {rid}",
+                    status=status,
+                    assignee="Developer",
+                    builder="Developer",
+                    checker="QA",
+                    build_id=build,
+                )
+            )
+        db.add(
+            TaskLanding(
+                id="land-sib-a",
+                project_id=PROJECT,
+                task_id=TASK_A,
+                state=landing_state,
+                targets=[{"commit_sha": a_sha, "branch": worktrees.task_branch_name(TASK_A)}],
+                order_key=1.0,
+                landed_sha=a_sha if landing_state == "landed" else None,
+            )
+        )
+        db.add(
+            Run(
+                id="run-sib-hand-in",
+                project_id=PROJECT,
+                agent="Developer",
+                task_id=TASK_B,
+                status="running",
+                turn_depth=0,
+                capability_token_hash=hash_run_token("aw_run_sib-hand-in"),
+            )
+        )
+        await db.commit()
+    return {"Authorization": "Bearer aw_run_sib-hand-in"}
+
+
+async def _complete_b(app, builder):
+    return await app.patch(
+        AGENT_TASKS.format(TASK_B), json={"status": "completed"}, headers=builder
+    )
+
+
+async def _assert_refused(answer, no_check_run, *, target):
+    assert answer.status_code == 409, answer.text
+    detail = answer.json()["detail"]
+    assert detail["code"] == "merge_conflict"
+    [conflict] = detail["conflicts"]
+    assert conflict["paths"] == ["x.py"]
+    assert conflict["with_task"] == "SIB-A"
+    assert conflict["target"] == target
+    assert conflict["merge_command"].startswith("git merge --no-ff ")
+    for said in ("x.py", "SIB-A", "git merge --no-ff"):
+        assert said in detail["message"]
+    async with async_session_factory() as db:
+        task = await db.get(Task, TASK_B)
+        assert task.status == "in_progress", "a refused hand-in leaves the task where it was"
+        moves = list(
+            (await db.execute(select(TaskTransition).where(TaskTransition.task_id == TASK_B)))
+            .scalars()
+            .all()
+        )
+    assert [m for m in moves if m.to_status in ("revision_needed", "completed")] == []
+    assert no_check_run == [], "no check run, so no review, starts"
+    [row] = [r for r in await _rows(TASK_B) if r.kind == "hand_in_refused"]
+    assert (row.other_task_id, row.paths, row.target, row.run_id) == (
+        TASK_A,
+        ["x.py"],
+        target,
+        "run-sib-hand-in",
+    )
+
+
+def _conflicting(root):
+    return _hand_in_repo(
+        root, {"x.py": X_BASE.replace("0", "A")}, {"x.py": X_BASE.replace("0", "B")}
+    )
+
+
+async def test_hand_in_refused_when_landed_work_conflicts(
+    app, auth_headers, bind_runner, tmp_path, no_check_run
+):
+    a_sha = _conflicting(tmp_path)
+    _land(tmp_path, "main", a_sha)
+    builder = await _hand_in_tasks(app, auth_headers, bind_runner, a_sha, landing_state="landed")
+    await _assert_refused(await _complete_b(app, builder), no_check_run, target="main")
+
+
+async def test_queued_and_pr_branch_queued_approved_work_refuses(
+    app, auth_headers, bind_runner, tmp_path, no_check_run
+):
+    """A's work approved and queued, not yet on main: B's conflicting hand-in is refused naming
+    A, and nothing moves main."""
+    a_sha = _conflicting(tmp_path)
+    main_before = _git(tmp_path, "rev-parse", "main")
+    builder = await _hand_in_tasks(app, auth_headers, bind_runner, a_sha, landing_state="queued")
+    await _assert_refused(await _complete_b(app, builder), no_check_run, target="approved SIB-A")
+    assert _git(tmp_path, "rev-parse", "main") == main_before
+
+
+async def test_queued_and_pr_branch_build_branch_refuses(
+    app, auth_headers, bind_runner, tmp_path, no_check_run
+):
+    """With pull-request landing, A's work on the build's branch (not on main) refuses B."""
+    build = "build-sibpr00000a"
+    a_sha = _conflicting(tmp_path)
+    pr_branch = pull_requests.build_branch_name(build)
+    _git(tmp_path, "branch", pr_branch, "main")
+    _land(tmp_path, pr_branch, a_sha)
+    builder = await _hand_in_tasks(
+        app, auth_headers, bind_runner, a_sha, landing_state="landed", build=build
+    )
+    await _assert_refused(await _complete_b(app, builder), no_check_run, target=pr_branch)
+
+
+async def test_clean_overlap_hand_in_passes_and_names_the_overlap(
+    app, auth_headers, bind_runner, tmp_path, no_check_run
+):
+    """A changed one() in y.py and landed; B changed two() in y.py: accepted, the overlap named."""
+    a_sha = _hand_in_repo(
+        tmp_path,
+        {"y.py": Y_BASE.replace("return 1", "return 'A'")},
+        {"y.py": Y_BASE.replace("return 2", "return 'B'")},
+    )
+    _land(tmp_path, "main", a_sha)
+    builder = await _hand_in_tasks(app, auth_headers, bind_runner, a_sha, landing_state="landed")
+    done = await _complete_b(app, builder)
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "completed"
+    assert done.json()["sibling_overlaps"] == [{"task": "SIB-A", "paths": ["y.py"]}]
+    assert no_check_run == [TASK_B], "the completion went on to its checks"
+    assert [r for r in await _rows(TASK_B) if r.kind == "hand_in_refused"] == []
+
+
+async def test_clean_overlap_hand_in_absent_when_nothing_is_shared(
+    app, auth_headers, bind_runner, tmp_path, no_check_run
+):
+    a_sha = _hand_in_repo(tmp_path, {"y.py": Y_BASE + "\n# A\n"}, {"x.py": X_BASE + "# B\n"})
+    _land(tmp_path, "main", a_sha)
+    builder = await _hand_in_tasks(app, auth_headers, bind_runner, a_sha, landing_state="landed")
+    done = await _complete_b(app, builder)
+    assert done.status_code == 200, done.text
+    assert done.json()["sibling_overlaps"] == []
