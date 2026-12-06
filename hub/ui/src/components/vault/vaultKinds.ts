@@ -21,10 +21,21 @@ export const VAULT_KINDS: readonly VaultKind[] = [
   { type: 'example', label: 'Example', plural: 'Examples', icon: 'vault_example', detail: 'A sample of what good looks like.' },
 ]
 
+/** Lesson items. The Hub's lesson jobs write them and nobody adds one by hand, so they are not in
+ *  `VAULT_KINDS` (the Add dialog's menu and the type filters); the library lists them under their
+ *  own Lessons filter, with their state. */
+export const LESSON_KIND: VaultKind = {
+  type: 'lesson',
+  label: 'Lesson',
+  plural: 'Lessons',
+  icon: 'vault_lesson',
+  detail: 'What a past build taught, and when it applies.',
+}
+
 const FALLBACK: VaultKind = { type: 'other', label: 'Entry', plural: 'Other', icon: 'description', detail: '' }
 
 export function kindOf(type: string): VaultKind {
-  return VAULT_KINDS.find((k) => k.type === type) ?? { ...FALLBACK, type }
+  return VAULT_KINDS.find((k) => k.type === type) ?? (type === LESSON_KIND.type ? LESSON_KIND : { ...FALLBACK, type })
 }
 
 /** The entry's folder path, when its name carries one (`docs/plugin-contract.md` → `docs`). */

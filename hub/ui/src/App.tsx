@@ -45,6 +45,7 @@ import {
   resolveConversationSelection,
   threadCheckpointsDestination,
   threadDestination,
+  vaultDestination,
   topBarTabFor,
   topBarTabsFor,
   withDocument,
@@ -655,7 +656,13 @@ export default function App() {
         </SpecPage>
       )
     } else if (destination.tab === 'vault') {
-      projectContent = <VaultScreen />
+      projectContent = (
+        <VaultScreen
+          lessons={destination.vaultLessons ?? null}
+          onLessons={(filter) => navigateTo(vaultDestination(destination.projectId, filter))}
+          onOpenManager={() => navigateTo(environmentDestination(destination.projectId, 'manager'))}
+        />
+      )
     } else if (destination.tab === 'dashboards') {
       projectContent = <DashboardsScreen />
     } else if (destination.tab === 'environment') {
