@@ -72,10 +72,10 @@ OVERVIEW_NOTE = "overview-note"
 SEND_BACK_CLASSIFIER = "send-back-classifier"
 ALIAS_PASS = "vault-alias-pass"
 LESSON_CHALLENGER = "lesson-challenger"
+SEND_BACK_LESSONS = "send-back-lessons"
 #: The jobs that derive lessons, whose model family the challenger's is compared with (D9). The
-#: send-back deriver and the one-time pass are registered by their own tasks; a key not registered
-#: yet is simply never configured.
-LESSON_DERIVERS = (BUILD_RETROSPECTIVE, "send-back-lessons", "lesson-pass")
+#: one-time pass is registered by its own task; a key not registered yet is simply never configured.
+LESSON_DERIVERS = (BUILD_RETROSPECTIVE, SEND_BACK_LESSONS, "lesson-pass")
 
 
 @dataclass(frozen=True)
@@ -259,6 +259,19 @@ JOBS = (
             "candidates stay unchallenged and are never promoted."
         ),
         trigger="lesson_written",
+    ),
+    JobSpec(
+        key=SEND_BACK_LESSONS,
+        title="Send-back lessons",
+        description=(
+            "Draws one candidate lesson from each send-back whose side is work or spec, once its "
+            "task is approved, or once its side is settled to work or spec after the approval. "
+            "The lesson cites the send-back and the approval, and applies to the send-back's "
+            "reason class and the files the task declares. Send-backs whose side is harness, "
+            "merge, paperwork or still pending draw none and cost nothing. Each lesson is then "
+            "challenged. Needs a runner. Off: send-backs leave no lessons."
+        ),
+        trigger="task_approved",
     ),
     # The one entry that is an agent, not a one-shot spawn (`stalls.py`): its runner and model
     # become the `mender` agent's, and a stall briefs it through the ordinary queue.

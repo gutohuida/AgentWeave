@@ -117,6 +117,7 @@ async def test_each_job_says_whether_it_can_run_without_a_runner(app, auth_heade
         manager.SEND_BACK_CLASSIFIER: True,
         manager.ALIAS_PASS: True,
         manager.LESSON_CHALLENGER: True,
+        manager.SEND_BACK_LESSONS: True,
         manager.MENDER: True,
     }
 
