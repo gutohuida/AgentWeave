@@ -1512,7 +1512,10 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "amend an approved document with what testing it found: `op` is `add_task`, "
                 "`add_criterion`, `change_criterion` or `remove_criterion`, within the document's "
                 "stated requirements. Only on a run testing one of its tasks; recorded with you "
-                "and this run, not reviewed until the operator reviews it."
+                "and this run, not reviewed until the operator reviews it. On an approved roadmap "
+                "you work on, `op` `edit_roadmap` changes its slices and text at once (`change`: "
+                "the complete new `slices` list and/or `title`, `summary`, `problem`, `design`, "
+                "`scope`, `open_questions`); it stays approved and nothing waits for review."
             ),
         ),
         _Operation(
