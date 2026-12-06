@@ -363,6 +363,7 @@
     "query",
     "since",
     "source",
+    "state",
     "type"
   ]
 }

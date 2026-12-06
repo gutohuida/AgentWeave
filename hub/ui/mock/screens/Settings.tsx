@@ -50,7 +50,12 @@ import statusJson from '../fixtures/status.json'
 import worktreesJson from '../fixtures/worktrees.json'
 
 // A fresh checkout's fixtures are stubs (`{}`); an empty list keeps the screen rendering.
-const runners = (Array.isArray(runnersJson) ? runnersJson : []) as unknown as Runner[]
+const recordedRunners = (Array.isArray(runnersJson) ? runnersJson : []) as unknown as Runner[]
+// mock state: a fresh checkout's stub fixtures hold no runner; one Claude runner lets the lesson
+// challenger's entry show what the route answers for a challenger that has one.
+const runners: Runner[] = recordedRunners.length
+  ? recordedRunners
+  : [{ id: 'runner-mock-haiku', project_id: 'proj-mock', name: 'Haiku', cli: 'claude', model: 'claude-haiku-4-5-20251001', created_at: '2026-12-01T09:00:00Z', updated_at: '2026-12-01T09:00:00Z', model_unrecognised: false }]
 const charters = (Array.isArray(chartersJson) ? chartersJson : []) as unknown as Charter[]
 const catalog = catalogJson as unknown as ModelCatalogResponse
 // mock state: the Pre-mortem job as the Hub's registry would list it once it ships (spec
@@ -161,6 +166,40 @@ const TRACE_SETTINGS: TraceSettings = {
   retention_days_chosen: false,
 }
 
+// mock state: the build retrospective (the lessons' deriver) on the same Claude runner, for a stub
+// fixture that lists no such job, so the challenger's warning names it as the app would.
+const BUILD_RETROSPECTIVE_JOB: ManagerJob = {
+  key: 'build-retrospective',
+  title: 'Build retrospective',
+  description: "Reviews a spec document's whole build and writes its lessons as candidate lesson items. Needs a runner.",
+  trigger: 'last_task_approved',
+  needs_runner: true,
+  enabled: true,
+  runner_id: runners[0]?.id ?? null,
+  model: null,
+  mode: 'automatic',
+  firing_choice: { button: 'Review this build', where: "a spec document's page", automatic: "after a document's last task is approved" },
+  usage_total: { firings: 0 },
+}
+
+// mock state: the lesson challenger on a Claude runner, as the retrospective is, so the route answers
+// `same_family_as` and the entry shows its warning (`lessons-are-items-with-a-trigger-scope-and-life-cycle` D9).
+// The route answers it only for a challenger with a runner, so the mock's challenger has one.
+const LESSON_CHALLENGER_JOB: ManagerJob = {
+  key: 'lesson-challenger',
+  title: 'Lesson challenger',
+  description:
+    "Challenges each candidate lesson as it is written. The Hub first rejects one whose citation resolves to no record, or whose path or capability is not on the main branch; the model then rejects one whose rule claims more than its citations show, or lets it stand, and says when it repeats a lesson already kept, which then records the repeat instead of keeping a second. It never promotes a lesson: a lesson that stands is promoted only when it repeats in two builds or a failed check backs it. Choose a model of another family than the lessons' deriver. Needs a runner. Off: candidates stay unchallenged and are never promoted.",
+  trigger: 'lesson_written',
+  needs_runner: true,
+  enabled: true,
+  runner_id: runners[0]?.id ?? null,
+  model: null,
+  mode: 'automatic',
+  firing_choice: null,
+  same_family_as: ['build-retrospective'],
+}
+
 /** The container a real Project settings route would be: it holds the fetched values, applies a
  *  patch (here to local state, in the app through the settings mutation) and says so in a toast. */
 export default function Settings({ route, go, now }: ScreenProps) {
@@ -176,7 +215,7 @@ export default function Settings({ route, go, now }: ScreenProps) {
     ] as ProjectSettings['checks'],
     generated_files: { paths: ['package-lock.json', 'hub/hub/static/ui/**'], command: 'npm install --package-lock-only && npm run build', timeout_seconds: 600 },
   }))
-  const [jobs, setJobs] = React.useState<ManagerJob[]>([...((managerJobsJson as unknown as { jobs?: ManagerJob[] }).jobs ?? []), PRE_MORTEM_JOB, SEND_BACK_CLASSIFIER_JOB])
+  const [jobs, setJobs] = React.useState<ManagerJob[]>([...((managerJobsJson as unknown as { jobs?: ManagerJob[] }).jobs ?? []), PRE_MORTEM_JOB, SEND_BACK_CLASSIFIER_JOB, LESSON_CHALLENGER_JOB].flatMap((job, _at, all) => (job.key === 'lesson-challenger' && !all.some((j) => j.key === 'build-retrospective') ? [BUILD_RETROSPECTIVE_JOB, job] : [job])))
   const [accounting, setAccounting] = React.useState<AccountingSnapshot>((accountingJson as unknown as AccountingSnapshot).project ? (accountingJson as unknown as AccountingSnapshot) : LEANER_ACCOUNTING)
   const [instructionText, setInstructionText] = React.useState(instructions.content)
   const [jobList, setJobList] = React.useState<Job[]>(LEANER_JOBS)

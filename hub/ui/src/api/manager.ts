@@ -29,6 +29,9 @@ export interface ManagerJob {
   firing_choice?: { button: string; where: string; automatic: string | null } | null
   /** A job with a button: what all its firings in this project recorded, summed. */
   usage_total?: JobUsageTotal
+  /** The lesson challenger only: the lesson-deriving jobs whose model is of the same family as its
+   *  own, so they may share blind spots. Empty when none is, or it has no runner. */
+  same_family_as?: string[]
 }
 
 /** `firings` counts the job's firings; each other dimension is summed over those that reported it. */
