@@ -30,7 +30,9 @@ Checks (each prints `check <key>: reached=<yes|no> failed_at_assertion=<yes|no> 
 
 The deliberately uncited candidate is written through `hub.vault.add_source(..., lesson=...)` (design
 D1) into the throwaway project's vault, since no route can store a lesson the Hub would refuse. If the
-Hub's vault does not take that argument yet the check fails at its assertion.
+Hub's vault does not take that argument yet the check fails at its assertion. Writing it there fires
+nothing, and the challenger has no run route (it fires only from the writers), so the drive then runs
+`hub.lesson_challenger.challenge` on it in this process, against the database :8010 serves.
 
 If :8010 does not answer, or the Codex runner cannot be made, the drive stops at once with exit
 code 3 and a line `CANNOT SATISFY: ...` and does not retry: the agent running it then calls
@@ -470,7 +472,8 @@ def drive(p):
 
     # The deliberately uncited candidate, then the challenger.
     uncited = seed_uncited(p)
-    api("POST", f"{p.base}/manager/jobs/{CHALLENGER}/run")
+    if uncited:
+        challenge_uncited(p, uncited)
     # Build 2: the same mistake again, in another document.
     build2, task2 = p.build("Split tags", "tags", "tags")
     code, rows = wait_for_lessons(p, 1)
@@ -562,6 +565,22 @@ def seed_uncited(p):
     except Exception as exc:  # noqa: BLE001 -- today's vault has no `lesson`: a finding, not a crash
         say(f"the uncited candidate was not stored: {exc!r}"[:300])
         return None
+
+
+def challenge_uncited(p, lesson_id):
+    """Challenge the seeded candidate as its writer would have: `add_source` fires no challenger and
+    the job has no run route, so run `lesson_challenger.challenge` here, on the Hub's database."""
+    os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{DB.as_posix()}"
+    sys.path.insert(0, str(REPO / "hub"))
+    try:
+        import asyncio
+
+        from hub import lesson_challenger
+
+        say(f"challenged {lesson_id}: "
+            f"{asyncio.run(lesson_challenger.challenge(p.id, lesson_id, trigger='drive'))}"[:300])
+    except Exception as exc:  # noqa: BLE001 -- the check below reports what became of it
+        say(f"the uncited candidate was not challenged: {exc!r}"[:300])
 
 
 def baseline():
