@@ -185,6 +185,33 @@ def _changed_since_base(repo_root: Path, ours: str, theirs: str) -> Set[str]:
     return {line.strip() for line in diff.stdout.splitlines() if line.strip()}
 
 
+def _own_changes(repo_root: Path, sha: str, ours: str) -> Set[str]:
+    """The paths a task's own commits changed: the non-merge commits on *sha*'s first-parent line
+    since its merge base with *ours*. Work the task brought in by a merge (the Hub's bring-in of
+    landed work, a prerequisite's) is not its own, so a conflict on it is not blamed on this task.
+    Reads objects only."""
+    base = worktrees._run_git(repo_root, "merge-base", sha, ours, check=False)
+    since = (
+        [f"^{base.stdout.strip().splitlines()[0]}"]
+        if base.returncode == 0 and base.stdout.strip()
+        else []
+    )
+    log = worktrees._run_git(
+        repo_root,
+        "log",
+        "--first-parent",
+        "--no-merges",
+        "--name-only",
+        "--format=",
+        sha,
+        *since,
+        check=False,
+    )
+    if log.returncode != 0:
+        return set()
+    return {line.strip() for line in log.stdout.splitlines() if line.strip()}
+
+
 def compare_branches(repo_root: Path, ours: str, theirs: str) -> Tuple[List[str], List[str]]:
     """`(overlap, conflict)` of two branches: the paths both changed since they diverged, and the
     paths `git merge-tree` cannot merge (D4). Touches no checkout, index or ref. Blocking: run it
@@ -513,10 +540,12 @@ def _hand_in_comparison(
     ours: str,
     landing: str,
     queued: Sequence[Tuple[str, Sequence[str]]],
-    settled: Sequence[Tuple[str, Sequence[str]]],
+    settled: Sequence[Tuple[str, Sequence[str], Sequence[str]]],
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """`(conflicts, overlaps)` of branch *ours* against *landing* with *queued* approved work
     merged onto it in landing order (D5), each with the task id it comes from where git can tell.
+    *settled* is `(task id, commits that put its work on the branch, the task's own tips)`: a path
+    is blamed on a task only where the task's own commits changed it (`_own_changes`).
     Writes commit objects only (`landing_queue.build_chain`): no checkout, index or ref moves.
     Blocking: run it in a thread."""
     from . import landing_queue
@@ -530,10 +559,13 @@ def _hand_in_comparison(
     # The landing branch itself, its conflicts named by the landed work that changed those paths:
     # work that reached the branch and that this task's branch does not already hold.
     owners: List[Tuple[str, Set[str]]] = []
-    for task_id, shas in settled:
-        for sha in shas:
+    for task_id, reached, tips in settled:
+        for sha in reached:
             if _is_ancestor(repo_root, sha, tip) and not _is_ancestor(repo_root, sha, ours):
-                owners.append((task_id, _changed_since_base(repo_root, sha, ours)))
+                own: Set[str] = set()
+                for own_tip in tips or [sha]:
+                    own |= _own_changes(repo_root, own_tip, ours)
+                owners.append((task_id, own))
                 break
     overlap, conflict = compare_branches(repo_root, ours, tip)
     for owner, paths in _group(conflict, owners):
@@ -571,7 +603,7 @@ def _hand_in_comparison(
             )
         theirs: Set[str] = set()
         for sha in shas:
-            theirs |= _changed_since_base(repo_root, sha, ours)
+            theirs |= _own_changes(repo_root, sha, ours)
         shared = sorted((theirs & _changed_since_base(repo_root, ours, head)) - set(found))
         if shared:
             overlaps.append({"task": task_id, "paths": shared, "target": f"approved {task_id}"})
@@ -614,7 +646,11 @@ async def check_hand_in(
         key=lambda row: (row.order_key, row.id),
     )
     settled = [
-        (row.task_id, [row.landed_sha] if row.landed_sha else landing_queue.target_shas(row))
+        (
+            row.task_id,
+            [row.landed_sha] if row.landed_sha else landing_queue.target_shas(row),
+            landing_queue.target_shas(row),
+        )
         for row in rows
         if row.state not in landing_queue.OPEN
     ]

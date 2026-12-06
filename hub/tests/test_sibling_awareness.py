@@ -712,6 +712,40 @@ async def test_clean_overlap_hand_in_absent_when_nothing_is_shared(
     assert done.json()["sibling_overlaps"] == []
 
 
+async def test_hand_in_blames_the_task_whose_own_work_conflicts(tmp_path):
+    """C changed x.py and landed; A, touching only a.py, brought main (holding C) in and landed
+    after it. B's conflict on x.py is C's, not A's, whether each landing is recorded by the task's
+    tip or by a batch prefix that holds the whole of main."""
+    root = tmp_path
+    _git(root, "init", "-q", "-b", "main")
+    (root / "x.py").write_text(X_BASE)
+    (root / "a.py").write_text("a = 0\n")
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "base")
+    _branch(root, "task-B", {"x.py": X_BASE.replace("0", "B")})
+    _branch(root, "task-C", {"x.py": X_BASE.replace("0", "C")})
+    c_tip = _git(root, "rev-parse", "task-C")
+    _land(root, "main", c_tip)
+    _branch(root, "task-A", {"a.py": "a = 1\n"})
+    _git(root, "checkout", "-q", "task-A")
+    _git(root, "merge", "-q", "--no-ff", "-m", "Bring in landed work", "main")
+    _git(root, "checkout", "-q", "main")
+    a_tip = _git(root, "rev-parse", "task-A")
+    _land(root, "main", a_tip)
+    prefix = _git(root, "rev-parse", "main")
+
+    for reached_a, reached_c in (([a_tip], [c_tip]), ([prefix], [prefix])):
+        conflicts, overlaps = sibling_awareness._hand_in_comparison(
+            root,
+            "task-B",
+            "main",
+            [],
+            [("task-A", reached_a, [a_tip]), ("task-C", reached_c, [c_tip])],
+        )
+        assert [(c["with_task"], c["paths"]) for c in conflicts] == [("task-C", ["x.py"])]
+        assert overlaps == []
+
+
 # ---------------------------------------------------------------------------
 # FR-7 and FR-8: landing_merges and landing_note
 # ---------------------------------------------------------------------------
