@@ -15,11 +15,17 @@ Which slices may be touched is the slice's state (`slice_progress`), derived on 
 
 A move that puts a slice ahead of one it builds after is allowed; the roadmap's read carries a
 warning on it (`slice_progress.roadmap_view`, derived from the order, not stored).
+
+An agent working on the roadmap (`working_on`) edits it in place with `edit_roadmap`
+(`edit-an-approved-roadmap-without-re-approving-it`): the slices and the roadmap's own text in one
+act, applied at once while it stays approved, recorded as one `roadmap_edited` event and never
+listed for review. A Building or Built slice is not touched, a slice a document names keeps its
+key, and the roadmap stays valid. `add_slice` is the same edit, adding one slice.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -293,7 +299,8 @@ def seed_message(roadmap: SpecDocument, slices: List[Dict[str, Any]]) -> str:
         '  change={"title", "intent", "done", "builds_after": [<slice keys>], "position": <1-based>}',
         "",
         "Add one slice. It shows on the roadmap at once, marked as added after approval with your "
-        "name, and waits among the roadmap's amendments for the operator to review.",
+        "name, and is recorded in the roadmap's history; nothing waits for review. Its `done` is a "
+        "sentence stating the outcome that shows it is finished.",
         "",
         "The roadmap's slices now:",
     ]
@@ -373,3 +380,351 @@ async def asked_agents(session: AsyncSession, roadmap: SpecDocument) -> List[str
         )
     )
     return [str(d["agent"]) for (d,) in rows.all() if isinstance(d, dict) and d.get("agent")]
+
+
+# ---------------------------------------------------------------------------
+# An agent's edit of an approved roadmap (`edit-an-approved-roadmap-without-re-approving-it`)
+# ---------------------------------------------------------------------------
+
+#: The history event an agent's edit records: applied at once, never listed for review (FR-2, FR-3).
+EDITED_EVENT = "roadmap_edited"
+#: The roadmap's own text an edit may replace (FR-1).
+TEXT_FIELDS = ("title", "summary", "problem", "design", "scope", "open_questions")
+#: What a roadmap's read adds to a slice (`slice_progress.roadmap_view`). An agent passing a read
+#: slice back is not editing these, so they are dropped rather than stored.
+_READ_VIEW_FIELDS = frozenset(
+    {
+        "state",
+        "document",
+        "document_title",
+        "tasks_on_main",
+        "tasks_total",
+        "cost_usd",
+        "unpriced_turns",
+        "spend",
+        "built_at",
+        "started_at",
+        "waits_for",
+        "offers_drafting",
+        "retrospective",
+        "warning",
+    }
+)
+#: The fewest words a slice's `done` states an outcome in (`spec_completeness._OUTCOME_WORDS`).
+_OUTCOME_WORDS = 3
+
+
+def _refused(message: str, *, code: str, status: int = 409, field: str = "") -> Exception:
+    from .spec_amendments import AmendmentRefused
+
+    return AmendmentRefused(message, code=code, status=status, field=field)
+
+
+async def working_on(session: AsyncSession, workspace: Any, roadmap: SpecDocument) -> List[str]:
+    """The agents working on *roadmap* (FR-4, D3): its authors, the agents the operator opened an
+    Add a slice conversation with, and every agent that wrote content of a change document, at any
+    phase, whose roadmap link names one of its slices."""
+    from sqlalchemy import select
+
+    from . import blocking, slice_progress, spec_amendments
+    from .db.models import SpecDocumentEvent
+
+    names = [
+        *await spec_amendments.authors(session, roadmap),
+        *await asked_agents(session, roadmap),
+    ]
+    stored = await blocking.run(spec_service.roadmap_slices, workspace, roadmap.path)
+    keys = {str(item.get("key")) for item in stored}
+    rows, payloads = await slice_progress.change_specs(session, workspace, roadmap.project_id)
+    linked = []
+    for row in rows:
+        link = (payloads.get(row.id) or {}).get("roadmap")
+        if (
+            isinstance(link, dict)
+            and link.get("document") == roadmap.path
+            and str(link.get("slice")) in keys
+        ):
+            linked.append(row.id)
+    if linked:
+        writers = await session.execute(
+            select(SpecDocumentEvent.actor)
+            .where(
+                SpecDocumentEvent.document_id.in_(linked),
+                SpecDocumentEvent.kind == "content",
+                SpecDocumentEvent.actor_kind == "agent",
+            )
+            .distinct()
+        )
+        names.extend(name for (name,) in writers.all() if name)
+    return list(dict.fromkeys(names))
+
+
+def _new_payload(
+    current: Dict[str, Any], change: Optional[Dict[str, Any]], *, editor: str
+) -> Dict[str, Any]:
+    """The stored payload with the change's text fields and slices list replaced (step 4)."""
+    if not isinstance(change, dict) or not change:
+        raise _refused(
+            "edit_roadmap needs `change`: the roadmap's complete new `slices` list and/or any of "
+            + ", ".join(TEXT_FIELDS),
+            code="amendment_invalid",
+            status=422,
+            field="change",
+        )
+    unknown = sorted(set(change) - {"slices", *TEXT_FIELDS})
+    if unknown:
+        raise _refused(
+            f"edit_roadmap changes only slices and {', '.join(TEXT_FIELDS)}; not "
+            + ", ".join(unknown),
+            code="amendment_invalid",
+            status=422,
+            field=f"change.{unknown[0]}",
+        )
+    new = dict(current)
+    for field in TEXT_FIELDS:
+        if field in change:
+            new[field] = change[field]
+    if "slices" in change:
+        if not isinstance(change["slices"], list):
+            raise _refused(
+                "change.slices is the roadmap's complete new list of slices",
+                code="amendment_invalid",
+                status=422,
+                field="change.slices",
+            )
+        stored = {str(s.get("key")): s for s in _slices(current)}
+        items = []
+        for index, raw in enumerate(change["slices"]):
+            if not isinstance(raw, dict):
+                raise _refused(
+                    "each slice is an object",
+                    code="amendment_invalid",
+                    status=422,
+                    field=f"change.slices[{index}]",
+                )
+            item = {k: v for k, v in raw.items() if k not in _READ_VIEW_FIELDS}
+            before = stored.get(str(item.get("key")))
+            if before is None:
+                # A slice the roadmap did not hold is marked as an added one is (`add_slice`).
+                item["added_after_approval"] = True
+                item["added_by"] = editor
+            else:
+                for mark in ("added_after_approval", "added_by"):
+                    item.pop(mark, None)
+                    if mark in before:
+                        item[mark] = before[mark]
+            items.append(item)
+        new["slices"] = items
+    return new
+
+
+def _compared(item: Dict[str, Any]) -> tuple:
+    return (
+        item.get("title"),
+        item.get("intent") or "",
+        item.get("done") or "",
+        list(item.get("builds_after") or []),
+    )
+
+
+def _touched(before: List[Dict[str, Any]], after: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """What an edit changes about the slices. A changed key reads as one slice removed and
+    another added, which is how FR-6 treats it."""
+    old = {str(s.get("key")): s for s in before}
+    new = {str(s.get("key")): s for s in after}
+    common_before = [k for k in old if k in new]
+    common_after = [k for k in new if k in old]
+    return {
+        "changed": [k for k in common_after if _compared(old[k]) != _compared(new[k])],
+        "added": [k for k in new if k not in old],
+        "removed": [k for k in old if k not in new],
+        "order_changed": common_before != common_after,
+    }
+
+
+def _moved(old_order: List[str], new_order: List[str], locked: List[str]) -> set:
+    """The slices an order change moved: those outside the longest run kept in order. Fewest moves
+    first; between explanations as short, the one that moves a locked slice least, so moving
+    another slice past a locked one never reads as moving the locked one."""
+    weight = {k: len(old_order) + 1 + (1 if k in locked else 0) for k in old_order}
+    rows, cols = len(old_order), len(new_order)
+    best = [[0] * (cols + 1) for _ in range(rows + 1)]
+    for i in range(rows - 1, -1, -1):
+        for j in range(cols - 1, -1, -1):
+            if old_order[i] == new_order[j]:
+                best[i][j] = weight[old_order[i]] + best[i + 1][j + 1]
+            else:
+                best[i][j] = max(best[i + 1][j], best[i][j + 1])
+    kept, i, j = set(), 0, 0
+    while i < rows and j < cols:
+        if old_order[i] == new_order[j]:
+            kept.add(old_order[i])
+            i, j = i + 1, j + 1
+        elif best[i + 1][j] >= best[i][j + 1]:
+            i += 1
+        else:
+            j += 1
+    return set(old_order) - kept
+
+
+def _locked_violations(
+    before: List[Dict[str, Any]],
+    after: List[Dict[str, Any]],
+    states: Dict[str, str],
+    touched: Dict[str, Any],
+) -> List[str]:
+    """Each Building or Built slice the edit touches (D2), as `'key' is State`: changed, removed,
+    a slice it builds after removed, moved itself, or the order among the locked slices changed.
+    Moving another slice past one does not touch it."""
+    from . import slice_progress
+
+    locked_states = (slice_progress.BUILDING, slice_progress.BUILT)
+    locked = [str(s.get("key")) for s in before if states.get(str(s.get("key"))) in locked_states]
+    if not locked:
+        return []
+    new_keys = [str(s.get("key")) for s in after]
+    reordered = [k for k in locked if k in new_keys] != [k for k in new_keys if k in locked]
+    removed = set(touched["removed"])
+    old_common = [str(s.get("key")) for s in before if str(s.get("key")) in new_keys]
+    moved = _moved(old_common, [k for k in new_keys if k in old_common], locked)
+    out = []
+    for item in before:
+        key = str(item.get("key"))
+        if key not in locked:
+            continue
+        if (
+            key in removed
+            or key in touched["changed"]
+            or key in moved
+            or any(str(k) in removed for k in item.get("builds_after") or [])
+            or reordered
+        ):
+            out.append(f"{key!r} is {states[key]}")
+    return out
+
+
+def _roadmap_invalid(payload: Dict[str, Any], before: List[Dict[str, Any]]) -> Optional[str]:
+    """FR-7's rules that the payload validator leaves to completeness: the roadmap holds a slice,
+    a `done` the edit wrote states an outcome, and no open question names a slice it does not
+    hold. A `done` the edit left as it was is not judged here."""
+    items = _slices(payload)
+    if not items:
+        return "a roadmap with no slices plans nothing; keep at least one slice"
+    was = {str(s.get("key")): str(s.get("done") or "") for s in before}
+    for item in items:
+        done = str(item.get("done") or "")
+        if was.get(str(item.get("key"))) != done and len(done.split()) < _OUTCOME_WORDS:
+            return (
+                f"slice {item.get('key')!r} does not say how anyone can tell it is finished; "
+                "state the outcome that shows it is done"
+            )
+    keys = {str(s.get("key")) for s in items}
+    for question in payload.get("open_questions") or []:
+        if isinstance(question, dict) and question.get("slice") and question["slice"] not in keys:
+            return (
+                f"an open question names slice {question['slice']!r}, which this roadmap does "
+                "not hold"
+            )
+    return None
+
+
+async def edit_roadmap(
+    session: AsyncSession,
+    workspace: Any,
+    roadmap: SpecDocument,
+    stored_before: Dict[str, Any],
+    existing_content: Optional[str],
+    *,
+    build: Callable[[Dict[str, Any]], Dict[str, Any]],
+    reason: str,
+    actor: spec_lifecycle.Actor,
+    op: str,
+    extra: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Accept or refuse an agent's edit of an approved roadmap (algorithm 'Accept or refuse an
+    edit_roadmap amendment'). The caller commits: the checks read the slices and their states in
+    the session that then writes, so one commit holds both (D4).
+
+    `build` makes the new payload from the stored one (identity left out). The roadmap stays
+    approved; one `roadmap_edited` event records the agent, the run, the reason and the slices
+    touched, and nothing is listed for the operator's review (FR-2)."""
+    from . import slice_progress, spec_amendments
+
+    # 1. An approved roadmap.
+    if roadmap.kind != "roadmap":
+        raise _refused(f"{op} amends a roadmap", code="amendment_invalid", status=422, field="path")
+    if roadmap.phase != spec_lifecycle.APPROVED:
+        raise _refused(
+            f"{roadmap.path} is {roadmap.phase}; it is written directly until it is approved",
+            code="roadmap_not_approved",
+        )
+    # 2. Only an agent working on it.
+    allowed = await working_on(session, workspace, roadmap) if actor.kind == "agent" else []
+    if actor.kind != "agent" or actor.name not in allowed:
+        raise _refused(
+            "only an agent working on this roadmap edits it: its author, an agent the operator "
+            "opened an Add a slice conversation with, or an author of a change document naming "
+            f"one of its slices ({', '.join(allowed) or 'none recorded'})",
+            code="not_working_on_roadmap",
+            status=403,
+        )
+    # 3. The stored roadmap and each slice's state, in this transaction.
+    view = await slice_progress.roadmap_view(session, workspace, roadmap)
+    states = {str(s["key"]): s["state"] for s in view["slices"]}
+    current = spec_amendments._without_identity(stored_before)
+    # 4. The new payload.
+    candidate = build(dict(current))
+    before, after = _slices(current), _slices(candidate)
+    touched = _touched(before, after)
+    text_changed = [f for f in TEXT_FIELDS if current.get(f) != candidate.get(f)]
+    if candidate == current:
+        return {"op": op, "edited": False}
+    # 5. A Building or Built slice stays as it is.
+    locked = _locked_violations(before, after, states, touched)
+    if locked:
+        raise _refused(
+            "the edit touches a slice that is Building or Built, which stays as it is: "
+            + "; ".join(locked),
+            code="slice_locked",
+        )
+    # 6. A slice a document names is not removed and keeps its key.
+    claimed = await slice_progress._claimed_documents(session, workspace, roadmap)
+    named = [f"{key!r} by {claimed[key].path}" for key in touched["removed"] if key in claimed]
+    if named:
+        raise _refused(
+            "a slice a document names is not removed and keeps its key; named: " + "; ".join(named),
+            code="slice_named_by_document",
+        )
+    # 7. Still a valid roadmap.
+    problem = _roadmap_invalid(candidate, before)
+    if problem:
+        raise _refused(problem, code="payload_invalid", status=422, field="change")
+    try:
+        payload = validate_payload(candidate)
+    except PayloadError as exc:
+        raise _refused(str(exc), code="payload_invalid", status=422, field=exc.field) from exc
+    # 8. Write it, still approved, and record one event; nothing waits for review.
+    await spec_amendments._apply_and_write(
+        session,
+        workspace,
+        roadmap,
+        payload,
+        stored_before,
+        existing_content,
+        actor=actor,
+        extra_detail={"roadmap_edit": op},
+    )
+    detail = {
+        "op": op,
+        "reason": reason,
+        "slices_changed": touched["changed"],
+        "slices_added": touched["added"],
+        "slices_removed": touched["removed"],
+        "order_changed": touched["order_changed"],
+        "text_changed": text_changed,
+        **(extra or {}),
+    }
+    event = await spec_lifecycle.record_event(
+        session, roadmap, kind=EDITED_EVENT, actor=actor, detail=detail
+    )
+    return {"edited": True, "event_id": event.id, **detail}

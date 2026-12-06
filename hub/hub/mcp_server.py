@@ -6133,10 +6133,19 @@ def amend_spec_document(
               `criterion` its new key, `change` is `{given, when, then, how_to_check?, checked_by?}`.
             `change_criterion` — `criterion` and the fields to change in `change`.
             `remove_criterion` — `criterion`.
-            `add_slice` — on an approved roadmap, only in a thread the operator opened
-              with you (Add a slice): one slice, `change` is `{title, intent?, done?,
-              builds_after?: [slice keys], position?: 1-based, key?}`. It shows on the roadmap
-              at once, marked added after approval with your name, and is listed unreviewed.
+            `edit_roadmap` — on an approved roadmap you work on (you wrote it, the operator
+              opened Add a slice with you, or you wrote a change document naming one of its
+              slices): `change` holds the roadmap's complete new `slices` list (each `{key,
+              title, intent, done, builds_after}`, in order) and/or any of `title`, `summary`,
+              `problem`, `design`, `scope`, `open_questions`. Reword, move text between slices,
+              reorder, add and remove in one call. Applied at once, the roadmap stays approved,
+              recorded in its history with you, this run and `reason`; nothing waits for review.
+              Refused whole if it touches a Building or Built slice (`slice_locked`), removes or
+              re-keys a slice a document names (`slice_named_by_document`), or leaves the
+              roadmap invalid (`payload_invalid`).
+            `add_slice` — the same edit, adding one slice: `change` is `{title, intent?, done,
+              builds_after?: [slice keys], position?: 1-based, key?}`. It shows marked added
+              after approval with your name.
           A change or removal of a criterion holds its requirement unverifiable until reviewed.
         reason: What you found and how — what you ran and what it showed.
         how_to_check: How somebody else checks the amendment holds (a command, a click path).
