@@ -280,7 +280,11 @@ def test_the_tools_restated_values_agree_with_the_vaults() -> None:
 
     from hub import mcp_server, vault
 
-    assert set(get_args(mcp_server.VaultSourceType)) == set(vault.TYPES) - {vault.DECISION}
+    # Neither a decision nor a lesson is added by path: each is written by its own Hub path.
+    assert set(get_args(mcp_server.VaultSourceType)) == set(vault.TYPES) - {
+        vault.DECISION,
+        vault.LESSON,
+    }
     assert set(get_args(mcp_server.VaultVisibility)) == set(vault.VISIBILITIES)
 
 
