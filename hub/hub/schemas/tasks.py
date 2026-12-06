@@ -466,6 +466,9 @@ class TaskResponse(BaseModel):
     # to the specification it implements.
     spec_document_id: Optional[str] = Field(default=None, max_length=64)
     spec_task_key: Optional[str] = Field(default=None, max_length=128)
+    # The repo-relative paths the spec task declared it would edit (`tasks.declared_files`,
+    # `parallel-tasks-see-what-their-siblings-changed` FR-1). `[]` is unknown, not "touches nothing".
+    files: List[str] = Field(default_factory=list)
     # Which loop's queue this task belongs to. `TaskCreate` has accepted `loop_id` since the column
     # existed and the response never carried it back, so `POST /tasks {"loop_id": …}` answered 201
     # with `loop_id: null` while the loop's own summary already counted the task in its queue. The
