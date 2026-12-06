@@ -63,6 +63,9 @@ TASK_REFERENCES: List[Reference] = [
     ("task_requirement_references", "task_id", DELETE),
     ("task_transitions", "task_id", DELETE),
     ("send_back_faults", "task_id", DELETE),
+    # The collision record about a task goes with it; a sibling's row naming it keeps its own task.
+    ("task_collisions", "task_id", DELETE),
+    ("task_collisions", "other_task_id", CLEAR),
     ("task_check_runs", "task_id", DELETE),
     # A known failure outlives its fix task: the entry stays listed with no owner (FR-1, FR-5);
     # the last task an unlisted failure was held against goes with that task (FR-13).

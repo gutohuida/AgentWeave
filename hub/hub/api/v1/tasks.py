@@ -164,6 +164,7 @@ def _task_response(
         else None
     )
     response.approval_report = list(approval_report or [])
+    response.files = list(task.declared_files or [])
     return response
 
 
