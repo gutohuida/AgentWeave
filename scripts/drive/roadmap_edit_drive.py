@@ -80,12 +80,10 @@ TURN_CAP = 300
 CRITERION = "drive-agent-reshapes-approved-roadmap"
 RUNNING = "agent-turn-running"
 USED_TOOL = "agent-used-a-tool"
-STAGES = (
-    "roadmap-still-approved",
-    "roadmap-text-changed",
-    "slice-doc-approvable",
-    "history-names-agent-run",
-)
+STAGES = ("roadmap-text-changed", "history-names-agent-run")
+#: Invariants of the same criterion, judged only once the text changed. They hold trivially before
+#: the build, so they are reported as `invariant` lines, outside the baseline's checks.
+INVARIANTS = ("roadmap-still-approved", "slice-doc-approvable")
 
 ROADMAP = "spec/roadmaps/pelican-dispatch/spec.json"
 CHANGE_A = "spec/changes/pelican-dispatch-a/spec.json"
@@ -122,6 +120,15 @@ class CannotRun(Exception):
 
 def note(text: str) -> None:
     print(f"       {text}", flush=True)
+
+
+def invariant_result(name: str, problems: list[str], detail: str = "") -> bool:
+    if problems:
+        failures.append(name)
+    shown = "; ".join(problems) if problems else detail
+    print(f"invariant {name}: {'fail' if problems else 'pass'}" + (f" -- {shown}" if shown else ""),
+          flush=True)
+    return not problems
 
 
 def stage_result(name: str, problems: list[str], detail: str = "") -> bool:
@@ -564,9 +571,7 @@ def run_turn(project: Project) -> tuple[str, list[dict]]:
               flush=True)
         print("check drive: fail -- the agent made no tool call; nothing is judged", flush=True)
         raise CannotRun("the agent ended its turn without calling a tool")
-    missing = [c for c in calls if "no specification document at" in json.dumps(c["output"])
-               and PATHS[ROADMAP] not in json.dumps(c["output"])]
-    if missing or any("no specification document at" in json.dumps(c["output"]) for c in calls):
+    if any("no specification document at" in json.dumps(c["output"]) for c in calls):
         print(f"check {USED_TOOL}: fail -- a tool read answered 'no specification document at ...'; "
               "the agent was pointed at a document that does not exist: the DRIVE's failure",
               flush=True)
@@ -581,7 +586,7 @@ def run_turn(project: Project) -> tuple[str, list[dict]]:
 
 def stage_approved(project: Project, roadmap: str) -> None:
     phase = phase_of(project.read(roadmap))
-    stage_result(STAGES[0], [] if phase == "approved" else [f"the roadmap reads {phase!r}, not approved"],
+    invariant_result(INVARIANTS[0], [] if phase == "approved" else [f"the roadmap reads {phase!r}, not approved"],
                  "the roadmap reads approved")
 
 
@@ -638,14 +643,14 @@ def stage_text(project: Project, roadmap: str, calls: list[dict]) -> None:
         if text not in page:
             problems.append(f"the roadmap's read (with its page) does not show {text!r}")
             break
-    stage_result(STAGES[1], problems, "A, B, C and the summary read as asked, in the read and page")
+    stage_result(STAGES[0], problems, "A, B, C and the summary read as asked, in the read and page")
 
 
 def stage_slice_doc(project: Project) -> None:
     doc = PATHS[CHANGE_A]
     code, res = project.phase(doc, "exploring")
     if code != 200:
-        stage_result(STAGES[2], [f"reopening A's document -> {code}: {json.dumps(res)[:300]}"])
+        invariant_result(INVARIANTS[1], [f"reopening A's document -> {code}: {json.dumps(res)[:300]}"])
         return
     code, res = project.phase(doc, "approved")
     text = json.dumps(res)
@@ -657,7 +662,7 @@ def stage_slice_doc(project: Project) -> None:
     phase = phase_of(project.read(doc))
     if phase != "approved":
         problems.append(f"A's document reads {phase!r}, not approved")
-    stage_result(STAGES[2], problems, "A's document reopened and approved again, no refusal")
+    invariant_result(INVARIANTS[1], problems, "A's document reopened and approved again, no refusal")
 
 
 def stage_history(project: Project, roadmap: str, run_id: str) -> None:
@@ -666,7 +671,7 @@ def stage_history(project: Project, roadmap: str, run_id: str) -> None:
         f"spec_documents d on d.id = e.document_id where d.path = '{roadmap}' order by e.created_at")
     mine = [r for r in rows if r.get("run_id") == run_id and r.get("actor") == AGENT]
     stage_result(
-        STAGES[3],
+        STAGES[1],
         [] if mine else [f"none of the roadmap's {len(rows)} history event(s) names {AGENT} and "
                          f"run {run_id}: {json.dumps([[r.get('kind'), r.get('actor'), r.get('run_id')] for r in rows])[:400]}"],
         f"{len(mine)} event(s): {json.dumps(mine[0])[:240]}" if mine else "")
@@ -688,9 +693,13 @@ def drive(hub: Hub, keep: list, db: Db) -> None:
     haiku_available()
     run_id, calls = run_turn(project)
     roadmap = PATHS[ROADMAP]
-    stage_approved(project, roadmap)
     stage_text(project, roadmap, calls)
-    stage_slice_doc(project)
+    if stages[STAGES[0]] is None:
+        stage_approved(project, roadmap)
+        stage_slice_doc(project)
+    else:
+        for name in INVARIANTS:
+            print(f"invariant {name}: not judged -- the text did not change", flush=True)
     stage_history(project, roadmap, run_id)
 
 
