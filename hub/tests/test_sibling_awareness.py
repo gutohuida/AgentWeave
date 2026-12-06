@@ -710,3 +710,253 @@ async def test_clean_overlap_hand_in_absent_when_nothing_is_shared(
     done = await _complete_b(app, builder)
     assert done.status_code == 200, done.text
     assert done.json()["sibling_overlaps"] == []
+
+
+# ---------------------------------------------------------------------------
+# FR-7 and FR-8: landing_merges and landing_note
+# ---------------------------------------------------------------------------
+
+import asyncio  # noqa: E402
+import threading  # noqa: E402
+
+from hub import landing_queue, run_task_binding  # noqa: E402
+from hub.api.v1 import agent_trigger  # noqa: E402
+from hub.db.models import LandingBatch  # noqa: E402
+
+X_LAND = 'def fmt(value):\n    """Format a value."""\n    return str(value)\n'
+Y_LAND = 'class Bar:\n    """A bar."""\n    size = 1\n\n\ndef g():\n    return 1\n'
+
+#: The landing criterion's tasks: who they are, their status, and what their branch changes.
+LANDING_TASKS = {
+    # A renames fmt (and changes its body) in x.py and changes class Bar in y.py.
+    "A": (
+        "approved",
+        {
+            "x.py": X_LAND.replace("def fmt", "def render").replace("str(", "repr("),
+            "y.py": Y_LAND.replace("size = 1", "size = 2"),
+        },
+    ),
+    "B": ("in_progress", {"y.py": Y_LAND.replace("return 1", "return 'B'")}),
+    "C": ("in_progress", {"x.py": X_LAND.replace("str(", "format(")}),
+    "D": ("in_progress", {"z.py": "z = 'D'\n"}),
+    "E": ("under_review", {"y.py": Y_LAND.replace("return 1", "return 'E'")}),
+    "F": ("in_progress", {"y.py": Y_LAND.replace("return 1", "return 'F'")}),
+}
+
+
+def _lid(letter):
+    return f"task-{letter.lower() * 12}"
+
+
+def _tip(root, letter):
+    return _git(root, "rev-parse", worktrees.task_branch_name(_lid(letter)))
+
+
+async def _landing_setup(root, loop_id=None):
+    """main with x.py, y.py and z.py; a branch per task; B and F checked out where the Hub puts a
+    task's checkout, F with an uncommitted edit. Answers every branch tip."""
+    _git(root, "init", "-q", "-b", "main")
+    (root / "x.py").write_text(X_LAND)
+    (root / "y.py").write_text(Y_LAND)
+    (root / "z.py").write_text("z = 0\n")
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "base")
+    for letter, (_, files) in LANDING_TASKS.items():
+        _branch(root, worktrees.task_branch_name(_lid(letter)), files)
+    for letter in ("B", "F"):
+        where = worktrees.task_worktree_path(root, _lid(letter))
+        _git(root, "worktree", "add", "-q", str(where), worktrees.task_branch_name(_lid(letter)))
+    (worktrees.task_worktree_path(root, _lid("F")) / "y.py").write_text("uncommitted\n")
+    async with async_session_factory() as db:
+        (await db.get(Project, PROJECT)).main_branch = "main"
+        for letter, (status, _) in LANDING_TASKS.items():
+            db.add(_running(letter, status, loop_id))
+        await db.commit()
+    return {letter: _tip(root, letter) for letter in LANDING_TASKS}
+
+
+async def _land_a(root):
+    """A lands on main through the landing queue's own record of a landed batch."""
+    base = _git(root, "rev-parse", "main")
+    _land(root, "main", _tip(root, "A"))
+    landed = _git(root, "rev-parse", "main")
+    async with async_session_factory() as db:
+        db.add(
+            LandingBatch(
+                id="lbat-sib-a",
+                project_id=PROJECT,
+                base_sha=base,
+                state="landing",
+                task_ids=[_lid("A")],
+                prefixes=[landed],
+                merged_sha=landed,
+            )
+        )
+        db.add(
+            TaskLanding(
+                id="land-sib-land-a",
+                project_id=PROJECT,
+                task_id=_lid("A"),
+                state="landing",
+                targets=[{"commit_sha": _tip(root, "A"), "branch": "x"}],
+                order_key=1.0,
+                batch_id="lbat-sib-a",
+            )
+        )
+        await db.commit()
+        landing = await db.get(TaskLanding, "land-sib-land-a")
+    await landing_queue._record_landed(root, "main", "lbat-sib-a", base, [landed], [landing])
+    await sibling_awareness.wait_for_pending()
+    return landed
+
+
+def _parents(root, letter):
+    return _git(root, "log", "-1", "--format=%P", worktrees.task_branch_name(_lid(letter))).split()
+
+
+def _message(root, letter):
+    return _git(root, "log", "-1", "--format=%B", worktrees.task_branch_name(_lid(letter)))
+
+
+async def test_landing_merges_clean_running_branches_only(app, tmp_path):
+    tips = await _landing_setup(tmp_path)
+    landed = await _land_a(tmp_path)
+
+    # B: clean, no run, clean checkout -> a merge commit of the landed work, naming A.
+    assert _parents(tmp_path, "B") == [tips["B"], landed]
+    message = _message(tmp_path, "B")
+    assert message.startswith(f"Bring in landed work of SIB-A ({_lid('A')})")
+    assert "run_task_binding.task_checkout_lock" in message, "names the exclusion it held"
+    checkout = worktrees.task_worktree_path(tmp_path, _lid("B"))
+    assert _git(checkout, "status", "--porcelain") == "", "the checkout itself moved with it"
+    assert "size = 2" in (checkout / "y.py").read_text()
+
+    # C conflicts, D shares no file, E is handed in, F is dirty: none of their tips moved.
+    for letter in "CDEF":
+        assert _tip(tmp_path, letter) == tips[letter], letter
+    assert (worktrees.task_worktree_path(tmp_path, _lid("F")) / "y.py").read_text() == (
+        "uncommitted\n"
+    )
+
+    kinds = {
+        letter: [(r.kind, r.other_task_id, r.paths) for r in await _rows(_lid(letter))]
+        for letter in "BCDEF"
+    }
+    assert kinds["B"] == [("brought_in", _lid("A"), ["y.py"])]
+    assert kinds["C"] == [("conflict", _lid("A"), ["x.py"])]
+    assert kinds["D"] == [] and kinds["E"] == []
+    assert kinds["F"] == [("deferred", _lid("A"), ["y.py"])]
+    [b_row] = await _rows(_lid("B"))
+    assert b_row.commit_sha == _tip(tmp_path, "B")
+
+
+async def test_landing_merges_wait_for_a_run_holding_the_checkout(app, tmp_path):
+    tips = await _landing_setup(tmp_path)
+    async with async_session_factory() as db:
+        db.add(
+            Run(
+                id="run-sib-land-b",
+                project_id=PROJECT,
+                agent=WORKER,
+                status="running",
+                task_id=_lid("B"),
+                turn_depth=0,
+                capability_token_hash=hash_run_token("aw_run_sib-land-b"),
+            )
+        )
+        await db.commit()
+    landed = await _land_a(tmp_path)
+    assert _tip(tmp_path, "B") == tips["B"], "a run holds B's checkout: nothing merged yet"
+    assert [r.kind for r in await _rows(_lid("B"))] == ["deferred"]
+
+    # The run ends; its turn-end hook brings the landed work in.
+    async with async_session_factory() as db:
+        (await db.get(Run, "run-sib-land-b")).status = "completed"
+        await db.commit()
+    await sibling_awareness.compare_at_turn_end("run-sib-land-b")
+    assert _parents(tmp_path, "B") == [tips["B"], landed]
+    assert "SIB-A" in _message(tmp_path, "B")
+    assert [r.kind for r in await _rows(_lid("B"))][:2] == ["deferred", "brought_in"]
+
+
+async def test_landing_merges_hold_a_run_start_until_the_merge_ends(app, tmp_path, monkeypatch):
+    """The merge holds the exclusion a run start takes: a start asked for mid-merge waits."""
+    assert agent_trigger.task_checkout_lock is run_task_binding.task_checkout_lock
+    tips = await _landing_setup(tmp_path)
+    merging, release = threading.Event(), threading.Event()
+    real = sibling_awareness._merge_landed
+
+    def slow_merge(*args):
+        merging.set()
+        release.wait(30)
+        return real(*args)
+
+    monkeypatch.setattr(sibling_awareness, "_merge_landed", slow_merge)
+    landing = asyncio.create_task(_land_a(tmp_path))
+    assert await asyncio.to_thread(merging.wait, 30), "the landing never started B's merge"
+    lock = run_task_binding.task_checkout_lock(PROJECT, _lid("B"))
+    started = asyncio.create_task(lock.acquire())
+    await asyncio.sleep(0.2)
+    assert not started.done(), "a run start waits while the merge is in progress"
+    release.set()
+    await asyncio.wait_for(started, 30)
+    assert _parents(tmp_path, "B")[0] == tips["B"], "the start went ahead once the merge ended"
+    lock.release()
+    await landing
+
+
+async def test_landing_note_delivered_once_to_the_tasks_that_share_files(app, tmp_path):
+    async with async_session_factory() as db:
+        loop = await _flow(db, "land")
+    await _landing_setup(tmp_path, loop.id)
+    landed = await _land_a(tmp_path)
+
+    texts = {}
+    for letter in "BCD":
+        _, _, texts[letter] = await _flow_briefing(loop.id, _lid(letter))
+
+    def note(text):
+        start = text.index("SIB-A landed")
+        lines = text[start:].splitlines()
+        end = next(n for n, line in enumerate(lines) if line.startswith("-- "))
+        return lines[: end + 1]
+
+    b = note(texts["B"])
+    assert len(b) <= sibling_awareness.MAX_NOTE_LINES
+    said = "\n".join(b)
+    assert f"SIB-A landed {landed[:12]}" in said
+    assert "y.py (class Bar)" in said
+    assert "x.py" not in said, "B shares only y.py with A"
+    assert "merged into your branch" in said and "record your evidence again" in said
+
+    c = note(texts["C"])
+    assert len(c) <= sibling_awareness.MAX_NOTE_LINES
+    said = "\n".join(c)
+    assert "x.py (" in said and "fmt" in said
+    assert "conflicts with your branch in x.py" in said
+    assert "SIB-A landed" not in texts["D"]
+
+    # B's following turn does not repeat it; each delivery is a row naming the landed commit.
+    _, _, again = await _flow_briefing(loop.id, _lid("B"))
+    assert "SIB-A landed" not in again
+    [delivered] = [r for r in await _rows(_lid("B")) if r.kind == "note_delivered"]
+    assert (delivered.other_task_id, delivered.commit_sha) == (_lid("A"), landed)
+
+
+async def test_landing_note_is_capped_at_twenty_lines(tmp_path):
+    _git(tmp_path, "init", "-q", "-b", "main")
+    paths = [f"f{n:02}.py" for n in range(30)]
+    for path in paths:
+        (tmp_path / path).write_text("a = 1\n")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    base = _git(tmp_path, "rev-parse", "HEAD")
+    for path in paths:
+        (tmp_path / path).write_text("a = 2\n")
+    _git(tmp_path, "commit", "-q", "-am", "all")
+    text = sibling_awareness._note(
+        tmp_path, "SIB-A", base, _git(tmp_path, "rev-parse", "HEAD"), paths, conflict=["f00.py"]
+    )
+    lines = text.splitlines()
+    assert len(lines) == sibling_awareness.MAX_NOTE_LINES
+    assert lines[-2].startswith("  ... and ") and lines[-1].startswith("-- conflicts")
