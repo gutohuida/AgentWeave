@@ -24,6 +24,7 @@ from .test_build_retrospective import (
     _seed,
     _task,
     finding,
+    lesson,
 )
 
 LIMIT = 11_000
@@ -36,7 +37,7 @@ class _Recorder:
 
     def __init__(self, part=None, final=None, fail_part=None) -> None:
         self.part = part or br.RetrospectiveAnswer()
-        self.final = final or br.RetrospectiveAnswer(lessons=[finding("the report", "t1")])
+        self.final = final or br.RetrospectiveAnswer(lessons=[lesson("the report", "t1")])
         self.fail_part = fail_part
         self.calls = []
 
@@ -130,7 +131,7 @@ async def test_a_large_build_is_split_and_written_from_the_part_reviews(
 
 @pytest.mark.asyncio
 async def test_a_build_that_fits_makes_exactly_one_call(app, auth_headers, recorder):
-    fake = recorder(final=br.RetrospectiveAnswer(lessons=[finding("one", "t1")]))
+    fake = recorder(final=br.RetrospectiveAnswer(lessons=[lesson("one", "t1")]))
     await _configure(app, auth_headers)
     await _seed(_document(), _task("t1", status="approved", notes="short"))
     assert await _fire() == "written"
@@ -177,7 +178,7 @@ async def test_grounding_holds_in_every_part_and_the_final_report(app, auth_head
             send_backs=[br.SendBackDraft(transition_id="no-such", cause="spec", cites=["t1"])],
         ),
         final=br.RetrospectiveAnswer(
-            lessons=[finding("kept", "t1"), finding("brought back", "t-other"), finding("bare")]
+            lessons=[lesson("kept", "t1"), lesson("brought back", "t-other"), lesson("bare")]
         ),
     )
     await _configure(app, auth_headers)

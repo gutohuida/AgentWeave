@@ -711,20 +711,22 @@ async def search_vault_entries(
     type: Optional[str] = None,  # noqa: A002 -- the filter's own name
     since: Optional[str] = None,
     source: Optional[str] = None,
+    state: Optional[str] = None,
     actor: AgentActor = Depends(get_agent_actor),
     session: AsyncSession = Depends(get_session),
 ):
     """At most five vault entries, sources and facts alike, matching `query`, best first, each
     with why it matched (`agents-can-search-and-navigate-the-vault` FR-1 to FR-4): `{hits, total}`,
     and `unfiltered_total` when the filters left nothing. Archived entries and text held on
-    another machine are never answered. 400 for a query under two characters, or a filter that is
+    another machine are never answered. A lesson is answered only when promoted unless `state`
+    names another (`lessons-are-items-with-a-trigger-scope-and-life-cycle` D7). 400 for a query under two characters, or a filter that is
     not one. Each answered search is logged with its run and the ids it showed (FR-10); a 400 is
     not. No model is asked anything."""
     from ... import vault, vault_access
     from . import vault as vault_routes
 
     root, private = await vault_routes.roots(session, actor.project_id)
-    filters = {"kind": kind, "type": type, "since": since, "source": source}
+    filters = {"kind": kind, "type": type, "since": since, "source": source, "state": state}
     try:
         answer = await asyncio.to_thread(vault.search_entries, root, private, query, **filters)
     except vault.VaultError as exc:

@@ -220,3 +220,76 @@ async def test_route_answers_the_search(app, auth_headers, tmp_path) -> None:
         headers=headers,
     )
     assert bad.status_code == 400 and "kind" in bad.json()["detail"]
+
+
+# ---------------------------------------------------------------------------
+# lessons-are-items-with-a-trigger-scope-and-life-cycle FR-12 search-defaults-to-promoted
+# ---------------------------------------------------------------------------
+
+
+def _lessons_in_every_state(root: Path, private: Path) -> dict:
+    """A lesson in each state, all matching "frobnicate"."""
+    from hub import lessons
+
+    ids = {}
+    for state in vault.LESSON_STATES:
+        written = lessons.write_candidate(
+            root,
+            private,
+            rule=f"Frobnicate with care ({state}).",
+            reason="A reviewer sent it back.",
+            cites=["ttr-1"],
+            origin={"kind": "send-back", "build": "build-1", "transition": "ttr-1"},
+            paths=["frob.py"],
+            made_by={"job": "send-back-lessons"},
+        )
+        vault.update_lesson(root, private, written["id"], lambda b, s=state: {**b, "state": s})
+        ids[state] = written["id"]
+    return ids
+
+
+def test_search_answers_only_promoted_lessons_unless_asked(tmp_path) -> None:
+    ids = _lessons_in_every_state(tmp_path, _private(tmp_path))
+    note = _source(tmp_path, "Frobnicate notes", "frobnicate\n", type="note")
+
+    plain = _search(tmp_path, "frobnicate")
+    assert {h["id"] for h in plain["hits"]} == {ids["promoted"], note}
+    promoted = next(h for h in plain["hits"] if h["id"] == ids["promoted"])
+    assert promoted["state"] == "promoted" and promoted["lesson"] is True
+    assert "a promoted lesson" in promoted["why"]
+    assert "state" not in next(h for h in plain["hits"] if h["id"] == note)
+
+    for state in vault.LESSON_STATES:
+        asked = _search(tmp_path, "frobnicate", state=state)
+        # Lessons in that state only; entries that are not lessons pass as before.
+        assert {h["id"] for h in asked["hits"]} == {ids[state], note}, state
+
+    assert _search(tmp_path, "frobnicate", type="note")["hits"][0]["id"] == note
+    assert [h["id"] for h in _search(tmp_path, "frobnicate", type="lesson")["hits"]] == [
+        ids["promoted"]
+    ]
+    with pytest.raises(vault.VaultError, match="state"):
+        _search(tmp_path, "frobnicate", state="approved")
+
+
+@pytest.mark.asyncio
+async def test_route_search_state(app, auth_headers, tmp_path) -> None:
+    settings = await app.get("/api/v1/projects/proj-test/vault/settings", headers=auth_headers)
+    ids = _lessons_in_every_state(tmp_path, Path(settings.json()["effective_private_location"]))
+    headers = await _run_headers("run-lesson-search", "alpha")
+
+    async def found(**params):
+        got = await app.get(
+            f"{AGENT_ACTIONS}/vault/search-entries",
+            params={"query": "frobnicate", **params},
+            headers=headers,
+        )
+        return got
+
+    plain = await found()
+    assert plain.status_code == 200, plain.text
+    assert [h["id"] for h in plain.json()["hits"]] == [ids["promoted"]]
+    rejected = await found(state="rejected")
+    assert [h["id"] for h in rejected.json()["hits"]] == [ids["rejected"]]
+    bad = await found(state="approved")
+    assert bad.status_code == 400 and "state" in bad.json()["detail"]
