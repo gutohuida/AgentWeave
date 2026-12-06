@@ -931,6 +931,7 @@ def vault_search(
     type: Optional[str] = None,  # noqa: A002 -- the filter's own name
     since: Optional[str] = None,
     source: Optional[str] = None,
+    state: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Search the project's knowledge vault: the entries that answer a question, best first.
 
@@ -946,11 +947,23 @@ def vault_search(
     Filters narrow it: `kind` (`source` or `fact`), `type` (a source's type, or `fact`), `since`
     (YYYY-MM-DD: dated on or after) and `source` (a `src-` id: that source and the facts citing
     it). When filters leave nothing, `unfiltered_total` says how many match without them.
+
+    Lessons are returned only when promoted unless you pass state: `state` (`candidate`,
+    `promoted`, `rejected` or `retired`) answers lessons in that state instead, and a lesson hit
+    carries its `state`. `vault_read` of a lesson answers its whole `lesson` block (trigger, rule,
+    reason, citations, origin, challenge, last validated).
     """
     return _hub_request(
         "GET",
         "/vault/search-entries",
-        params={"query": query, "kind": kind, "type": type, "since": since, "source": source},
+        params={
+            "query": query,
+            "kind": kind,
+            "type": type,
+            "since": since,
+            "source": source,
+            "state": state,
+        },
     )
 
 

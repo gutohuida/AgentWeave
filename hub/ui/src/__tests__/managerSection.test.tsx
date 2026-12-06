@@ -627,3 +627,41 @@ describe('Project settings → Manager', () => {
     })
   })
 })
+
+// same-family-warning (`lessons-are-items-with-a-trigger-scope-and-life-cycle`, FR-6, D9, D10). The
+// jobs are the route's own (`managerJobs.route.json`), with the challenger set as the route answers
+// once it shares the retrospective's model family (`hub/tests/test_manager_jobs.py`).
+describe('Manager → the lesson challenger on the deriver’s model family', () => {
+  function routeWith(sameFamily: string[]) {
+    const jobs = managerJobsRoute.jobs.map((job) =>
+      job.key === 'lesson-challenger' || job.key === 'build-retrospective'
+        ? { ...job, enabled: true, runner_id: 'runner-haiku', same_family_as: job.key === 'lesson-challenger' ? sameFamily : undefined }
+        : job,
+    )
+    manager = (url) => {
+      if (url.includes('/manager/jobs')) return { status: 200, body: { jobs } }
+      if (url.includes('/manager/runs')) return runLog([], url)
+      return undefined
+    }
+  }
+
+  it('warns on the challenger’s entry, in words and an icon, naming the deriver', async () => {
+    routeWith(['build-retrospective'])
+    render(<ManagerSection />, { wrapper })
+    const warning = await screen.findByTestId('manager-job-lesson-challenger-same-family')
+    expect(warning).toHaveTextContent(/Same model family as Build retrospective/)
+    expect(warning).toHaveTextContent(/Choose a model of another family/)
+    expect(warning.querySelector('svg')).not.toBeNull()
+    expect(warning).toHaveClass('aw-inline-warning')
+    // It sits in the challenger's own entry, with that entry's other notices.
+    expect(within(screen.getByTestId('manager-job-lesson-challenger')).getByTestId('manager-job-lesson-challenger-same-family')).toBe(warning)
+    expect(screen.queryByTestId('manager-job-build-retrospective-same-family')).toBeNull()
+  })
+
+  it('says nothing when the families differ', async () => {
+    routeWith([])
+    render(<ManagerSection />, { wrapper })
+    await screen.findByTestId('manager-job-lesson-challenger')
+    expect(screen.queryByTestId('manager-job-lesson-challenger-same-family')).toBeNull()
+  })
+})
