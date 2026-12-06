@@ -701,6 +701,39 @@ async def test_clean_overlap_hand_in_passes_and_names_the_overlap(
     assert [r for r in await _rows(TASK_B) if r.kind == "hand_in_refused"] == []
 
 
+async def test_clean_overlap_hand_in_names_landed_work_brought_in(
+    app, auth_headers, bind_runner, tmp_path, no_check_run
+):
+    """A landed and the Hub merged it into B's branch (FR-7): B's branch holds A, so git shows no
+    difference, but A changed y.py as B did and it merged cleanly -- still an overlap (the
+    siblings drive's C, PTSWT-7)."""
+    a_sha = _hand_in_repo(
+        tmp_path,
+        {"y.py": Y_BASE.replace("return 1", "return 'A'")},
+        {"y.py": Y_BASE.replace("return 2", "return 'B'")},
+    )
+    _land(tmp_path, "main", a_sha)
+    _land(tmp_path, worktrees.task_branch_name(TASK_B), _git(tmp_path, "rev-parse", "main"))
+    builder = await _hand_in_tasks(app, auth_headers, bind_runner, a_sha, landing_state="landed")
+    async with async_session_factory() as db:
+        db.add(
+            sibling_awareness.new_row(
+                project_id=PROJECT,
+                kind="brought_in",
+                task_id=TASK_B,
+                other_task_id=TASK_A,
+                paths=["y.py"],
+                target="main",
+                commit_sha=_git(tmp_path, "rev-parse", worktrees.task_branch_name(TASK_B)),
+                detail="brought in",
+            )
+        )
+        await db.commit()
+    done = await _complete_b(app, builder)
+    assert done.status_code == 200, done.text
+    assert done.json()["sibling_overlaps"] == [{"task": "SIB-A", "paths": ["y.py"]}]
+
+
 async def test_clean_overlap_hand_in_absent_when_nothing_is_shared(
     app, auth_headers, bind_runner, tmp_path, no_check_run
 ):
@@ -848,6 +881,46 @@ async def test_landing_merges_clean_running_branches_only(app, tmp_path):
     assert kinds["F"] == [("deferred", _lid("A"), ["y.py"])]
     [b_row] = await _rows(_lid("B"))
     assert b_row.commit_sha == _tip(tmp_path, "B")
+
+
+async def test_a_landing_without_a_batch_brings_its_work_in_too(app, tmp_path):
+    """A project with no landing checks lands one task at a time (`land_by_merge`), never as a
+    batch: its landing brings the work into running branches all the same. The siblings drive
+    found it doing nothing there (PTSWT-7)."""
+    tips = await _landing_setup(tmp_path)
+    async with async_session_factory() as db:
+        db.add(
+            TaskLanding(
+                id="land-sib-merge-a",
+                project_id=PROJECT,
+                task_id=_lid("A"),
+                state="queued",
+                targets=[
+                    {
+                        "commit_sha": tips["A"],
+                        "branch": worktrees.task_branch_name(_lid("A")),
+                        "task_id": _lid("A"),
+                    }
+                ],
+                order_key=1.0,
+            )
+        )
+        await db.commit()
+
+    results = await landing_queue.land_by_merge("land-sib-merge-a")
+    await sibling_awareness.wait_for_pending()
+
+    assert [r.outcome for r in results] == ["merged"], results
+    landed = _git(tmp_path, "rev-parse", "main")
+    assert _parents(tmp_path, "B") == [tips["B"], landed]
+    assert _message(tmp_path, "B").startswith(f"Bring in landed work of SIB-A ({_lid('A')})")
+    assert [(r.kind, r.other_task_id) for r in await _rows(_lid("B"))] == [
+        ("brought_in", _lid("A"))
+    ]
+    assert [(r.kind, r.other_task_id, r.paths) for r in await _rows(_lid("C"))] == [
+        ("conflict", _lid("A"), ["x.py"])
+    ]
+    assert _tip(tmp_path, "C") == tips["C"]
 
 
 async def test_landing_merges_wait_for_a_run_holding_the_checkout(app, tmp_path):

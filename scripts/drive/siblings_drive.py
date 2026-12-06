@@ -656,9 +656,22 @@ def judge(state):
         out["b-briefing-names-a"] = (False, False, "B's next turn had no briefing")
     else:
         section = text.split("## Sibling work", 1)[1] if "## Sibling work" in text else ""
+        # A landing note may run to 20 lines (FR-8): from `<RID> landed` to its `-- ` outcome
+        # line it is one statement, read as one.
+        statements: list = []
+        note: list = []
+        for line in section.splitlines():
+            if note or line.startswith(f"{a['rid']} landed"):
+                note.append(line.strip())
+                if line.startswith("-- "):
+                    statements.append(" ".join(note))
+                    note = []
+            else:
+                statements.append(line)
+        statements += [" ".join(note)] if note else []
         conflict_lines = [
             line
-            for line in section.splitlines()
+            for line in statements
             if "onflict" in line and "util.py" in line and a["rid"] in line
         ]
         ok = bool(section) and a["rid"] in section and "fmt" in section and bool(conflict_lines)

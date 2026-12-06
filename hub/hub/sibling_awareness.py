@@ -210,7 +210,7 @@ async def _repo_root(session: AsyncSession, project_id: str) -> Optional[Path]:
         root = (await project_workspace.resolve_project_workspace(session, project_id)).root
     except Exception:  # noqa: BLE001 -- no workspace, no comparison
         return None
-    return root if worktrees.is_git_repo(root) else None
+    return root if await asyncio.to_thread(worktrees.is_git_repo, root) else None
 
 
 async def landing_branch(session: AsyncSession, task: Task, repo_root: Path) -> Optional[str]:
@@ -227,7 +227,7 @@ async def landing_branch(session: AsyncSession, task: Task, repo_root: Path) -> 
     if project is not None and project.main_branch:
         candidates.append(project.main_branch)
     for name in candidates:
-        if worktrees._resolves(repo_root, name):
+        if await asyncio.to_thread(worktrees._resolves, repo_root, name):
             return name
     return None
 
@@ -255,7 +255,7 @@ async def _compare_with_running(
     """*task*'s branch against each running sibling's (and its landing branch's), as the tips
     stand now. Empty when *task* has no branch yet."""
     ours = _task_branch(task)
-    if ours is None or not worktrees._resolves(repo_root, ours):
+    if ours is None or not await asyncio.to_thread(worktrees._resolves, repo_root, ours):
         return []
     others: List[Tuple[Optional[Task], str]] = []
     for sibling in await running_siblings(session, task):
@@ -626,6 +626,25 @@ async def check_hand_in(
         [(row.task_id, landing_queue.target_shas(row)) for row in queued],
         settled,
     )
+    # Landed work the Hub merged into this branch (FR-7) is held by it, so git no longer shows it
+    # as a difference; it still changed files this task changed, and merged cleanly: an overlap.
+    told = {c["with_task"] for c in conflicts} | {o["task"] for o in overlaps}
+    for row in (
+        await session.execute(
+            select(TaskCollision)
+            .where(
+                TaskCollision.task_id == task.id,
+                TaskCollision.kind == "brought_in",
+                TaskCollision.target == landing,
+            )
+            .order_by(TaskCollision.sequence)
+        )
+    ).scalars():
+        if row.other_task_id not in told and row.paths:
+            told.add(row.other_task_id)
+            overlaps.append(
+                {"task": row.other_task_id, "paths": list(row.paths), "target": landing}
+            )
     named: Dict[str, str] = {}
     for task_id in {c["with_task"] for c in conflicts} | {o["task"] for o in overlaps}:
         other = await session.get(Task, task_id) if task_id else None
