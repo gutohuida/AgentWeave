@@ -53,7 +53,7 @@ JOB = manager.SEND_BACK_LESSONS
 #: The triggers: a task approved, and a send-back's side settled after its approval.
 TASK_APPROVED = "task_approved"
 SIDE_SETTLED = "side_settled"
-PROMPT_VERSION = "send-back-lessons-1"
+PROMPT_VERSION = "send-back-lessons-2"
 #: The sides whose send-back teaches the builder or the spec's author something (FR-4).
 DERIVING_SIDES = ("work", "spec")
 #: How much of the task's description and of a send-back's material the prompt carries.
@@ -199,7 +199,10 @@ def build_prompt(item: Due, material: str, files: List[str], capabilities: List[
         "approved. The send-back's fault side says whose mistake it was: `work` is the builder's, "
         "`spec` the specification's.\n\n"
         "Write the one rule that, followed from the start, would have prevented this send-back: "
-        "concrete enough to act on, stated no wider than the records show. Give why, citing the "
+        "concrete enough to act on, stated no wider than the records show. Word the rule as the "
+        "kind of mistake and the practice that prevents it, so the same mistake made in another "
+        "file reads as the same lesson; say where it applies in `paths`, not in the rule, and put "
+        "this task's own function and file names in the example. Give why, citing the "
         "send-back, and optionally a short example or command. If the records show no rule worth "
         "keeping, answer no lesson.\n\n"
         'Reply with only a JSON object: {"lessons": [] } or {"lessons": [{"rule": "...", '

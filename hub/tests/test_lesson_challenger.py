@@ -303,6 +303,59 @@ async def test_a_repeat_is_recorded_on_the_existing_lesson(project, worker, exis
     assert _block(project, new)["challenge"]["repeats"] == existing
 
 
+async def test_the_same_mistake_in_another_file_is_shown_and_widens_the_trigger(
+    project, worker
+) -> None:
+    # LAITS-11: build 1's lesson named items.py and build 2's tags.py, with no reason class in
+    # common here, so only the rules' words say it is the same mistake.
+    worker(_stand)
+    existing = _candidate(
+        project,
+        build="build-1",
+        rule="Return [] for empty and whitespace-only input to split_items.",
+        reason="split_items('') returned [''] and was sent back.",
+        paths=["calc/split.py"],
+        reason_classes=[],
+    )
+    await _challenge(P, existing)
+
+    fake = worker(_repeats(existing))
+    new = _candidate(
+        project,
+        build="build-2",
+        rule="Return [] for empty and whitespace-only input to split_tags.",
+        reason="split_tags('  ') returned [''] and was sent back.",
+        paths=["calc/"],
+        reason_classes=["regression"],
+    )
+    await _challenge(P, new)
+
+    prompt = fake.calls[0]["prompt"]
+    assert existing in prompt  # shown although its trigger does not overlap
+    assert "another file" in prompt  # and told a new place is still the same lesson
+    after = _block(project, existing)
+    assert lessons.builds(after) == ["build-1", "build-2"]
+    assert after["state"] == "promoted"
+    assert after["trigger"]["paths"] == ["calc/split.py", "calc/"]
+
+
+async def test_a_lesson_with_no_trigger_or_words_in_common_is_not_shown() -> None:
+    mine = {
+        "rule": "Return [] for empty input to split_items.",
+        "trigger": {"paths": ["calc/split.py"], "capability": None, "reason_classes": []},
+    }
+    other = {
+        "id": "src-other",
+        "archived": False,
+        "lesson": {
+            "state": "candidate",
+            "rule": "Pin the server version in the lockfile.",
+            "trigger": {"paths": ["web/x.ts"], "capability": None, "reason_classes": []},
+        },
+    }
+    assert lesson_challenger.overlapping("src-me", mine, [other]) == []
+
+
 async def test_a_repeat_naming_a_lesson_not_shown_is_not_recorded(project, worker) -> None:
     worker(_repeats("src-000000000000"))
     lesson_id = _candidate(project)
