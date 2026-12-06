@@ -169,11 +169,26 @@ export interface WorktreeConflict {
   paths: string[]
 }
 
-/** `GET /worktrees/conflicts`, shaped like `WorktreeListing` (F249). */
+/** One thing the Hub detected or did about two tasks changing the same files (a `task_collisions` row). */
+export interface HubAction {
+  id: string
+  kind: string
+  task_id: string
+  other_task_id?: string | null
+  paths: string[]
+  target?: string | null
+  commit_sha?: string | null
+  detail: string
+  created_at: string
+}
+
+/** `GET /worktrees/conflicts`, shaped like `WorktreeListing` (F249). `hub_actions` is the last
+ *  week of what the Hub detected and did, newest first. */
 export interface ConflictListing {
   repository: boolean
   unavailable_reason?: string | null
   conflicts: WorktreeConflict[]
+  hub_actions?: HubAction[]
 }
 
 /**

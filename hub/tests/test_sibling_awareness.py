@@ -960,3 +960,45 @@ async def test_landing_note_is_capped_at_twenty_lines(tmp_path):
     lines = text.splitlines()
     assert len(lines) == sibling_awareness.MAX_NOTE_LINES
     assert lines[-2].startswith("  ... and ") and lines[-1].startswith("-- conflicts")
+
+
+# ---------------------------------------------------------------------------
+# FR-9: collisions_recorded -- queryable, and shown by the divergence route
+# ---------------------------------------------------------------------------
+
+
+async def test_collisions_recorded(app, auth_headers):
+    from datetime import datetime, timedelta, timezone
+
+    shown = ("overlap", "conflict", "hand_in_refused", "brought_in", "deferred", "note_delivered")
+    async with async_session_factory() as db:
+        for n, kind in enumerate(shown):
+            db.add(
+                sibling_awareness.new_row(
+                    project_id=PROJECT,
+                    kind=kind,
+                    task_id=f"task-{n}",
+                    other_task_id="task-other",
+                    paths=[f"f{n}.py"],
+                )
+            )
+        db.add(sibling_awareness.new_row(project_id=PROJECT, kind="predicted_overlap", task_id="t"))
+        old = sibling_awareness.new_row(project_id=PROJECT, kind="conflict", task_id="task-old")
+        old.created_at = datetime.now(timezone.utc) - timedelta(days=8)
+        db.add(old)
+        await db.commit()
+
+    result = await dashboard_query.run_query(
+        PROJECT,
+        "select kind, task_id, other_task_id, paths, created_at from task_collisions "
+        "where kind != 'predicted_overlap' and task_id != 'task-old'",
+    )
+    assert sorted(row[0] for row in result["rows"]) == sorted(shown)
+
+    answer = await app.get(f"/api/v1/projects/{PROJECT}/worktrees/conflicts", headers=auth_headers)
+    assert answer.status_code == 200, answer.text
+    actions = answer.json()["hub_actions"]
+    assert sorted(a["kind"] for a in actions) == sorted(shown), "same events, 7 days, no prediction"
+    assert [a["task_id"] for a in actions] == [f"task-{n}" for n in reversed(range(len(shown)))]
+    assert actions[0]["paths"] == ["f5.py"] and actions[0]["other_task_id"] == "task-other"
+    assert actions[0]["created_at"]
