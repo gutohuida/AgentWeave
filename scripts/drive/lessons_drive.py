@@ -40,6 +40,10 @@ code 3 and a line `CANNOT SATISFY: ...` and does not retry: the agent running it
 
     py -3.11 scripts/drive/lessons_drive.py
     py -3.11 scripts/drive/lessons_drive.py --keep
+
+On a Hub started on a fresh profile (LESSONS_DRIVE_PROFILE), write that profile's
+bootstrap-key.txt first from GET /api/v1/setup/token; the Hub writes no key file itself
+(`.claude/reference/hubs.md`).
 """
 
 import argparse
