@@ -374,24 +374,26 @@ async def test_an_archived_agent_is_not_named_as_a_peer_in_agent_context(
     """The roster an agent is *told about* is a third offering surface.
 
     Naming an archived peer would be worse than unhelpful: sending to one is refused, so the
-    roster would be inviting a turn that can only fail.
+    roster would be inviting a turn that can only fail. The peer's name is one no other text in
+    the context holds (an ordinary word such as `retired` is also a lesson state the tool
+    descriptions name).
     """
     await add_agent("reader")
-    await add_agent("retired")
+    await add_agent("zephyrine")
 
     resp = await app.get(
         "/api/v1/projects/proj-test/agents/agent-context?agent=reader", headers=auth_headers
     )
     assert resp.status_code == 200
-    assert "retired" in str(resp.json())
+    assert "zephyrine" in str(resp.json())
 
-    await app.post("/api/v1/projects/proj-test/agents/retired/archive", headers=auth_headers)
+    await app.post("/api/v1/projects/proj-test/agents/zephyrine/archive", headers=auth_headers)
 
     resp = await app.get(
         "/api/v1/projects/proj-test/agents/agent-context?agent=reader", headers=auth_headers
     )
     assert resp.status_code == 200
-    assert "retired" not in str(resp.json())
+    assert "zephyrine" not in str(resp.json())
 
 
 @pytest.mark.asyncio
