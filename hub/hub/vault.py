@@ -56,7 +56,18 @@ import threading
 import time
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Protocol, Set, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    NamedTuple,
+    Optional,
+    Protocol,
+    Set,
+    Tuple,
+)
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -65,8 +76,13 @@ from . import hub_writes
 from .db.models import Project, VaultSettings
 from .project_workspace import canonical_path_key
 
-TYPES = ("transcript", "document", "rules", "example", "note", "decision")
+TYPES = ("transcript", "document", "rules", "example", "note", "decision", "lesson")
 DECISION = "decision"
+#: A lesson item (`lessons-are-items-with-a-trigger-scope-and-life-cycle` D1): a tracked source
+#: whose meta carries a `lesson` block, never distilled; every other type is a business type.
+LESSON = "lesson"
+LESSON_STATES = ("candidate", "promoted", "rejected", "retired")
+LESSON_ORIGINS = ("retrospective", "send-back", "one-time-pass")
 VISIBILITIES = ("tracked", "private")
 DEFAULT_VISIBILITY = "tracked"
 
@@ -526,11 +542,14 @@ _LESSON_NAME_PREFIX = "Build retrospective of "
 
 
 def source_is_lesson(meta: Dict[str, Any]) -> bool:
-    """Whether a source is a build-retrospective lesson, computed on read and never stored. One
-    that records `made_by` says so itself; an older one is the manager's with the retrospective's
-    name. Every add since records `made_by` (the agent or the operator, `vault_intake.add_all`), so
-    the older rule reaches only sources with none: an agent named `manager` adding a file named
-    like a retrospective is not marked, and the name alone never marks the operator's."""
+    """Whether a source is a lesson: a `lesson` item, or a build-retrospective document of lessons,
+    computed on read and never stored. A retrospective's that records `made_by` says so itself; an
+    older one is the manager's with the retrospective's name. Every add since records `made_by`
+    (the agent or the operator, `vault_intake.add_all`), so the older rule reaches only sources
+    with none: an agent named `manager` adding a file named like a retrospective is not marked,
+    and the name alone never marks the operator's."""
+    if meta.get("type") == LESSON:
+        return True
     made_by = meta.get("made_by")
     if isinstance(made_by, dict):
         return made_by.get("job") == LESSON_JOB
@@ -540,6 +559,90 @@ def source_is_lesson(meta: Dict[str, Any]) -> bool:
         and isinstance(name, str)
         and name.startswith(_LESSON_NAME_PREFIX)
     )
+
+
+def lesson_state(meta: Dict[str, Any]) -> Optional[str]:
+    """A lesson item's state, None for any other source."""
+    block = meta.get("lesson") if meta.get("type") == LESSON else None
+    return block.get("state") if isinstance(block, dict) else None
+
+
+def _strings(value: Any, field: str) -> List[str]:
+    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+        raise VaultError(f"A lesson's {field} is a list of non-empty strings.")
+    return [v.strip() for v in value]
+
+
+def _optional_text(value: Any, field: str) -> Optional[str]:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise VaultError(f"A lesson's {field} is text or null.")
+    return value.strip() or None
+
+
+def check_lesson(block: Any) -> Dict[str, Any]:
+    """A lesson's meta block (the design's Contract), checked and normalised, or `VaultError`.
+    Refused without a trigger naming at least one of paths, a capability or a reason class, a
+    rule, a reason, at least one citation, a known state and origin, or a last-validated day.
+    Whether a citation resolves is the challenger's to judge, not the store's."""
+    if not isinstance(block, dict):
+        raise VaultError("A lesson needs its lesson block.")
+    state = block.get("state")
+    if state not in LESSON_STATES:
+        raise VaultError(f"A lesson's state is one of {', '.join(LESSON_STATES)}, not {state!r}.")
+    trigger = block.get("trigger")
+    if not isinstance(trigger, dict):
+        raise VaultError("A lesson needs a trigger: paths, a capability or reason classes.")
+    paths = _strings(trigger.get("paths") or [], "trigger paths")
+    capability = _optional_text(trigger.get("capability"), "trigger capability")
+    reason_classes = _strings(trigger.get("reason_classes") or [], "trigger reason classes")
+    if not paths and capability is None and not reason_classes:
+        raise VaultError(
+            "A lesson's trigger names at least one of paths, a capability or a reason class."
+        )
+    rule, reason = block.get("rule"), block.get("reason")
+    if not isinstance(rule, str) or not rule.strip():
+        raise VaultError("A lesson needs a rule.")
+    if not isinstance(reason, str) or not reason.strip():
+        raise VaultError("A lesson needs the reason for its rule.")
+    cites = _strings(block.get("cites") or [], "citations")
+    if not cites:
+        raise VaultError("A lesson needs at least one citation to a Hub record.")
+    origin = block.get("origin")
+    if not isinstance(origin, dict) or origin.get("kind") not in LESSON_ORIGINS:
+        raise VaultError(f"A lesson's origin kind is one of {', '.join(LESSON_ORIGINS)}.")
+    repeats = block.get("repeats") or []
+    if not isinstance(repeats, list) or not all(
+        isinstance(r, dict) and isinstance(r.get("build"), str) for r in repeats
+    ):
+        raise VaultError("A lesson's repeats are a list of {build, entry, at}.")
+    for key in ("challenge", "closed"):
+        if block.get(key) is not None and not isinstance(block.get(key), dict):
+            raise VaultError(f"A lesson's {key} is an object or null.")
+    last_validated = block.get("last_validated")
+    if not isinstance(last_validated, str):
+        raise VaultError("A lesson needs the day it was last validated, YYYY-MM-DD.")
+    check_dated(last_validated)
+    return {
+        "state": state,
+        "trigger": {"paths": paths, "capability": capability, "reason_classes": reason_classes},
+        "rule": rule.strip(),
+        "reason": reason.strip(),
+        "example": _optional_text(block.get("example"), "example"),
+        "cites": cites,
+        "origin": {
+            "kind": origin["kind"],
+            **{
+                key: _optional_text(origin.get(key), f"origin {key}")
+                for key in ("build", "task", "transition", "source")
+            },
+        },
+        "repeats": [dict(r) for r in repeats],
+        "challenge": block.get("challenge"),
+        "closed": block.get("closed"),
+        "last_validated": last_validated,
+    }
 
 
 def _fact_is_lesson(fact: "_Fact", records: Dict[str, "_Record"]) -> bool:
@@ -976,6 +1079,8 @@ class _Candidate(NamedTuple):
     date: Tuple[str, str, str]
     sources: Tuple[str, ...]
     lesson: bool
+    # A lesson item's state; None for every other entry.
+    state: Optional[str]
     # (where, case-folded text, strong), searched in order: the first that holds a term is where
     # it matched.
     fields: Tuple[Tuple[str, str, bool], ...]
@@ -1003,6 +1108,7 @@ def _candidates(project_root: Path, private_root: Path) -> List[_Candidate]:
                 date=(_source_date(meta), meta["created_at"], meta["created_at"]),
                 sources=(meta["id"],),
                 lesson=source_is_lesson(meta),
+                state=lesson_state(meta),
                 fields=(("name", meta["name"].casefold(), True), ("text", text.casefold(), False)),
             )
         )
@@ -1019,6 +1125,7 @@ def _candidates(project_root: Path, private_root: Path) -> List[_Candidate]:
                 date=_fact_order(fact, records),
                 sources=tuple(fact.meta["sources"]),
                 lesson=_fact_is_lesson(fact, records),
+                state=None,
                 fields=(
                     ("text", claim.casefold(), True),
                     ("alias", "\n".join(_aliases(fact.meta)).casefold(), True),
@@ -1040,8 +1147,14 @@ def _matches(candidate: _Candidate, terms: List[str]) -> _Found:
 
 
 def _check_filters(
-    kind: Optional[str], type: Optional[str], since: Optional[str], source: Optional[str]
+    kind: Optional[str],
+    type: Optional[str],
+    since: Optional[str],
+    source: Optional[str],
+    state: Optional[str] = None,
 ) -> None:
+    if state is not None and state not in LESSON_STATES:
+        raise VaultError(f"state must be one of {', '.join(LESSON_STATES)}, not {state!r}.")
     if kind is not None and kind not in SEARCH_KINDS:
         raise VaultError(f"kind must be source or fact, not {kind!r}.")
     types = TYPES + ("fact",)
@@ -1064,7 +1177,13 @@ def _passes(
     type: Optional[str],
     since: Optional[str],
     source: Optional[str],
+    state: Optional[str] = None,
 ) -> bool:
+    """Whether *candidate* passes the filters. A lesson item passes only when promoted, unless
+    *state* asks for another; with *state*, only lessons in it pass, and other entries as before
+    (`lessons-are-items-with-a-trigger-scope-and-life-cycle` D7)."""
+    if candidate.state is not None and candidate.state != (state or "promoted"):
+        return False
     return (
         (kind is None or candidate.kind == kind)
         and (type is None or candidate.type == type)
@@ -1082,6 +1201,8 @@ def _why(candidate: _Candidate, found: _Found) -> str:
     for term, where, _strong in found:
         places.setdefault(where, []).append(repr(term))
     said = "; ".join(f"{', '.join(terms)} in {_WHERE_WORDS[w]}" for w, terms in places.items())
+    if candidate.state is not None:
+        return f"Matched {said}: a {candidate.state} lesson, dated {candidate.date[0]}."
     lesson = ", a build-retrospective lesson" if candidate.lesson else ""
     if candidate.kind == "fact":
         what = f"a fact{lesson}, citing {', '.join(candidate.sources)}"
@@ -1099,6 +1220,7 @@ def search_entries(
     type: Optional[str] = None,  # noqa: A002 -- the filter's own name
     since: Optional[str] = None,
     source: Optional[str] = None,
+    state: Optional[str] = None,
 ) -> Dict[str, Any]:
     """The agents' search: at most five sources and facts matching *query*, best first, as
     `{hits, total}`, and `unfiltered_total` when filters were given and nothing passed them.
@@ -1107,12 +1229,13 @@ def search_entries(
     text or a fact's claim or aliases. More distinct words matched comes first; then a rarer word,
     and a match in a claim, an alias or a name rather than only in a source's body, weigh more;
     then the newer entry. Being a lesson weighs nothing either way. Archived entries and text held
-    on another machine are never answered. Raises VaultError (400) for a query under two
-    characters, or a filter that is not one."""
+    on another machine are never answered. A lesson item is answered only when promoted, unless
+    *state* names another state (D7). Raises VaultError (400) for a query under two characters,
+    or a filter that is not one."""
     needle = (query or "").strip().casefold()
     if len(needle) < MIN_SEARCH_CHARS:
         raise VaultError(f"A search needs at least {MIN_SEARCH_CHARS} characters.")
-    _check_filters(kind, type, since, source)
+    _check_filters(kind, type, since, source, state)
     terms = _terms(needle)
     candidates = _candidates(project_root, private_root)
     matched = [(c, found) for c in candidates if (found := _matches(c, terms))]
@@ -1121,7 +1244,7 @@ def search_entries(
         term: sum(1 for _c, f in matched if any(t == term for t, _w, _s in f)) for term in terms
     }
     weight = {t: math.log((len(candidates) + 1) / (held[t] + 1)) + 1.0 for t in terms}
-    passed = [(c, found) for c, found in matched if _passes(c, kind, type, since, source)]
+    passed = [(c, found) for c, found in matched if _passes(c, kind, type, since, source, state)]
 
     def rank(item: Tuple[_Candidate, _Found]) -> Tuple[Any, ...]:
         candidate, found = item
@@ -1141,9 +1264,11 @@ def search_entries(
         }
         if candidate.kind == "fact":
             hit["cites"] = list(candidate.sources)
+        if candidate.state is not None:
+            hit["state"] = candidate.state
         hits.append(hit)
     answer: Dict[str, Any] = {"hits": hits, "total": len(passed)}
-    if not passed and any(value is not None for value in (kind, type, since, source)):
+    if not passed and any(value is not None for value in (kind, type, since, source, state)):
         answer["unfiltered_total"] = len(matched)
     return answer
 
@@ -1271,6 +1396,9 @@ def read_entry(
         return None
     text = record.text()
     entry = record.listed(text)
+    if lesson_state(record.meta) is not None:
+        # A lesson item answers its whole block where other sources answer `lesson: true` (D7).
+        entry["lesson"] = record.meta["lesson"]
     entry["version"] = record.version()
     entry["stale"] = record.stale()
     entry["changes"] = changes_of(project_root, record)
@@ -1399,9 +1527,11 @@ def _checked_fields(
     type: str,  # noqa: A002 -- the field's own name
     visibility: str,
     dated: Optional[str],
+    lesson: Optional[Dict[str, Any]] = None,
 ) -> str:
     """The fields a source of any kind needs, checked before anything is written; the name,
-    stripped."""
+    stripped. A `lesson` source needs its *lesson* block (`check_lesson`) and is tracked; no other
+    type takes one."""
     name = (name or "").strip()
     if not name:
         raise VaultError("A source needs a name.")
@@ -1411,6 +1541,12 @@ def _checked_fields(
         raise VaultError(f"type must be one of {', '.join(TYPES)}, not {type!r}.")
     if visibility not in VISIBILITIES:
         raise VaultError(f"visibility must be tracked or private, not {visibility!r}.")
+    if type == LESSON:
+        check_lesson(lesson)
+        if visibility != "tracked":
+            raise VaultError("A lesson is tracked.")
+    elif lesson is not None:
+        raise VaultError("Only a lesson source carries a lesson block.")
     if dated is not None:
         check_dated(dated)
     if visibility == "private":
@@ -1434,6 +1570,7 @@ def _store(
     made_by: Optional[Dict[str, Any]] = None,
     entry_id: Optional[str] = None,
     stub: bool = True,
+    lesson: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], str]:
     """Write a new source's body as `sources/<id>.<extension>`, then its metadata; answer the
     metadata and where the body went. *added_by* is the agent that added it by path, if one did.
@@ -1457,6 +1594,8 @@ def _store(
         meta["added_by"] = added_by
     if made_by is not None:
         meta["made_by"] = made_by
+    if lesson is not None:
+        meta["lesson"] = lesson
     tracked = tracked_root(project_root)
     body_root = tracked if visibility == "tracked" else str(private_root)
     # The body before its metadata: the .json is what lists an entry, so a failure in between
@@ -1488,14 +1627,25 @@ def add_source(
     dated: Optional[str] = None,
     added_by: Optional[str] = None,
     made_by: Optional[Dict[str, Any]] = None,
+    lesson: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Write a new source and answer it as the map lists it. Checked before anything is written.
     *dated* is the day it was said (YYYY-MM-DD), which decides the newer side of a
     contradiction. *made_by* names who wrote it: a Hub job as `{"job": ...}`, an agent as
-    `{"agent": ...}`, the operator as `{"operator": true}`."""
+    `{"agent": ...}`, the operator as `{"operator": true}`. *lesson* is a `lesson` source's block,
+    required for that type and refused for any other (`check_lesson`); `lessons.write_candidate`
+    is how the Hub writes one."""
     name = _checked_fields(
-        project_root, private_root, name=name, type=type, visibility=visibility, dated=dated
+        project_root,
+        private_root,
+        name=name,
+        type=type,
+        visibility=visibility,
+        dated=dated,
+        lesson=lesson,
     )
+    if lesson is not None:
+        lesson = check_lesson(lesson)
     if not content:
         raise VaultError("A source needs some text.")
     if "\x00" in content:
@@ -1519,6 +1669,7 @@ def add_source(
         data=data,
         added_by=added_by,
         made_by=made_by,
+        lesson=lesson,
     )
     return _Record(meta, body_root).listed(content)
 
@@ -1732,6 +1883,40 @@ def _save_meta(record: _Record, changes: Dict[str, Any]) -> None:
     assert record.text_root is not None
     record.meta.update(changes)
     storage.write(record.text_root, f"{SOURCES}/{record.meta['id']}.json", _encode(record.meta))
+
+
+def update_lesson(
+    project_root: Path,
+    private_root: Path,
+    source_id: str,
+    change: Callable[[Dict[str, Any]], Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Replace a lesson's block with *change*(its current block), checked, under the source's
+    write lock; answers the new block. `VaultError` 404 for no such lesson. `lessons.py` is the
+    only caller: every state change is Hub code (D2)."""
+    with _write_lock(project_root, source_id):
+        record = _held_record(project_root, private_root, source_id)
+        if lesson_state(record.meta) is None:
+            raise VaultError(f"No lesson '{source_id}'", status=404)
+        block = check_lesson(change(json.loads(json.dumps(record.meta["lesson"]))))
+        _save_meta(record, {"lesson": block})
+        return block
+
+
+def list_lessons(project_root: Path, private_root: Path) -> List[Dict[str, Any]]:
+    """Every lesson item, archived or not, newest first, as `{id, name, archived, lesson}`."""
+    found = [
+        {
+            "id": r.meta["id"],
+            "name": r.meta["name"],
+            "created_at": r.meta["created_at"],
+            "archived": r.archived,
+            "lesson": r.meta["lesson"],
+        }
+        for r in _records(project_root, private_root).values()
+        if lesson_state(r.meta) is not None
+    ]
+    return _newest_first(found)
 
 
 def source_version(project_root: Path, private_root: Path, source_id: str) -> Optional[str]:
