@@ -12,6 +12,7 @@ export function WorktreesSection() {
       error={Boolean(error)}
       conflicts={conflicts.data?.conflicts}
       conflictsError={Boolean(conflicts.error)}
+      hubActions={conflicts.data?.hub_actions}
     />
   )
 }

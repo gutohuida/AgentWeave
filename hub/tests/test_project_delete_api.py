@@ -77,6 +77,7 @@ from hub.db.models import (
     Stall,
     Task,
     TaskCheckRun,
+    TaskCollision,
     TaskDependency,
     TaskDependencyReference,
     TaskIntegration,
@@ -118,6 +119,9 @@ PROJECT_SCOPED_TABLE_NAMES = [
     "requirement_evidence",
     "task_transitions",
     "send_back_faults",
+    # What the Hub detected or did about sibling tasks (`parallel-tasks-see-what-their-siblings-
+    # changed`, D1).
+    "task_collisions",
     "task_requirement_references",
     "task_integrations",
     "task_check_runs",
@@ -732,6 +736,15 @@ async def _seed_full_project(session, project_id: str, tag: str) -> None:
             side="pending",
             decided_by="rule",
             basis="awaiting the classifier",
+        )
+    )
+    session.add(
+        TaskCollision(
+            id=f"tcol-{tag}",
+            project_id=project_id,
+            kind="predicted_overlap",
+            task_id=f"task-{tag}",
+            paths=["x.py"],
         )
     )
     await session.flush()

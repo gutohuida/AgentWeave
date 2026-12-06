@@ -1049,6 +1049,14 @@ class Task(Base):
     # reaches review with no check run while this is set. Cleared by any move but into
     # `completed` or `under_review`.
     handover_blocker: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # The repo-relative paths the spec task this was created from declared it would edit (a path
+    # ending in `/` is a directory), copied by `spec_tasks.materialise` (`parallel-tasks-see-what-
+    # their-siblings-changed`, FR-1, migration 0208). `[]` means unknown, not "touches nothing": a
+    # hand-made task and a spec task that declared none both carry it. Information only; nothing
+    # waits on it.
+    declared_files: Mapped[list] = mapped_column(
+        JSON, default=list, server_default="[]", nullable=False
+    )
     # Which workspace scheme this task's writing turns execute in: `task` (its own worktree on
     # `agentweave/task/<id>`, the scheme this product now uses) or `agent` (the shared per-agent
     # checkout, kept for tasks that already had work on one when per-task worktrees shipped).
@@ -1261,6 +1269,47 @@ class SendBackFault(Base):
     run_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     job_firing_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+
+class TaskCollision(Base):
+    """One thing the Hub detected or did about two tasks changing the same files: append-only,
+    never updated (`parallel-tasks-see-what-their-siblings-changed`, D1, migration 0208).
+
+    `kind` tells the events apart: `predicted_overlap` (declared files overlap a running
+    sibling's), `overlap` and `conflict` (a comparison of branches), `hand_in_refused`,
+    `brought_in` and `deferred` (landed work merged into a running branch, or put off), and
+    `note_delivered` (a landing note reached a briefing). A changed result is a new row; the
+    current state of a pair is its newest row of a kind.
+    """
+
+    __tablename__ = "task_collisions"
+
+    # Ordered by an autoincrement key, for the reason `SendBackFault` is: rows staged in one flush
+    # share a timestamp.
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # `tcol-` and 12 hex digits.
+    id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), nullable=False)
+    # One of `predicted_overlap`, `overlap`, `conflict`, `hand_in_refused`, `brought_in`,
+    # `deferred`, `note_delivered`.
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    # The task told or acted on (`tasks.id`).
+    task_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    # The sibling or landed task it concerns (`tasks.id`); null where there is none.
+    other_task_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # JSON list of repo-relative paths: the overlapping, conflicting or merged files.
+    paths: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    # The branch or commit compared against, where there is one.
+    target: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    # The merge commit of a `brought_in` row, or the landed commit a landing note names.
+    commit_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # The run whose turn this was detected for or delivered to, where there is one.
+    run_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # A line of explanation, in words.
+    detail: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+    __table_args__ = (Index("ix_task_collisions_project_created", "project_id", "created_at"),)
 
 
 class RunDivergence(Base):

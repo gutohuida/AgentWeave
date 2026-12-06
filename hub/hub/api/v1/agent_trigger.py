@@ -28,7 +28,6 @@ import shutil
 import subprocess
 import sys
 import time
-import weakref
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -62,6 +61,7 @@ from ... import (
     run_secrets,
     run_waits,
     runner_config_guard,
+    sibling_awareness,
     task_workspace,
     tool_server,
     traces,
@@ -159,6 +159,7 @@ from ...run_task_binding import (
     resolve_bound_task,
     resolve_task_for_project,
     spec_document_for_task,
+    task_checkout_lock,
     tasks_held_by_a_running_turn,
     under_review_refusal,
 )
@@ -352,15 +353,6 @@ def prepend_run_path(env: Dict[str, str], directory: Path) -> None:
 
 #: Each live run's checkout HEAD at spawn (F603), read once at its finalize; cleared when it ends.
 _turn_start_heads: Dict[str, str] = {}
-
-#: One lock per `(project, task)` checkout, held from design D8's read of who holds the task until
-#: the trigger call ends, by which point a started turn's `Run` row is committed (F668). The read
-#: and that commit are separated by awaits and the turn scheduler's lock is per agent, so without it
-#: two agents started together on one task both read "nobody" and both started in its checkout.
-#: Weak values: an entry lives only while a call holds or waits on it.
-_task_checkout_locks: "weakref.WeakValueDictionary[Tuple[str, str], asyncio.Lock]" = (
-    weakref.WeakValueDictionary()
-)
 
 
 async def _carry_mid_turn_claim(
@@ -1928,10 +1920,8 @@ async def _trigger_agent_directly(
         if takes_task:
             # F668: taken before the read and held until this call ends, so a second agent's
             # read waits for the first turn's committed `Run` row instead of racing it.
-            key = (project_id, turn_workspace.task_id)
-            lock = _task_checkout_locks.get(key)
-            if lock is None:
-                lock = _task_checkout_locks[key] = asyncio.Lock()
+            # The same exclusion the Hub's merge of landed work takes (`task_checkout_lock`).
+            lock = task_checkout_lock(project_id, turn_workspace.task_id)
             await review_claim.locks.enter_async_context(lock)
             holder = (await tasks_held_by_a_running_turn(session, project_id)).get(
                 turn_workspace.task_id
@@ -4637,6 +4627,9 @@ async def _execute_run(
                     worktree=worktree,
                     snapshot_sha=snapshot_sha,
                 )
+                # Compare this branch with its running siblings' off the request path
+                # (`parallel-tasks-see-what-their-siblings-changed`, D3).
+                sibling_awareness.schedule_turn_end_comparison(run_id)
                 # A run that is over has stopped waiting on anything, so nothing it opened may
                 # still read as answerable. In the same transaction as `ended_at`: the two facts
                 # must not be separable by a reader.
@@ -5869,6 +5862,9 @@ async def _execute_rpc_run(
                     worktree=worktree,
                     snapshot_sha=snapshot_sha,
                 )
+                # Compare this branch with its running siblings' off the request path
+                # (`parallel-tasks-see-what-their-siblings-changed`, D3).
+                sibling_awareness.schedule_turn_end_comparison(run_id)
                 # See `_execute_run`. A no-op on the Codex path's own approvals, which expire
                 # themselves at their `asyncio.TimeoutError` — the guard is `status == "pending"`,
                 # so arriving second changes nothing rather than double-writing.

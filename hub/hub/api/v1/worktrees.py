@@ -13,6 +13,7 @@ to a task, and two of one agent's tasks can diverge from each other. It names wo
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -25,7 +26,7 @@ from ...agent_roster import require_known_agent
 from ...auth import get_project
 from ...conversations import get_conversation_by_id, thread_of
 from ...db.engine import get_session
-from ...db.models import Conversation, Project, Task
+from ...db.models import Conversation, Project, Task, TaskCollision
 from ...launchability import get_agent_config
 from ...task_transition_service import TERMINAL_STATUSES
 from ...task_workspace import TASK_SCHEME
@@ -138,12 +139,69 @@ class WorktreeListing(BaseModel):
     worktrees: List[WorkspaceInfo]
 
 
+class HubAction(BaseModel):
+    """One thing the Hub detected or did about two tasks changing the same files: a
+    `task_collisions` row (`parallel-tasks-see-what-their-siblings-changed`, FR-9)."""
+
+    id: str
+    kind: str
+    task_id: str
+    other_task_id: Optional[str] = None
+    paths: List[str]
+    target: Optional[str] = None
+    commit_sha: Optional[str] = None
+    detail: str
+    created_at: str
+
+
 class ConflictListing(BaseModel):
     """`GET /worktrees/conflicts`, shaped like `WorktreeListing` for the same reason (F249)."""
 
     repository: bool
     unavailable_reason: Optional[str] = None
     conflicts: List[ConflictInfo]
+    # What the Hub detected and did in the last week, newest first, at most 200. Read even when
+    # the project is not a repository: the record outlives the checkouts.
+    hub_actions: List[HubAction] = []
+
+
+#: The window and cap of `ConflictListing.hub_actions`.
+HUB_ACTIONS_DAYS = 7
+HUB_ACTIONS_LIMIT = 200
+
+
+async def _hub_actions(session: AsyncSession, project_id: str) -> List[HubAction]:
+    since = datetime.now(timezone.utc) - timedelta(days=HUB_ACTIONS_DAYS)
+    rows = (
+        (
+            await session.execute(
+                select(TaskCollision)
+                .where(
+                    TaskCollision.project_id == project_id,
+                    TaskCollision.created_at >= since,
+                    TaskCollision.kind != "predicted_overlap",
+                )
+                .order_by(TaskCollision.sequence.desc())
+                .limit(HUB_ACTIONS_LIMIT)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        HubAction(
+            id=row.id,
+            kind=row.kind,
+            task_id=row.task_id,
+            other_task_id=row.other_task_id,
+            paths=list(row.paths or []),
+            target=row.target,
+            commit_sha=row.commit_sha,
+            detail=row.detail or "",
+            created_at=row.created_at.isoformat(),
+        )
+        for row in rows
+    ]
 
 
 def _not_a_repository(repo_root) -> str:
@@ -222,9 +280,13 @@ async def get_worktree_conflicts(
     """
     project_id, _ = project
     repo_root = await _resolve_repo_root(project_id, session)
+    hub_actions = await _hub_actions(session, project_id)
     if not worktrees.is_git_repo(repo_root):
         return ConflictListing(
-            repository=False, unavailable_reason=_not_a_repository(repo_root), conflicts=[]
+            repository=False,
+            unavailable_reason=_not_a_repository(repo_root),
+            conflicts=[],
+            hub_actions=hub_actions,
         )
     # The branch integration merges into: the operator-accepted one, never a guess.
     project_row = await session.get(Project, project_id)
@@ -258,6 +320,7 @@ async def get_worktree_conflicts(
             )
             for report in reports
         ],
+        hub_actions=hub_actions,
     )
 
 
