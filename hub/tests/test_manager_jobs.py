@@ -68,6 +68,7 @@ async def test_the_listing_offers_the_firing_choice_on_exactly_the_jobs_with_a_b
             "overview-note",
             "send-back-classifier",
             "vault-alias-pass",
+            "lesson-pass",
         }
         == set(manager.HAS_BUTTON)
     )
@@ -116,6 +117,9 @@ async def test_each_job_says_whether_it_can_run_without_a_runner(app, auth_heade
         manager.OVERVIEW_NOTE: True,
         manager.SEND_BACK_CLASSIFIER: True,
         manager.ALIAS_PASS: True,
+        manager.LESSON_CHALLENGER: True,
+        manager.SEND_BACK_LESSONS: True,
+        manager.LESSON_PASS: True,
         manager.MENDER: True,
     }
 
@@ -518,3 +522,69 @@ async def test_the_chapters_job_lists_its_total_and_the_thread_offers_the_button
     assert patched.status_code == 200 and patched.json()["usage_total"]["firings"] == 3
     feed = await app.get(f"{BASE}/thread?first=true", headers=auth_headers)
     assert feed.json()["can_weave"] is True
+
+
+# ---------------------------------------------------------------------------
+# same-family-warning (`lessons-are-items-with-a-trigger-scope-and-life-cycle`, FR-6, D9)
+# ---------------------------------------------------------------------------
+
+
+async def _set(app, auth_headers, key: str, runner_id: str, model=None) -> dict:
+    body = {"enabled": True, "runner_id": runner_id, "model": model}
+    patched = await app.patch(f"{BASE}/manager/jobs/{key}", json=body, headers=auth_headers)
+    assert patched.status_code == 200, patched.text
+    return patched.json()
+
+
+async def _challenger(app, auth_headers) -> dict:
+    listed = (await app.get(f"{BASE}/manager/jobs", headers=auth_headers)).json()["jobs"]
+    return next(job for job in listed if job["key"] == manager.LESSON_CHALLENGER)
+
+
+@pytest.mark.asyncio
+async def test_the_challenger_is_warned_on_the_same_family_as_the_deriver(app, auth_headers):
+    """Deriver and challenger both on Claude models, through different runners and models: the
+    challenger's entry names the deriver. Only the challenger's entry carries the field."""
+    haiku = await _runner(app, auth_headers, "cheap", model="claude-haiku-4-5-20251001")
+    opus = await _runner(app, auth_headers, "strong", model="claude-opus-5-5")
+    await _set(app, auth_headers, manager.BUILD_RETROSPECTIVE, haiku)
+    await _set(app, auth_headers, manager.LESSON_CHALLENGER, opus)
+
+    assert (await _challenger(app, auth_headers))["same_family_as"] == [manager.BUILD_RETROSPECTIVE]
+    listed = (await app.get(f"{BASE}/manager/jobs", headers=auth_headers)).json()["jobs"]
+    assert [job["key"] for job in listed if "same_family_as" in job] == [manager.LESSON_CHALLENGER]
+
+
+@pytest.mark.asyncio
+async def test_a_challenger_of_another_family_or_without_a_runner_is_not_warned(app, auth_headers):
+    claude = await _runner(app, auth_headers, "claude", model="claude-haiku-4-5-20251001")
+    codex = await _runner(app, auth_headers, "codex", cli="codex", model="gpt-6-luna")
+    # No challenger runner: nothing to compare.
+    await _set(app, auth_headers, manager.BUILD_RETROSPECTIVE, claude)
+    assert (await _challenger(app, auth_headers))["same_family_as"] == []
+    # Another family.
+    await _set(app, auth_headers, manager.LESSON_CHALLENGER, codex)
+    assert (await _challenger(app, auth_headers))["same_family_as"] == []
+    # A model chosen on the job, not the runner's, decides: a Claude model on the Claude runner.
+    patched = await _set(app, auth_headers, manager.LESSON_CHALLENGER, claude, model="sonnet")
+    assert (await _challenger(app, auth_headers))["same_family_as"] == [manager.BUILD_RETROSPECTIVE]
+    # The PATCH answers the entry as the list does.
+    assert patched["same_family_as"] == [manager.BUILD_RETROSPECTIVE]
+
+
+@pytest.mark.parametrize(
+    "cli, model, family",
+    [
+        ("claude", None, "anthropic"),
+        ("claude", "claude-haiku-4-5-20251001", "anthropic"),
+        ("copilot", "claude-sonnet-4.5", "anthropic"),
+        ("copilot", "gpt-5.1", "openai"),
+        ("opencode", "github-copilot/claude-opus-4.1", "anthropic"),
+        ("opencode", "google/gemini-2.5-pro", "google"),
+        ("codex", None, "openai"),
+        ("opencode", "unknown-model", "opencode"),
+        ("", "claude-opus", None),
+    ],
+)
+def test_model_family(cli, model, family):
+    assert manager.model_family(cli, model) == family

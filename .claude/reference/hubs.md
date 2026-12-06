@@ -34,6 +34,16 @@ default — so a broken launch here fails loudly, and the startup line (printed 
 opens) names the absolute file it opened, whether it existed before, and its pid: read that line
 rather than inferring the database from what is missing.
 
+**A fresh profile has no `bootstrap-key.txt`.** The Hub keeps its operator key in the database and
+writes no key file, so a drive that reads `<profile>/bootstrap-key.txt` cannot authenticate against
+a Hub started on a new profile. Once the Hub is up, write the key out from the localhost-only route:
+
+```bash
+curl -s http://127.0.0.1:8010/api/v1/setup/token \
+  | py -3.11 -c "import json,sys; print(json.load(sys.stdin)['api_key'], end='')" \
+  > ~/.agentweave/hub/profiles/<profile>/bootstrap-key.txt
+```
+
 Point the Vite dev server at it with `AW_DEV_HUB=http://127.0.0.1:8010 npm run dev`, and
 `scripts/uishot.py --url http://127.0.0.1:8010` for screenshots.
 

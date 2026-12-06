@@ -13,6 +13,7 @@ import {
   useReviewVaultReport,
   useDistilVaultSource,
   useResolveContradiction,
+  useRetireVaultLesson,
   useUpdateVaultSettings,
   useUploadVaultFile,
   useUploadVaultSource,
@@ -21,6 +22,7 @@ import {
   useVaultFactRecords,
   useVaultFactUses,
   useVaultFile,
+  useVaultLessons,
   useVaultMap,
   useVaultReports,
   useVaultSettings,
@@ -39,6 +41,8 @@ import type { VaultAddInput, VaultAddResult } from './VaultAddDialog'
 import { VaultLibrary } from './VaultLibrary'
 import { VaultDistillationStatus } from './VaultDistillationStatus'
 import type { FactUses, TextSearch } from './VaultOverview'
+import type { LessonsData } from './VaultLessons'
+import type { VaultLessonFilter } from '@/lib/navigation'
 import type { VaultFact } from './VaultReader'
 import { hasTrackedFile } from './vaultKinds'
 import '@/styles/vault.css'
@@ -65,7 +69,17 @@ const NO_SETTINGS: VaultSettings = { private_location: null, effective_private_l
 // The search inside documents is asked once typing pauses; until then Documents says it is searching.
 const SEARCH_PAUSE_MS = 250
 
-export function VaultScreen() {
+export function VaultScreen({
+  lessons: lessonFilter = null,
+  onLessons,
+  onOpenManager,
+}: {
+  /** The Lessons filter and its state, from the address; null on any other filter. */
+  lessons?: VaultLessonFilter | null
+  /** Moves the address to the Lessons filter at a state, or off it (null). */
+  onLessons?: (next: VaultLessonFilter | null) => void
+  onOpenManager?: () => void
+} = {}) {
   const [watching, setWatching] = React.useState(0)
   const every = watching ? WATCH_EVERY_MS : false
   const map = useVaultMap(every)
@@ -73,6 +87,8 @@ export function VaultScreen() {
   const contradictions = useVaultContradictions(every)
   const reports = useVaultReports(every)
   const factUses = useVaultFactUses()
+  const lessonsQuery = useVaultLessons()
+  const retireLesson = useRetireVaultLesson()
   // What is typed, and what was typed when typing last paused: the text search asks for the latter,
   // keyed by it, so an earlier word's answer lands under its own key and never replaces this one's.
   const [query, setQuery] = React.useState('')
@@ -174,6 +190,20 @@ export function VaultScreen() {
       ? { state: 'error', message: readableApiError(factUses.error, 'Could not read which facts the specs name.') }
       : factUses.data
         ? { state: 'ready', uses: factUses.data.uses }
+        : { state: 'loading' }
+
+  // A Hub that predates lesson items answers 404: no Lessons filter. A failed read is said, never
+  // shown as an empty list (P19).
+  const lessons: LessonsData | undefined = isNoVault(lessonsQuery.error)
+    ? undefined
+    : lessonsQuery.error
+      ? {
+          state: 'error',
+          message: readableApiError(lessonsQuery.error, "Could not read this project's lessons."),
+          retry: () => void lessonsQuery.refetch(),
+        }
+      : lessonsQuery.data
+        ? { state: 'ready', lessons: lessonsQuery.data }
         : { state: 'loading' }
 
   const typed = query.trim()
@@ -395,6 +425,17 @@ export function VaultScreen() {
           watch()
         } catch (error) {
           return { error: readableApiError(error, 'Could not look into this report.') }
+        }
+      }}
+      lessons={lessons}
+      lessonFilter={lessonFilter}
+      onLessonFilter={onLessons}
+      onOpenManager={onOpenManager}
+      onRetireLesson={async (id, reason) => {
+        try {
+          await retireLesson.mutateAsync({ lessonId: id, reason })
+        } catch (error) {
+          return { error: readableApiError(error, 'Could not retire that lesson.') }
         }
       }}
       onSaveSettings={async (next) => {

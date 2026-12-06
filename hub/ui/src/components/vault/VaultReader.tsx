@@ -9,6 +9,7 @@ import {
   type VaultContradiction,
   type VaultEntry,
   type VaultEntryPage,
+  type VaultLessonBlock,
 } from '@/api/vault'
 import { Icon } from '@/components/common/Icon'
 import { Button } from '@/components/ui/button'
@@ -18,6 +19,7 @@ import { toast } from '@/lib/toast'
 import { formatAgo, formatDateTime, formatDay } from '@/lib/format'
 import { baseName, canExtract, fileLabel, folderOf, hasTrackedFile, kindOf, parseTranscript } from './vaultKinds'
 import { ContradictionCard, type VaultActionResult } from './VaultReview'
+import { LessonDetail } from './VaultLessons'
 import { LoadingThread } from '@/components/common/LoadingThread'
 
 /** One entry, read. The text is rendered for what it is: a document as Markdown, a transcript as
@@ -56,6 +58,8 @@ export function VaultReader({
   onEdit,
   onReplaceFile,
   onArchive,
+  lesson,
+  onRetireLesson,
   now,
 }: {
   entry: VaultEntry
@@ -89,6 +93,10 @@ export function VaultReader({
   /** Replace a file source's file; answers `{ error }` when refused. */
   onReplaceFile?: (id: string, file: File) => VaultActionResult
   onArchive?: (id: string) => VaultActionResult
+  /** A lesson item's block: the reader shows the lesson, with Retire, in place of its text, and
+   *  offers none of a source's edits (`lessons-are-items-with-a-trigger-scope-and-life-cycle` D10). */
+  lesson?: VaultLessonBlock | null
+  onRetireLesson?: (id: string, reason: string) => VaultActionResult
   now: Date
 }) {
   const [tab, setTab] = React.useState<ReaderTab>('text')
@@ -135,6 +143,8 @@ export function VaultReader({
             <h1 className="vault-reader-title">{baseName(entry)}</h1>
           </div>
           <div className="vault-reader-actions">
+            {lesson ? null : (
+            <>
             <Button
               variant="outline"
               size="sm"
@@ -201,6 +211,8 @@ export function VaultReader({
                 Archive
               </Button>
             ) : null}
+            </>
+            )}
             <Menu>
               <MenuTrigger asChild>
                 <Button variant="ghost" size="icon-sm" aria-label="More actions">
@@ -273,6 +285,7 @@ export function VaultReader({
           ) : null}
         </dl>
 
+        {lesson ? null : (
         <Segmented
           label="Entry view"
           size="xs"
@@ -285,6 +298,7 @@ export function VaultReader({
             { value: 'used', label: 'Used by' },
           ]}
         />
+        )}
       </header>
 
       <div className="vault-reader-body">
@@ -294,7 +308,9 @@ export function VaultReader({
             <span>{refusal}</span>
           </p>
         ) : null}
-        {tab === 'text' ? (
+        {lesson ? (
+          <LessonDetail id={entry.id} lesson={lesson} showRule={entry.name !== lesson.rule} onRetire={onRetireLesson} now={now} />
+        ) : tab === 'text' ? (
           <>
             {draft !== null ? (
               <div className="flex max-w-[86ch] flex-col gap-2">
@@ -361,7 +377,7 @@ export function VaultReader({
             {page?.changes?.length ? <Changes changes={page.changes} now={now} /> : null}
           </>
         ) : null}
-        {tab === 'facts' ? (
+        {!lesson && tab === 'facts' ? (
           <FactsView
             facts={facts}
             contradictions={contradictions}
@@ -379,7 +395,7 @@ export function VaultReader({
             now={now}
           />
         ) : null}
-        {tab === 'used' ? <UsedBy entry={entry} now={now} /> : null}
+        {!lesson && tab === 'used' ? <UsedBy entry={entry} now={now} /> : null}
       </div>
     </article>
   )

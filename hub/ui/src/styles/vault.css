@@ -325,3 +325,44 @@
 .vault-result-line { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
 .vault-result-lineno { color: var(--text-2); font-size: 11.5px; }
 .vault-chip:not([data-tone]) { background: var(--surface-2); color: var(--text-2); }.vault-ov-head .aw-segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+
+/* ── Lessons (lessons-are-items-with-a-trigger-scope-and-life-cycle D10) ── */
+.vault-kind-mark[data-kind="lesson"] { background: color-mix(in oklab, var(--amber) 16%, transparent); color: var(--amber); }
+.vault-side-icon[data-kind="lesson"] { color: var(--amber); }
+.vault-lessons { display: flex; flex-direction: column; gap: 10px; padding: 4px 4px 12px; }
+.vault-lesson-rows { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.vault-lesson-row-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.vault-lesson-row-head .aw-pill { flex: none; margin-top: 1px; }
+.vault-lesson-path { font-family: var(--mono); overflow-wrap: anywhere; }
+.vault-lesson { display: flex; flex-direction: column; gap: 14px; max-width: 86ch; }
+.vault-lesson-state-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
+.vault-lesson-closed-reason {
+  margin: 0; padding: 8px 10px; border-radius: var(--radius-md);
+  background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border);
+  font-size: 13px; color: var(--text);
+}
+.vault-lesson-rule { margin: 0 0 6px; font-size: 15px; font-weight: 600; line-height: 1.4; color: var(--text); }
+.vault-lesson-why { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.vault-lesson-example {
+  margin: 8px 0 0; padding: 8px 10px; border-radius: var(--radius-md); overflow-x: auto;
+  background: var(--surface-2); font: 12px/1.5 var(--mono); color: var(--text);
+}
+.vault-lesson-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; margin: 0; }
+.vault-lesson-facts > div { display: contents; }
+.vault-lesson-facts dt { font-size: 10.5px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); padding-top: 2px; }
+.vault-lesson-facts dd { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 12.5px; color: var(--text); min-width: 0; }
+.vault-lesson-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.vault-lesson-chips code { padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-2); font: 11.5px var(--mono); overflow-wrap: anywhere; }
+.vault-lesson-quote { color: var(--text-2); }
+.vault-lesson-builds, .vault-lesson-cites { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.vault-lesson-builds li { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.vault-lesson-facts time, .vault-lesson-state-line time, .vault-row-meta time { color: var(--text-3); }
+.vault-lessons .aw-segmented { max-width: 100%; overflow-x: auto; }
+.vault-lesson-cites li { display: flex; align-items: center; gap: 4px; }
+.vault-lesson-retire { display: flex; flex-direction: column; gap: 6px; }
+.vault-lesson-retire label { font-size: 12.5px; font-weight: 500; color: var(--text); }
+.vault-lesson-retire textarea:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ring); }
+@media (max-width: 640px) {
+  .vault-lesson-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .vault-lesson-facts dd { margin-bottom: 8px; }
+}

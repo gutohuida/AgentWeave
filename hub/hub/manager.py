@@ -71,6 +71,11 @@ PRE_MORTEM = "pre-mortem"
 OVERVIEW_NOTE = "overview-note"
 SEND_BACK_CLASSIFIER = "send-back-classifier"
 ALIAS_PASS = "vault-alias-pass"
+LESSON_CHALLENGER = "lesson-challenger"
+SEND_BACK_LESSONS = "send-back-lessons"
+LESSON_PASS = "lesson-pass"
+#: The jobs that derive lessons, whose model family the challenger's is compared with (D9).
+LESSON_DERIVERS = (BUILD_RETROSPECTIVE, SEND_BACK_LESSONS, LESSON_PASS)
 
 
 @dataclass(frozen=True)
@@ -240,6 +245,50 @@ JOBS = (
         trigger="button",
         firing_choice=FiringChoice(button="Add aliases", where="the Manager page", automatic=None),
     ),
+    JobSpec(
+        key=LESSON_CHALLENGER,
+        title="Lesson challenger",
+        description=(
+            "Challenges each candidate lesson as it is written. The Hub first rejects one whose "
+            "citation resolves to no record, or whose path or capability is not on the main "
+            "branch; the model then rejects one whose rule claims more than its citations show, "
+            "or lets it stand, and says when it repeats a lesson already kept, which then records "
+            "the repeat instead of keeping a second. It never promotes a lesson: a lesson that "
+            "stands is promoted only when it repeats in two builds or a failed check backs it. "
+            "Choose a model of another family than the lessons' deriver. Needs a runner. Off: "
+            "candidates stay unchallenged and are never promoted."
+        ),
+        trigger="lesson_written",
+    ),
+    JobSpec(
+        key=SEND_BACK_LESSONS,
+        title="Send-back lessons",
+        description=(
+            "Draws one candidate lesson from each send-back whose side is work or spec, once its "
+            "task is approved, or once its side is settled to work or spec after the approval. "
+            "The lesson cites the send-back and the approval, and applies to the send-back's "
+            "reason class and the files the task declares. Send-backs whose side is harness, "
+            "merge, paperwork or still pending draw none and cost nothing. Each lesson is then "
+            "challenged. Needs a runner. Off: send-backs leave no lessons."
+        ),
+        trigger="task_approved",
+    ),
+    JobSpec(
+        key=LESSON_PASS,
+        title="Lesson pass",
+        description=(
+            "Turns the lessons of the build retrospectives written before lessons were items into "
+            "candidate lessons: one model call per retrospective source, each lesson then "
+            "challenged. Each source, and the facts citing only it, is archived once its lessons "
+            "are written, and stays readable by id; restoring the sources the run lists undoes it. "
+            "Runs only when you press Turn old lessons into items, never on its own, and once per "
+            "project. Needs a runner. Off: the old retrospective facts stay among the vault's facts."
+        ),
+        trigger="button",
+        firing_choice=FiringChoice(
+            button="Turn old lessons into items", where="the Manager page", automatic=None
+        ),
+    ),
     # The one entry that is an agent, not a one-shot spawn (`stalls.py`): its runner and model
     # become the `mender` agent's, and a stall briefs it through the ordinary queue.
     JobSpec(
@@ -318,10 +367,77 @@ async def _mender_default(
     return {"id": model_id, "label": declared.label if declared is not None else model_id}
 
 
+#: The family each model name begins with (D9). A model none names is of its runner's CLI's family.
+_FAMILIES = (
+    ("anthropic", ("claude", "anthropic/", "opus", "sonnet", "haiku", "fable")),
+    ("openai", ("gpt", "openai/", "o1", "o3", "o4", "codex", "chatgpt")),
+    ("google", ("gemini", "google/")),
+    ("xai", ("grok", "xai/")),
+    ("mistral", ("mistral", "codestral", "devstral")),
+    ("deepseek", ("deepseek",)),
+    ("qwen", ("qwen",)),
+    ("moonshot", ("kimi", "moonshot")),
+)
+#: The family of a runner CLI whose models are all one maker's.
+_CLI_FAMILIES = {"claude": "anthropic", "codex": "openai", "gemini": "google"}
+
+
+def model_family(cli: str, model: Optional[str]) -> Optional[str]:
+    """The family of *model* run through *cli*: the maker its name names (`claude-…`,
+    `gpt-…`, `github-copilot/claude-…`), else the CLI's own when it runs only one maker's models,
+    else the CLI itself. None with no CLI."""
+    if not cli:
+        return None
+    name = (model or "").strip().lower()
+    for part in [name] + name.split("/")[1:]:
+        for family, prefixes in _FAMILIES:
+            if any(part.startswith(prefix) for prefix in prefixes):
+                return family
+    return _CLI_FAMILIES.get(cli, cli)
+
+
+async def _job_family(
+    db: AsyncSession, project_id: str, row: Optional[ManagerJob]
+) -> Optional[str]:
+    """The family of the model a job runs on: its chosen model, else its runner's, else the
+    catalog's default for the runner's CLI. None for a job with no runner of this project."""
+    runner = await db.get(Runner, row.runner_id) if row is not None and row.runner_id else None
+    if runner is None or runner.project_id != project_id:
+        return None
+    model = (row.model if row is not None else None) or runner.model or default_model(runner.cli)
+    return model_family(runner.cli, model)
+
+
+async def same_family_as(
+    db: AsyncSession, project_id: str, rows: Dict[str, ManagerJob]
+) -> List[str]:
+    """The lesson-deriving jobs whose model is of the same family as the challenger's (D9, FR-6),
+    in registry order; empty when the challenger has no runner."""
+    mine = await _job_family(db, project_id, rows.get(LESSON_CHALLENGER))
+    if mine is None:
+        return []
+    return [
+        key
+        for key in LESSON_DERIVERS
+        if key in _BY_KEY and await _job_family(db, project_id, rows.get(key)) == mine
+    ]
+
+
+async def _rows(db: AsyncSession, project_id: str) -> Dict[str, ManagerJob]:
+    rows = (
+        (await db.execute(select(ManagerJob).where(ManagerJob.project_id == project_id)))
+        .scalars()
+        .all()
+    )
+    return {row.job: row for row in rows}
+
+
 async def get_job(db: AsyncSession, project_id: str, key: str) -> Dict[str, Any]:
     """The job as the routes list it. *key* must be registered."""
     row = await get_job_row(db, project_id, key)
     job = _listed(_BY_KEY[key], row)
+    if key == LESSON_CHALLENGER:
+        job["same_family_as"] = await same_family_as(db, project_id, await _rows(db, project_id))
     if key == MENDER:
         job["default_model"] = await _mender_default(db, project_id, row)
     if key in HAS_BUTTON:
@@ -367,14 +483,11 @@ async def usage_total(db: AsyncSession, project_id: str, key: str) -> Dict[str, 
 
 
 async def list_jobs(db: AsyncSession, project_id: str) -> List[Dict[str, Any]]:
-    rows = (
-        (await db.execute(select(ManagerJob).where(ManagerJob.project_id == project_id)))
-        .scalars()
-        .all()
-    )
-    by_key = {row.job: row for row in rows}
+    by_key = await _rows(db, project_id)
     listed = [_listed(spec, by_key.get(spec.key)) for spec in JOBS]
     for job in listed:
+        if job["key"] == LESSON_CHALLENGER:
+            job["same_family_as"] = await same_family_as(db, project_id, by_key)
         if job["key"] in HAS_BUTTON:
             job["usage_total"] = await usage_total(db, project_id, job["key"])
         if job["key"] == MENDER:

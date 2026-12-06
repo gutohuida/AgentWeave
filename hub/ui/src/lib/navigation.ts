@@ -201,6 +201,9 @@ export type WorkspaceDestination =
       buildFilter?: 'needs-you' | null
       // The Thread tab's address (FR-10): the knot to bring into view with its ancestors open.
       knot?: string | null
+      // The Vault tab's Lessons filter and the state it shows (`lessons-are-items-with-a-trigger-
+      // scope-and-life-cycle` D10, P8): URL `view=lessons`, and `state` unless it is every state.
+      vaultLessons?: VaultLessonFilter | null
     }
   // `setting` scrolls to one setting's row. `focus` is the item the section opens (URL `focus`):
   // in Jobs a job id, opened expanded; in Traces a comma-separated list of the runs requested.
@@ -286,6 +289,20 @@ export function threadDestination(
   return cleaned
     ? { kind: 'project', projectId, tab: 'thread', knot: cleaned }
     : { kind: 'project', projectId, tab: 'thread' }
+}
+
+/** The Vault tab's Lessons filter: every state, or one of a lesson's four. */
+export const VAULT_LESSON_FILTERS = ['all', 'candidate', 'promoted', 'rejected', 'retired'] as const
+export type VaultLessonFilter = (typeof VAULT_LESSON_FILTERS)[number]
+
+/** The Vault tab, optionally on its Lessons filter at one state. An unknown state opens every one. */
+export function vaultDestination(
+  projectId: string,
+  lessons: string | null = null,
+): Extract<WorkspaceDestination, { kind: 'project' }> {
+  if (lessons === null) return { kind: 'project', projectId, tab: 'vault' }
+  const filter = (VAULT_LESSON_FILTERS as readonly string[]).includes(lessons) ? (lessons as VaultLessonFilter) : 'all'
+  return { kind: 'project', projectId, tab: 'vault', vaultLessons: filter }
 }
 
 const CHECKPOINT_TOKEN = /^[A-Za-z0-9_.:@ -]{1,80}$/
@@ -378,6 +395,7 @@ export function projectAddress(
   if (retired) return retired(projectId, params)
   const tab: ProjectTab = (PROJECT_TABS as readonly string[]).includes(name ?? '') ? (name as ProjectTab) : DEFAULT_TAB
   if (tab === 'thread') return threadDestination(projectId, params.get('knot'))
+  if (tab === 'vault') return vaultDestination(projectId, params.get('view') === 'lessons' ? (params.get('state') ?? 'all') : null)
   return projectDestination(projectId, tab, parseSpecDocument(params.get('document')), params.get('anchor'))
 }
 
@@ -667,6 +685,11 @@ export function serializeDestination(destination: WorkspaceDestination): string 
     if (destination.setting) params.set('setting', destination.setting)
     if (destination.focus) params.set('focus', destination.focus)
     if (destination.run) params.set('run', destination.run)
+  }
+  if (destination.tab === 'vault' && destination.vaultLessons) {
+    params.set('view', 'lessons')
+    if (destination.vaultLessons !== 'all') params.set('state', destination.vaultLessons)
+    return `?${params.toString()}`
   }
   if (destination.tab === 'thread' && destination.knot) {
     params.set('knot', destination.knot)

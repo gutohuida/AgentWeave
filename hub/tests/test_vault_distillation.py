@@ -639,3 +639,95 @@ async def test_distilled_aliases(app, auth_headers, monkeypatch, tmp_path) -> No
     [hit] = found.json()["hits"]
     assert hit["id"] == refund["id"]
     assert hit["matched"] == [{"term": "reimbursement", "where": "alias"}]
+
+
+# ---------------------------------------------------------------------------
+# lessons-are-items-with-a-trigger-scope-and-life-cycle FR-3 no-distillation-of-lessons
+# ---------------------------------------------------------------------------
+
+
+async def _lesson(app, auth_headers, tmp_path) -> str:
+    from hub import lessons
+
+    settings = await app.get(f"{BASE}/vault/settings", headers=auth_headers)
+    return lessons.write_candidate(
+        tmp_path,
+        Path(settings.json()["effective_private_location"]),
+        rule="Refund limit checks guard the empty basket.",
+        reason="A reviewer sent the refund check back for an empty basket.",
+        cites=["ttr-1"],
+        origin={"kind": "send-back", "build": "build-1", "task": None, "transition": "ttr-1"},
+        paths=["refunds.py"],
+        made_by={"job": "send-back-lessons"},
+    )["id"]
+
+
+@pytest.mark.asyncio
+async def test_a_lesson_is_never_distilled(app, auth_headers, worker, tmp_path) -> None:
+    """With the job enabled and a runner chosen, a lesson fires no distillation (D6), while a
+    business source still does; the operator's distil route refuses the lesson by name."""
+    fake = worker([("The refund limit is 437 euros.", ["Dana: the refund limit is 437 euros."])])
+    await _enable(app, auth_headers, runner_id=await _runner(app, auth_headers))
+    lesson_id = await _lesson(app, auth_headers, tmp_path)
+
+    await distillation.distil_in_background("proj-test", lesson_id, trigger=distillation.CHANGED)
+    assert fake.calls == []
+    assert await _firings() == []
+
+    refused = await _distil(app, auth_headers, lesson_id)
+    assert refused.status_code == 409, refused.text
+    assert "lesson is not distilled" in refused.json()["detail"]
+    assert fake.calls == [] and await _firings() == []
+
+    business = await _upload(app, auth_headers)
+    assert len(fake.calls) == 1
+    assert [f["subject"]["source"] for f in await _firings()] == [business["id"]]
+    # No fact cites the lesson.
+    assert all(lesson_id not in f["sources"] for f in _facts(tmp_path / "knowledge" / "facts"))
+
+
+@pytest.mark.asyncio
+async def test_a_business_type_filter_returns_no_lesson(app, auth_headers, tmp_path) -> None:
+    lesson_id = await _lesson(app, auth_headers, tmp_path)
+    settings = await app.get(f"{BASE}/vault/settings", headers=auth_headers)
+    private = Path(settings.json()["effective_private_location"])
+    await _upload(app, auth_headers, name="Refund basket call", type="document")
+
+    for state in (None, "candidate"):
+        found = vault.search_entries(tmp_path, private, "refund basket", state=state)
+        assert lesson_id in [h["id"] for h in found["hits"]] or state is None
+        for business in ("transcript", "document", "rules", "example", "note", "decision"):
+            hits = vault.search_entries(
+                tmp_path, private, "refund basket", type=business, state=state
+            )["hits"]
+            assert lesson_id not in [h["id"] for h in hits], business
+
+
+@pytest.mark.asyncio
+async def test_each_background_distillation_is_one_distil_work_span(
+    app, auth_headers, monkeypatch, tmp_path
+) -> None:
+    """`distil_in_background` is what `traced_work("distil")` wraps, with its source and trigger;
+    the lesson lookup it makes first opens no span of its own."""
+    import contextlib
+
+    from hub import traces
+
+    opened: list = []
+
+    @contextlib.asynccontextmanager
+    async def work(kind, project_id, *, quiet=False, **attributes):
+        opened.append((kind, project_id, attributes))
+        yield None
+
+    monkeypatch.setattr(traces, "work", work)
+    lesson_id = await _lesson(app, auth_headers, tmp_path)
+    await distillation.distil_in_background("proj-test", lesson_id, trigger=distillation.CHANGED)
+    assert await distillation._is_lesson("proj-test", lesson_id) is True
+    assert opened == [
+        (
+            "distil",
+            "proj-test",
+            {"aw.vault.source.id": lesson_id, "aw.work.trigger": distillation.CHANGED},
+        )
+    ]

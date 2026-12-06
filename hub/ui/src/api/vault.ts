@@ -101,6 +101,8 @@ export interface VaultEntryPage extends VaultEntry {
   version?: string | null
   /** A source's recorded changes, oldest first. */
   changes?: VaultChange[]
+  /** A lesson item's whole block (`type: 'lesson'`); other sources answer `lesson: true|false`. */
+  lesson?: VaultLessonBlock | boolean
 }
 
 export function isFact(entry: VaultEntry): boolean {
@@ -321,6 +323,67 @@ export function useRestoreVaultSource() {
   return useMutation({
     mutationFn: (sourceId: string) =>
       postJson<VaultEntry>(`/api/v1/projects/${projectId}/vault/sources/${sourceId}/restore`, {}),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'vault'] })
+    },
+  })
+}
+
+/** A lesson's state (`lessons-are-items-with-a-trigger-scope-and-life-cycle`, Contract). */
+export const LESSON_STATES = ['candidate', 'promoted', 'rejected', 'retired'] as const
+export type LessonState = (typeof LESSON_STATES)[number]
+
+/** A lesson item's block, as the Hub keeps it in the lesson's meta (Contract). */
+export interface VaultLessonBlock {
+  state: LessonState
+  trigger: { paths: string[]; capability: string | null; reason_classes: string[] }
+  rule: string
+  reason: string
+  example: string | null
+  /** Hub record ids: transitions, tasks, builds, check runs (`chk-`), sources and facts. */
+  cites: string[]
+  origin: {
+    kind: 'retrospective' | 'send-back' | 'one-time-pass'
+    build: string | null
+    task: string | null
+    transition: string | null
+    source: string | null
+  }
+  /** Distinct builds it was recorded in, the origin build first. */
+  repeats: Array<{ build: string; entry: string; at: string; reason?: string }>
+  challenge: { verdict: 'reject' | 'stand'; reason: string; model: string; at: string } | null
+  closed: { by: 'challenger' | 'operator' | 'revalidation'; at: string; reason: string } | null
+  last_validated: string
+}
+
+/** One lesson as `GET /vault/lessons` lists it, newest first. */
+export interface VaultLesson {
+  id: string
+  name: string
+  created_at: string
+  lesson: VaultLessonBlock
+}
+
+/** Every lesson item, in every state (`GET /vault/lessons`); the screen filters by state itself so
+ *  each state's chip carries its count. */
+export function useVaultLessons() {
+  const { isConfigured, selectedProjectId: projectId } = useConfigStore()
+  return useQuery<VaultLesson[]>({
+    queryKey: ['project', projectId, 'vault', 'lessons'],
+    queryFn: async () => (await getJson<{ lessons: VaultLesson[] }>(`/api/v1/projects/${projectId}/vault/lessons`)).lessons,
+    enabled: isConfigured && !!projectId,
+    retry: (count, error) => !isNoVault(error) && count < 2,
+  })
+}
+
+/** The operator retires a lesson with a reason (`POST /vault/lessons/{id}/retire`); 409 when it is
+ *  already retired. */
+export function useRetireVaultLesson() {
+  const queryClient = useQueryClient()
+  const projectId = useConfigStore((state) => state.selectedProjectId)
+  return useMutation({
+    mutationFn: ({ lessonId, reason }: { lessonId: string; reason: string }) =>
+      postJson<VaultLesson>(`/api/v1/projects/${projectId}/vault/lessons/${lessonId}/retire`, { reason }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'vault'] })
     },
