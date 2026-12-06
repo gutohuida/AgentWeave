@@ -132,7 +132,7 @@ async def test_a_position_outside_the_roadmap_is_refused(app, auth_headers, plan
 
 
 @pytest.mark.asyncio
-async def test_a_slice_that_is_approved_or_built_cannot_be_moved(
+async def test_operator_moves_approved_slice_but_not_a_built_one(
     app, auth_headers, planner, scheduled
 ):
     path = await _roadmap_of_five(app, auth_headers, planner)
@@ -147,12 +147,12 @@ async def test_a_slice_that_is_approved_or_built_cannot_be_moved(
     approved = await _approve(app, auth_headers, slice_path)
     assert approved.status_code == 200, approved.text
     (task_id,) = approved.json()["tasks_created"]
-    approved_refusal = await app.post(
+    approved_move = await app.post(
         MOVE, json={"path": path, "slice": "s1", "position": 1}, headers=auth_headers
     )
-    assert approved_refusal.status_code == 409
-    assert approved_refusal.json()["detail"]["code"] == "slice_not_movable"
-    assert "Approved" in approved_refusal.json()["detail"]["message"]
+    assert approved_move.status_code == 200, approved_move.text
+    assert approved_move.json()["moved"] is True
+    assert (await _order(app, auth_headers, path))[0] == "s1"
 
     await _move(app, auth_headers, task_id, "in_progress", "completed", "under_review", "approved")
     await land(task_id)
@@ -160,8 +160,9 @@ async def test_a_slice_that_is_approved_or_built_cannot_be_moved(
         MOVE, json={"path": path, "slice": "s1", "position": 1}, headers=auth_headers
     )
     assert built_refusal.status_code == 409
+    assert built_refusal.json()["detail"]["code"] == "slice_not_movable"
     assert "Built" in built_refusal.json()["detail"]["message"]
-    assert len(await _events(path, "slice_moved")) == 1, "only the move that applied is recorded"
+    assert len(await _events(path, "slice_moved")) == 2, "only the moves that applied are recorded"
 
 
 @pytest.mark.asyncio
