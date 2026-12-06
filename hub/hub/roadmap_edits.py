@@ -39,7 +39,7 @@ ADDED_EVENT = "slice_added"
 CONVERSATION_EVENT = "slice_conversation_started"
 
 #: The states a slice may be moved from.
-MOVABLE = ("Not drafted", "Drafting")
+MOVABLE = ("Not drafted", "Drafting", "Approved")
 
 
 class SliceEditRefused(RuntimeError):  # noqa: N818 - "refused" is the outcome, not a fault
@@ -128,8 +128,8 @@ async def move_slice(
         )
     if row["state"] not in MOVABLE:
         raise SliceEditRefused(
-            f"slice {slice_key!r} is {row['state']}; only a slice that is Not drafted or Drafting "
-            "is moved",
+            f"slice {slice_key!r} is {row['state']}; only a slice that is Not drafted, Drafting "
+            "or Approved is moved",
             code="slice_not_movable",
         )
     before = keys.index(slice_key) + 1

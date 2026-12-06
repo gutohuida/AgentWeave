@@ -18,7 +18,7 @@ function useRoadmapEdit<TArgs>(
   });
 }
 
-/** Move a Not drafted or Drafting slice to a 1-based position. */
+/** Move a Not drafted, Drafting or Approved slice to a 1-based position. */
 export function useMoveSlice() {
   return useRoadmapEdit<{ roadmap: string; slice: string; position: number }>(
     (projectId, { roadmap, slice, position }) =>
