@@ -19,14 +19,18 @@ predicted overlaps).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .db.models import Task, TaskCollision
+from . import worktrees
+from .db.engine import async_session_factory
+from .db.models import Build, Project, Run, Task, TaskCollision
 from .utils import short_id
 
 logger = logging.getLogger(__name__)
@@ -162,21 +166,250 @@ def _predicted_line(sibling: Task, paths: Sequence[str]) -> str:
     return f"Predicted by the spec: {sibling.display_id} also expects to edit {', '.join(paths)}."
 
 
+# ---------------------------------------------------------------------------
+# Comparing branches (FR-3, FR-4; design D2, D3, D4, D8)
+# ---------------------------------------------------------------------------
+
+
+def _changed_since_base(repo_root: Path, ours: str, theirs: str) -> Set[str]:
+    """The paths *ours* changed since its merge base with *theirs* (D4). Reads objects only."""
+    base = worktrees._run_git(repo_root, "merge-base", ours, theirs, check=False)
+    if base.returncode != 0 or not base.stdout.strip():
+        return set()
+    diff = worktrees._run_git(
+        repo_root, "diff", "--name-only", base.stdout.strip().splitlines()[0], ours, check=False
+    )
+    if diff.returncode != 0:
+        return set()
+    return {line.strip() for line in diff.stdout.splitlines() if line.strip()}
+
+
+def compare_branches(repo_root: Path, ours: str, theirs: str) -> Tuple[List[str], List[str]]:
+    """`(overlap, conflict)` of two branches: the paths both changed since they diverged, and the
+    paths `git merge-tree` cannot merge (D4). Touches no checkout, index or ref. Blocking: run it
+    in a thread."""
+    overlap = _changed_since_base(repo_root, ours, theirs) & _changed_since_base(
+        repo_root, theirs, ours
+    )
+    conflict = worktrees._merge_tree_conflicts(repo_root, ours, theirs)
+    return sorted(overlap), sorted(set(conflict))
+
+
+def _task_branch(task: Task) -> Optional[str]:
+    try:
+        return worktrees.task_branch_name(task.id)
+    except Exception:  # noqa: BLE001 -- an id with no branch has nothing to compare
+        return None
+
+
+async def _repo_root(session: AsyncSession, project_id: str) -> Optional[Path]:
+    from . import project_workspace
+
+    try:
+        root = (await project_workspace.resolve_project_workspace(session, project_id)).root
+    except Exception:  # noqa: BLE001 -- no workspace, no comparison
+        return None
+    return root if worktrees.is_git_repo(root) else None
+
+
+async def landing_branch(session: AsyncSession, task: Task, repo_root: Path) -> Optional[str]:
+    """The branch *task*'s work lands on (D5): the build's branch when its build lands through a
+    pull request, else the project's accepted main branch. `None` when neither resolves."""
+    candidates: List[str] = []
+    if task.build_id:
+        build = await session.get(Build, task.build_id)
+        if build is not None and build.landing == "pull_request":
+            from . import pull_requests
+
+            candidates.append(pull_requests.build_branch_name(build.id))
+    project = await session.get(Project, task.project_id)
+    if project is not None and project.main_branch:
+        candidates.append(project.main_branch)
+    for name in candidates:
+        if worktrees._resolves(repo_root, name):
+            return name
+    return None
+
+
+#: A task's branch compared with one other: `(sibling or None for the landing branch, branch,
+#: overlap, conflict)`.
+Comparison = Tuple[Optional[Task], str, List[str], List[str]]
+
+
+def _compare_all(
+    repo_root: Path, ours: str, others: Sequence[Tuple[Optional[Task], str]]
+) -> List[Comparison]:
+    out: List[Comparison] = []
+    for sibling, branch in others:
+        if not worktrees._resolves(repo_root, branch):
+            continue
+        overlap, conflict = compare_branches(repo_root, ours, branch)
+        out.append((sibling, branch, overlap, conflict))
+    return out
+
+
+async def _compare_with_running(
+    session: AsyncSession, task: Task, repo_root: Path, *, with_landing: bool
+) -> List[Comparison]:
+    """*task*'s branch against each running sibling's (and its landing branch's), as the tips
+    stand now. Empty when *task* has no branch yet."""
+    ours = _task_branch(task)
+    if ours is None or not worktrees._resolves(repo_root, ours):
+        return []
+    others: List[Tuple[Optional[Task], str]] = []
+    for sibling in await running_siblings(session, task):
+        branch = _task_branch(sibling)
+        if branch is not None:
+            others.append((sibling, branch))
+    if with_landing:
+        landing = await landing_branch(session, task, repo_root)
+        if landing is not None:
+            others.append((None, landing))
+    return await asyncio.to_thread(_compare_all, repo_root, ours, others)
+
+
+Recorded = Dict[Tuple[str, Optional[str]], List[str]]
+
+
+async def _recorded(session: AsyncSession, task: Task) -> Recorded:
+    out: Recorded = {}
+    for kind in ("overlap", "conflict"):
+        for other, paths in (await _latest_paths(session, task.id, kind)).items():
+            out[(kind, other)] = paths
+    return out
+
+
+def _record_result(
+    session: AsyncSession,
+    task: Task,
+    recorded: Recorded,
+    *,
+    kind: str,
+    other: Optional[Task],
+    target: str,
+    paths: Sequence[str],
+    run_id: Optional[str],
+) -> None:
+    """Add a row when the result for this pair and kind differs from the newest row (D8). A pair
+    never recorded and now clean writes nothing."""
+    key = (kind, other.id if other is not None else None)
+    if list(paths) == recorded.get(key, []):
+        return
+    who = other.display_id if other is not None else f"its landing branch {target}"
+    said = f"{kind} in {', '.join(paths)}." if paths else f"no {kind} any more."
+    session.add(
+        new_row(
+            project_id=task.project_id,
+            kind=kind,
+            task_id=task.id,
+            other_task_id=other.id if other is not None else None,
+            paths=paths,
+            target=target,
+            run_id=run_id,
+            detail=f"{task.display_id} against {who}: {said}",
+        )
+    )
+    recorded[key] = list(paths)
+
+
+async def _write_comparisons(
+    session: AsyncSession, task: Task, found: Sequence[Comparison], run_id: Optional[str]
+) -> None:
+    recorded = await _recorded(session, task)
+    for other, target, overlap, conflict in found:
+        for kind, paths in (("overlap", overlap), ("conflict", conflict)):
+            _record_result(
+                session,
+                task,
+                recorded,
+                kind=kind,
+                other=other,
+                target=target,
+                paths=paths,
+                run_id=run_id,
+            )
+
+
+async def compare_at_turn_end(run_id: str) -> None:
+    """Compare the branch a builder turn just committed with every other running task's and with
+    its landing branch, and record what changed (FR-3, D2). Never raises."""
+    try:
+        async with async_session_factory() as session:
+            run = await session.get(Run, run_id)
+            task = await session.get(Task, run.task_id) if run is not None and run.task_id else None
+            # A review or any other run on a task no longer being written compares nothing.
+            if task is None or task.status not in RUNNING_STATUSES:
+                return
+            repo_root = await _repo_root(session, task.project_id)
+            if repo_root is None:
+                return
+            found = await _compare_with_running(session, task, repo_root, with_landing=True)
+            await _write_comparisons(session, task, found, run_id)
+            await session.commit()
+    except Exception:  # noqa: BLE001 -- information only; a finished run is never undone by it
+        logger.warning("turn-end sibling comparison for run %s failed", run_id, exc_info=True)
+
+
+_pending: Set["asyncio.Task[None]"] = set()
+
+
+def schedule_turn_end_comparison(run_id: str) -> None:
+    """Run `compare_at_turn_end` off the request path (D3): the run is already final, and a slow
+    merge-tree never delays finalizing it."""
+    try:
+        job = asyncio.get_running_loop().create_task(compare_at_turn_end(run_id))
+    except RuntimeError:  # no running loop: nothing to schedule on
+        return
+    _pending.add(job)
+    job.add_done_callback(_pending.discard)
+
+
+async def wait_for_pending() -> None:
+    """Wait for every scheduled turn-end comparison (tests, shutdown)."""
+    while _pending:
+        await asyncio.gather(*list(_pending), return_exceptions=True)
+
+
+def _collision_lines(found: Sequence[Comparison]) -> Tuple[List[str], List[str]]:
+    """`(conflict lines, overlap lines)` for running siblings. An overlap line names only the
+    paths that merge cleanly; the conflicted ones are on the conflict line."""
+    conflicts: List[str] = []
+    overlaps: List[str] = []
+    for sibling, _target, overlap, conflict in found:
+        if sibling is None:
+            continue
+        if conflict:
+            conflicts.append(
+                f"Conflicts with {sibling.display_id} ({sibling.status}): {', '.join(conflict)}. "
+                "Merge its work or coordinate before handing in."
+            )
+        clean = [p for p in overlap if p not in conflict]
+        if clean:
+            overlaps.append(f"Overlaps {sibling.display_id} (merges cleanly): {', '.join(clean)}.")
+    return conflicts, overlaps
+
+
 async def briefing_lines(
     session: AsyncSession, task: Task, *, run_id: Optional[str] = None
 ) -> List[str]:
     """The `## Sibling work` section of *task*'s builder briefing, or `[]` when there is nothing
-    to say. Writes a `predicted_overlap` row for each sibling whose overlap changed since the last
-    row for the pair; the caller's transaction commits it with the briefing.
+    to say. Recomputes the branch comparison against the current tips, so a sibling that has since
+    landed or been handed in is never named (D8), and writes a row for each result that changed
+    since the newest row for the pair; the caller's transaction commits them with the briefing.
 
     Never raises: a briefing that cannot say what the siblings are doing still says what to do.
     """
     try:
+        conflicts: List[str] = []
+        overlaps: List[str] = []
+        repo_root = await _repo_root(session, task.project_id)
+        if repo_root is not None:
+            found = await _compare_with_running(session, task, repo_root, with_landing=False)
+            await _write_comparisons(session, task, found, run_id)
+            conflicts, overlaps = _collision_lines(found)
+        body: List[str] = [*conflicts, *overlaps]
         predicted = await predicted_overlaps(session, task)
-        if not predicted:
-            return []
-        recorded = await _latest_paths(session, task.id, "predicted_overlap")
-        body: List[str] = []
+        recorded = await _latest_paths(session, task.id, "predicted_overlap") if predicted else {}
         for sibling, paths in predicted:
             body.append(_predicted_line(sibling, paths))
             if recorded.get(sibling.id) != list(paths):
@@ -194,6 +427,8 @@ async def briefing_lines(
                         ),
                     )
                 )
+        if not body:
+            return []
     except Exception:  # noqa: BLE001 -- see docstring
         logger.warning("could not compose the sibling-work section for %s", task.id, exc_info=True)
         return []

@@ -336,3 +336,163 @@ async def test_collisions_recorded_table_is_dashboard_queryable(app):
 
     with pytest.raises(ValueError):
         sibling_awareness.new_row(project_id=PROJECT, kind="bogus", task_id="task-a")
+
+
+# ---------------------------------------------------------------------------
+# FR-3 and FR-4: turn_end_comparison and next_turn_collisions
+# ---------------------------------------------------------------------------
+
+import subprocess  # noqa: E402
+
+from hub import worktrees  # noqa: E402
+
+X_BASE = "line1\nshared = 0\nline3\n"
+Y_BASE = "def one():\n    return 1\n\n\ndef two():\n    return 2\n"
+
+
+def _git(root, *args):
+    done = subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
+def _branch(root, name, files):
+    """A branch off main whose tip changes *files*, made without touching the main checkout."""
+    _git(root, "checkout", "-q", "-b", name, "main")
+    for path, text in files.items():
+        (root / path).write_text(text)
+        _git(root, "add", path)
+    _git(root, "commit", "-q", "-m", name)
+    _git(root, "checkout", "-q", "main")
+
+
+def _collision_repo(root):
+    _git(root, "init", "-q", "-b", "main")
+    (root / "x.py").write_text(X_BASE)
+    (root / "y.py").write_text(Y_BASE)
+    (root / "z.py").write_text("z = 0\n")
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "base")
+    _branch(
+        root,
+        worktrees.task_branch_name("task-aaaaaaaaaaaa"),
+        {"x.py": X_BASE.replace("0", "A"), "y.py": Y_BASE.replace("return 1", "return 'A'")},
+    )
+    _branch(
+        root,
+        worktrees.task_branch_name("task-bbbbbbbbbbbb"),
+        {"x.py": X_BASE.replace("0", "B"), "y.py": Y_BASE.replace("return 2", "return 'B'")},
+    )
+    _branch(root, worktrees.task_branch_name("task-cccccccccccc"), {"z.py": "z = 'C'\n"})
+
+
+def _running(letter, status="in_progress", loop_id=None):
+    task = _task(f"SIB-{letter}", [], status=status, loop_id=loop_id)
+    task.id = f"task-{letter.lower() * 12}"
+    return task
+
+
+async def _seed(db, loop_id=None, a_status="in_progress"):
+    db.add(_running("A", a_status, loop_id))
+    db.add(_running("B", "in_progress", loop_id))
+    db.add(_running("C", "in_progress", loop_id))
+    db.add(
+        Run(
+            id="run-sib-b",
+            project_id=PROJECT,
+            agent=WORKER,
+            status="completed",
+            task_id="task-bbbbbbbbbbbb",
+            turn_depth=0,
+            capability_token_hash=hash_run_token("aw_run_sib-b"),
+        )
+    )
+    await db.commit()
+
+
+async def test_turn_end_comparison_records_overlap_and_conflict(app, tmp_path):
+    _collision_repo(tmp_path)
+    heads = {b: _git(tmp_path, "rev-parse", b) for b in ("main", "HEAD")}
+    async with async_session_factory() as db:
+        await _seed(db)
+
+    sibling_awareness.schedule_turn_end_comparison("run-sib-b")
+    await sibling_awareness.wait_for_pending()
+
+    rows = await _rows("task-bbbbbbbbbbbb")
+    by_kind = {(r.kind, r.other_task_id): r for r in rows}
+    assert by_kind[("overlap", "task-aaaaaaaaaaaa")].paths == ["x.py", "y.py"]
+    assert by_kind[("conflict", "task-aaaaaaaaaaaa")].paths == ["x.py"]
+    assert all(r.other_task_id != "task-cccccccccccc" for r in rows), "C shares no file with B"
+    assert {r.run_id for r in rows} == {"run-sib-b"}
+    # Nothing in any checkout moved: the comparison reads objects only.
+    assert heads == {b: _git(tmp_path, "rev-parse", b) for b in ("main", "HEAD")}
+    assert _git(tmp_path, "status", "--porcelain") == ""
+
+    # Running it again records nothing new: only a changed result is a row.
+    await sibling_awareness.compare_at_turn_end("run-sib-b")
+    assert len(await _rows("task-bbbbbbbbbbbb")) == len(rows)
+
+
+async def test_turn_end_comparison_skips_a_task_that_is_not_running(app, tmp_path):
+    _collision_repo(tmp_path)
+    async with async_session_factory() as db:
+        await _seed(db)
+        (await db.get(Task, "task-bbbbbbbbbbbb")).status = "under_review"
+        await db.commit()
+    await sibling_awareness.compare_at_turn_end("run-sib-b")
+    assert await _rows("task-bbbbbbbbbbbb") == []
+
+
+async def _hand_briefing(app, auth_headers, monkeypatch):
+    async def _no_turn(project_id, agent):
+        return None
+
+    monkeypatch.setattr(turn_scheduler, "schedule_accepted", _no_turn)
+    from hub import assigned_task_start
+
+    async with async_session_factory() as db:
+        db.add(Agent(id="ag-sib-worker", project_id=PROJECT, name=WORKER))
+        b = await db.get(Task, "task-bbbbbbbbbbbb")
+        b.status, b.loop_id = "pending", None  # started by hand: in no flow
+        await db.commit()
+    moved = await app.patch(
+        f"{TASKS}/task-bbbbbbbbbbbb", json={"status": "assigned"}, headers=auth_headers
+    )
+    assert moved.status_code == 200, moved.text
+    await assigned_task_start.settled()
+    async with async_session_factory() as db:
+        entry = (
+            await db.execute(
+                select(InboundQueueEntry).where(InboundQueueEntry.task_id == "task-bbbbbbbbbbbb")
+            )
+        ).scalar_one()
+    return entry.content
+
+
+@pytest.mark.parametrize("a_status", ["in_progress", "completed"])
+async def test_next_turn_collisions_in_both_briefings(
+    app, auth_headers, tmp_path, monkeypatch, a_status
+):
+    _collision_repo(tmp_path)
+    async with async_session_factory() as db:
+        loop = await _flow(db, f"nt-{a_status}")
+        await _seed(db, loop.id, a_status)
+
+    _, _, flow_text = await _flow_briefing(f"loop-sib-nt-{a_status}", "task-bbbbbbbbbbbb")
+    # B is in_progress in the flow; the hand-started path moves it to assigned first.
+    hand_text = await _hand_briefing(app, auth_headers, monkeypatch)
+
+    for text in (flow_text, hand_text):
+        if a_status == "in_progress":
+            assert "Conflicts with SIB-A (in_progress): x.py." in text
+            assert "Overlaps SIB-A (merges cleanly): y.py." in text
+            assert "SIB-C" not in text
+            assert text.index("Conflicts with") < text.index("Overlaps")
+        else:
+            assert "SIB-A" not in text, "a sibling handed in is not a running sibling"
