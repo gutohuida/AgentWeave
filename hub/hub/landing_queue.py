@@ -2554,6 +2554,18 @@ async def _record_landed(
         run = await session.get(TaskCheckRun, check_run_id) if check_run_id else None
         ran_on_landed = run is not None and bool(prefixes) and run.merged_sha == prefixes[-1]
     await _refresh_reachability(project_id, root)
+    # Each landed task's work, as the commit that put it on main, brought into the running tasks
+    # that changed the same files (`parallel-tasks-see-what-their-siblings-changed`, FR-7, D6).
+    from . import sibling_awareness
+
+    sibling_awareness.schedule_bring_in_landed(
+        project_id,
+        main_branch,
+        [
+            (landing.task_id, before, prefix)
+            for landing, before, prefix in zip(landings, previous, prefixes, strict=True)
+        ],
+    )
     if ran_on_landed:
         # Main is now exactly the tree this run checked: a run on main's tree (`failures-already-
         # known-are-on-a-list-not-re-argued`, FR-3, FR-4). Not where the batch was narrowed, whose
