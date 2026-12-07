@@ -1066,6 +1066,10 @@ def save_chapters(chapters: List[Dict[str, Any]], reason: str) -> Dict[str, Any]
 DASHBOARD_QUERY_REQUEST_TIMEOUT_SECONDS = 60
 
 
+#: "(migration 0126)", "(`some-change`, D2, migration 0209)": where a table came from.
+_MIGRATION_NOTE = re.compile(r"\s*\((?:[^()]*?,\s*)?migrations? \d{4}[^()]*\)")
+
+
 @_tool()
 def dashboard_query_reference(tables: Optional[List[str]] = None) -> Dict[str, Any]:
     """Everything a dashboard query can read: each table and column, its type and a short meaning,
@@ -1092,6 +1096,10 @@ def dashboard_query_reference(tables: Optional[List[str]] = None) -> Dict[str, A
         reference["tables"] = [
             {
                 **t,
+                # The migration a table came from is history, not meaning: left out here so the
+                # compact answer stays under one tool result as tables are added (the named
+                # answer keeps it).
+                "meaning": _MIGRATION_NOTE.sub("", str(t.get("meaning") or "")),
                 "columns": [
                     c.get("name")
                     for c in t.get("columns") or []
