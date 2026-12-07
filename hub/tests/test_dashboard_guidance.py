@@ -88,8 +88,12 @@ async def test_ac_first_time_right_the_guidance_keeps_values_numeric() -> None:
 
 
 def test_the_send_back_trap_shows_the_per_reason_breakdown_pivoted() -> None:
-    trap = dict(data_notes.TRAPS)["A send-back's run is the reviewer's, not the builder's"]
-    assert "`stacked_bar`" in trap
+    # The per-reason query lives in the note's worked queries, which the trap names (the compact
+    # reference carries every trap and must fit one result).
+    pointer = dict(data_notes.TRAPS)["A send-back's run is the reviewer's, not the builder's"]
+    assert "`stacked_bar`" in pointer and data_notes.SEND_BACKS_BY_REASON_SECTION in pointer
+    trap = dict(data_notes.QUERIES)[data_notes.SEND_BACKS_BY_REASON_SECTION]
+    assert "`stacked_bar`" in trap and trap in data_notes.NOTE_TEXT
     for reason in (
         "defect",
         "regression",
@@ -311,3 +315,23 @@ where coalesce(cost_usd_micros, estimated_usd_micros) is not null
         "gpt-5-mini",
         "gpt-5.1-codex",
     ]
+
+
+def test_the_compact_reference_leaves_out_where_a_table_came_from(monkeypatch) -> None:
+    # `every-turn-carries-a-small-vault-index` (ETCSV-2): the compact answer drops each meaning's
+    # "(migration NNNN)" note so new tables fit the one-result budget; the named answer keeps it.
+    from hub import dashboard_query, mcp_server
+
+    def hub_request(method, path, body=None, params=None, timeout=None):
+        names = (params or {}).get("tables")
+        return dashboard_query.query_reference(names.split(",") if names else None)
+
+    monkeypatch.setattr(mcp_server, "_hub_request", hub_request)
+    compact = {t["name"]: t["meaning"] for t in mcp_server.dashboard_query_reference()["tables"]}
+    assert compact["vault_fetches"] == "How many times agents have read one vault entry."
+    assert compact["context_pushes"] == (
+        "A lesson pushed to or skipped for a briefing, or why it had none."
+    )
+    assert not [m for m in compact.values() if "migration 0" in m]
+    named = mcp_server.dashboard_query_reference(tables=["vault_fetches"])["tables"][0]
+    assert "(migration 0126)" in named["meaning"]

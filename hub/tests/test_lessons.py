@@ -355,7 +355,9 @@ async def test_no_lesson_reaches_a_briefing_a_pre_mortem_or_the_turn_context(
 
     # The builder and reviewer briefings now carry matching lessons on purpose: that is
     # `each-task-s-briefing-carries-the-few-items-that-matter` FR-4 and FR-7, tested in
-    # `test_context_pack.py`. The pre-mortem and the turn context's vault line still carry none.
+    # `test_context_pack.py`. The pre-mortem still carries none. The turn context's vault section
+    # now lists promoted lessons with their ids (`every-turn-carries-a-small-vault-index` FR-1,
+    # retiring the 2026-10-09 rule that it name no entry; tested in `test_vault_turn_index.py`).
     texts: dict[str, str] = {}
     payload = {
         "title": "Split handles empty input",
@@ -364,9 +366,12 @@ async def test_no_lesson_reaches_a_briefing_a_pre_mortem_or_the_turn_context(
     texts["pre-mortem prompt"] = pre_mortem._READING + json.dumps(
         pre_mortem.document_input(payload, {}), indent=2
     )
-    await _fixture(app, auth_headers, add_agent)
-    texts["turn context"] = (await _render())["context"]
-
     for where, text in texts.items():
         assert lesson_id not in text, where
         assert "Zebra rule" not in text, where
+
+    await _fixture(app, auth_headers, add_agent)
+    turn = (await _render())["context"]
+    section = turn[turn.index("### Knowledge vault") :].split(chr(10) * 2)[0]
+    assert f"({lesson_id})" in section and "Zebra rule" in section
+    assert turn.count(lesson_id) == 1

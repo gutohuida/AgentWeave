@@ -2698,6 +2698,14 @@ async def _trigger_agent_directly(
                 run_id=run_id,
             )
 
+    # What this run's vault index showed, staged beside the run so the two commit together
+    # (`every-turn-carries-a-small-vault-index`, FR-9). From the rendering the run was given.
+    from ... import vault_turn_index
+
+    await vault_turn_index.record(
+        session, project_id, run_id, rendered_context.get("vault_index_shows") or []
+    )
+
     delivered = []
     if queue_entry_ids:
         try:
