@@ -300,3 +300,57 @@ async def test_threads_are_ordered_by_their_last_activity(app, auth_headers, bin
     listed = (await _threads(app, auth_headers))["conversations"]
     assert [row["id"] for row in listed] == [first, second]
     assert listed[0]["last_activity_at"] > listed[1]["last_activity_at"]
+
+
+async def _delegate(app, headers, recipient, content, **extra):
+    response = await app.post(
+        "/api/v1/agent-actions/messages",
+        headers=headers,
+        json={"recipient": recipient, "content": content, **extra},
+    )
+    assert response.status_code in (200, 201), response.text
+    return await _conversation_of_entry(recipient, message_id=response.json()["id"])
+
+
+@pytest.mark.usefixtures("turns_held")
+async def test_a_thread_an_agent_opens_from_the_operators_thread_is_theirs(
+    app, auth_headers, bind_runner
+):
+    """AW-304: a delegation sent from a run of the operator's thread opens a thread the operator
+    can follow, and so does one sent from that thread in turn. A peer message sent from a thread
+    that is not the operator's stays out, and the sending thread is not made theirs by it."""
+    await _roster(app, auth_headers, bind_runner, OPERATOR_PROFILE, AUTHOR, REVIEWER, JOB_AGENT)
+    mine = await _operator_writes(app, auth_headers, OPERATOR_PROFILE, "Have a mock made")
+
+    in_mine = await _active_run("run-in-mine", OPERATOR_PROFILE, conversation_id=mine)
+    delegated = await _delegate(
+        app,
+        in_mine,
+        AUTHOR,
+        "Make the mock",
+        start_new_thread=True,
+        type="delegation",
+    )
+    in_delegated = await _active_run("run-in-delegated", AUTHOR, conversation_id=delegated)
+    onward = await _delegate(app, in_delegated, REVIEWER, "Check the mock")
+
+    async with async_session_factory() as db:
+        db.add(
+            Conversation(
+                id="conv-not-mine",
+                project_id="proj-test",
+                agent=JOB_AGENT,
+                lifecycle="open",
+                origin="job",
+                lineage_id="conv-not-mine",
+            )
+        )
+        await db.commit()
+    elsewhere = await _active_run("run-elsewhere", JOB_AGENT, conversation_id="conv-not-mine")
+    not_mine = await _delegate(app, elsewhere, OPERATOR_PROFILE, "Unrelated", start_new_thread=True)
+
+    listed = (await _threads(app, auth_headers))["conversations"]
+    assert {row["id"] for row in listed} == {mine, delegated, onward}
+    assert all(row["operator_thread"] for row in listed)
+    assert not_mine not in {row["id"] for row in listed}
+    assert "conv-not-mine" not in {row["id"] for row in listed}
