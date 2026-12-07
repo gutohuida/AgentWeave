@@ -372,7 +372,7 @@
 .vault-index-intro { max-width: 72ch; font-size: 13px; line-height: 1.55; color: var(--text-2); }
 .vault-index-size { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .vault-index-size-label { font-size: 12.5px; font-weight: 500; color: var(--text-2); }
-.vault-index-size .aw-segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.vault-index-size .aw-segmented { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
 .vault-index-refusal { max-width: 72ch; }
 .vault-index > button { align-self: flex-start; }
 .vault-index-section { display: flex; flex-direction: column; }
