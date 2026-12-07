@@ -639,7 +639,7 @@ async def operator_thread_ids(db: AsyncSession, project_id: str) -> Set[str]:
     everywhere, FR-1, FR-2, design D1).
 
     A conversation is the operator's when the operator wrote in it, or it was cut over at a
-    checkpoint from one that is. Decided by what was written, never by `Conversation.origin`:
+    checkpoint from one that is, or a peer message sent from one that is opened it. Decided by what was written, never by `Conversation.origin`:
     that column defaults to "operator", and the Hub's own task starts carry it.
 
     What counts as the operator writing:
@@ -652,6 +652,9 @@ async def operator_thread_ids(db: AsyncSession, project_id: str) -> Set[str]:
       in it. The composer names no task on a follow-up, so writing into such a run lists it.
     - a Message with sender "operator" (`schemas/messages.OPERATOR_SENDER`), whatever it names.
     - starting the conversation from a checkpoint (`checkpoint_start`): the operator chose to.
+
+    And a thread an agent opened by a peer message sent from one of the operator's threads, or
+    from one of those in turn (AW-304): the operator asked for that work, so they can follow it.
     """
     # Each read below is shaped to a partial index of migration 0196 (FR-13), which SQLite uses
     # only when the query names the index's condition literally: hence the literal `'operator'`.
@@ -698,6 +701,19 @@ async def operator_thread_ids(db: AsyncSession, project_id: str) -> Set[str]:
     successors: Dict[str, List[str]] = {}
     for predecessor, successor in cutovers.all():
         successors.setdefault(predecessor, []).append(successor)
+    # The delegation chain, sender's conversation -> the recipient thread its peer message was
+    # bound to, followed forward only (AW-304): a thread an agent opens from one of the
+    # operator's threads is work the operator set in motion. Only a message sent from a run
+    # binds this, so a task build, review, mender or job run never gets in this way, and the
+    # thread a delegation came from does not become the operator's through its recipient.
+    delegations = await db.execute(
+        select(Conversation.bound_sender_conversation_id, Conversation.id).where(
+            Conversation.project_id == project_id,
+            Conversation.bound_sender_conversation_id.is_not(None),
+        )
+    )
+    for sender_conversation, recipient_conversation in delegations.all():
+        successors.setdefault(sender_conversation, []).append(recipient_conversation)
     threads: Set[str] = set()
     frontier = [cid for cid in written if cid]
     while frontier:
