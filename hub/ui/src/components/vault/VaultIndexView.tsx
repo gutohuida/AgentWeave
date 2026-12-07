@@ -111,7 +111,8 @@ function IndexReady({
   const unpin = async (id: string) => {
     setRowRefusal(null)
     const result = await onUnpin(id)
-    if ('error' in result) setRowRefusal({ id, error: result.error })
+    if ('error' in result) return setRowRefusal({ id, error: result.error })
+    toast({ title: 'Unpinned', description: 'It is ranked by its score again.' })
   }
 
   // Keeping out acts at once: it changes only the index, never the lesson, and letting it back in
@@ -123,7 +124,7 @@ function IndexReady({
     toast({
       title: 'Kept out of the index',
       description: 'It stays promoted, and still reaches task briefings and search.',
-      action: { label: 'Undo', onClick: () => void onLetBackIn(id) },
+      action: { label: 'Undo', onClick: () => void letBackIn(id) },
     })
   }
 

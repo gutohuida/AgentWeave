@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { VaultIndex } from '@/api/vault'
+import { renderTurnSection } from '@/components/vault/vaultIndexModel'
 import { VaultIndexView } from '@/components/vault/VaultIndexView'
 import { useToastStore } from '@/lib/toast'
 
@@ -25,6 +26,8 @@ function view(over: Partial<React.ComponentProps<typeof VaultIndexView>> = {}) {
 }
 
 describe('VaultIndexView', () => {
+  beforeEach(() => useToastStore.setState({ items: [] }))
+
   it('shows the size choices with counts, the groups and the score tooltip', () => {
     view()
     expect(screen.getByText('Small · 3 lessons')).toBeTruthy()
@@ -53,6 +56,7 @@ describe('VaultIndexView', () => {
     const props = view()
     fireEvent.click(screen.getByTestId('vault-index-unpin-src-pin'))
     await waitFor(() => expect(props.onUnpin).toHaveBeenCalledWith('src-pin'))
+    await waitFor(() => expect(useToastStore.getState().items.some((t) => t.title === 'Unpinned' && !t.action)).toBe(true))
     fireEvent.click(screen.getByTestId('vault-index-keep-out-src-a'))
     await waitFor(() => expect(props.onKeepOut).toHaveBeenCalledWith('src-a'))
     const toast = useToastStore.getState().items.find((t) => t.title === 'Kept out of the index')
@@ -83,5 +87,24 @@ describe('VaultIndexView', () => {
     expect(text).toContain('repeats in two builds')
     expect(text).toContain('a failed check backs it')
     expect(text).toContain('approved work in two builds')
+  })
+
+  it('renders the turn section line for line as vault.render_turn_index does', () => {
+    // The same text is asserted in hub/tests/test_vault_turn_index.py.
+    expect(renderTurnSection({ ...INDEX, pinned: [line('src-pin', 'P.')], ranked: [] })).toBe(
+      [
+        '### Knowledge vault',
+        '- When editing x.py: P. (src-pin)',
+        '- Search the vault with vault_search, read an entry with vault_read, browse it with vault_map.',
+      ].join('\n'),
+    )
+  })
+
+  it('shows a refused let-back-in from the Undo', async () => {
+    const props = view({ onLetBackIn: vi.fn(async () => ({ error: 'Not kept out.' })) })
+    fireEvent.click(screen.getByTestId('vault-index-keep-out-src-a'))
+    await waitFor(() => expect(props.onKeepOut).toHaveBeenCalled())
+    useToastStore.getState().items.find((t) => t.title === 'Kept out of the index')?.action?.onClick()
+    await waitFor(() => expect(within(screen.getByTestId('vault-index-row-src-a')).getByRole('alert').textContent).toContain('Not kept out'))
   })
 })

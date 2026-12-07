@@ -17,7 +17,7 @@ export const SCORE_MEANS =
 /** The section as a turn carries it, line for line. */
 export function renderTurnSection(index: VaultIndex): string {
   const lines = [...index.pinned, ...index.ranked].map((l) => `- ${turnLine(l)}`)
-  return ['### Knowledge vault', ...lines, INDEX_TOOL_LINE].join('\n')
+  return ['### Knowledge vault', ...lines, `- ${INDEX_TOOL_LINE}`].join('\n')
 }
 
 export function turnLine(l: VaultIndexLine): string {
