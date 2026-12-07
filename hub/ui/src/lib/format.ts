@@ -103,6 +103,11 @@ export function formatPercent(ratio: number): string {
   return `${pct < 10 ? pct.toFixed(1) : Math.round(pct)}%`
 }
 
+/** A score to one decimal, always shown with it: 1.25 → "1.3", 0 → "0.0". */
+export function formatScore(value: number): string {
+  return value.toFixed(1)
+}
+
 /** 239 → "3m 59s", 4 → "4s", 3725 → "1h 2m". */
 export function formatDuration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds))
