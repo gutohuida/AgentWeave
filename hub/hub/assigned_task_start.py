@@ -138,8 +138,10 @@ async def _waiting(session: AsyncSession, task: Any) -> bool:
     return not (await evaluate_dependencies(session, task)).refuses
 
 
-async def _briefing(session: AsyncSession, task: Any) -> str:
-    from . import sibling_awareness
+async def _briefing(session: AsyncSession, task: Any, pack: Any = None) -> str:
+    """The task's briefing. *pack*, the lessons chosen for this build
+    (`each-task-s-briefing-carries-the-few-items-that-matter`), follows the sibling lines."""
+    from . import context_pack, sibling_awareness
     from .scheduler import _briefing_completion_lines
 
     lines = [
@@ -151,6 +153,7 @@ async def _briefing(session: AsyncSession, task: Any) -> str:
     lines += _briefing_completion_lines(task, is_flow=False)
     # What running siblings share with this task, as in a flow's briefing (D8).
     lines += await sibling_awareness.briefing_lines(session, task)
+    lines += context_pack.lines_for(pack, is_review=False)
     return "\n".join(lines).strip()
 
 
@@ -162,6 +165,7 @@ async def _queue(
     *new_holder* is the operator giving the task to somebody (F1114), who has decided it starts:
     the rule's "once per entry into `assigned`" does not hold them back, and sent-back work and a
     flow that has ended have nothing else that would brief the holder."""
+    from . import context_pack
     from .conversations import (
         inherit_runtime_overrides,
         name_conversation,
@@ -204,19 +208,36 @@ async def _queue(
             session.add(conversation)
             await inherit_runtime_overrides(session, conversation)
         await session.flush()
+        # The lessons for this build, chosen before the entry and recorded against it in its
+        # transaction (`each-task-s-briefing-carries-the-few-items-that-matter`, D2). Sent back,
+        # the section follows the revision lines in the reused conversation.
+        pack = await context_pack.for_build(session, task.project_id, task)
+        revision = await _briefing_revision_lines(session, task)
+        if revision:
+            content = "\n".join(
+                [
+                    await _briefing(session, task),
+                    "",
+                    *revision,
+                    *context_pack.lines_for(pack, is_review=False),
+                ]
+            ).strip()
+        else:
+            content = await _briefing(session, task, pack)
         entry = new_entry(
             project_id=task.project_id,
             agent=task.assignee,
             origin_type="agent" if origin_agent else "operator",
             origin_agent=origin_agent,
-            content="\n".join(
-                [await _briefing(session, task), "", *await _briefing_revision_lines(session, task)]
-            ).strip(),
+            content=content,
             hop_depth=hop_depth,
             conversation_id=conversation.id,
             task_id=task.id,
         )
         session.add(entry)
+        await context_pack.record(
+            session, task.project_id, entry.id, task.id, context_pack.BUILD, pack
+        )
         await session.commit()
         payload = {
             "entry_id": entry.id,

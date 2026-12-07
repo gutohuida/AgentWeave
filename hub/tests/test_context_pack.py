@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import pytest
 from sqlalchemy import select
@@ -556,3 +556,602 @@ async def test_a_log_failure_leaves_the_callers_transaction_whole(
     async with async_session_factory() as db:
         assert await db.scalar(select(TaskTransition.id).where(TaskTransition.id == "ttr-logfail"))
     assert [r.entry_id for r in await _rows()] == ["ent-logfail-1"]
+
+
+# ---------------------------------------------------------------------------
+# Task `briefings-carry-the-pack`: the composers, through real firings
+# ---------------------------------------------------------------------------
+
+BUILDER, CRITIC = "builder", "critic"
+CLOSING = "Where a lesson shaped your work, name its id in your task notes or evidence."
+
+
+async def _flow_task(
+    suffix: str,
+    root: Path,
+    *,
+    files: List[str] = (),
+    capabilities: Optional[List[str]] = None,
+    status: str = "pending",
+) -> Tuple[str, str]:
+    """A flow over an approved change document with one task, as materialising leaves it: the
+    task's declared files are its spec task's `files`, and the document's payload is a real file
+    in the project's workspace. `(job id, task id)`."""
+    from hub.db.models import AIJob, Loop
+
+    payload: dict = {"tasks": [{"key": "only", "title": suffix, "files": list(files)}]}
+    if capabilities is not None:
+        payload["capabilities"] = {"changes": list(capabilities)}
+    path = f"spec/changes/flow-{suffix}/spec.json"
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(json.dumps(payload), encoding="utf-8")
+    async with async_session_factory() as db:
+        db.add(
+            AIJob(
+                id=f"job-cp-{suffix}",
+                project_id=PROJECT,
+                name=f"Flow {suffix}",
+                agent=BUILDER,
+                message="work the queue",
+                cron="*/5 * * * *",
+                session_mode="new",
+                enabled=True,
+            )
+        )
+        db.add(
+            SpecDocument(
+                id=f"doc-cp-{suffix}",
+                project_id=PROJECT,
+                path=path,
+                title=suffix,
+                phase="approved",
+                kind="change-spec",
+            )
+        )
+        await db.commit()
+        db.add(
+            Loop(
+                id=f"loop-cp-{suffix}",
+                project_id=PROJECT,
+                job_id=f"job-cp-{suffix}",
+                purpose=suffix,
+                spec_document_id=f"doc-cp-{suffix}",
+            )
+        )
+        await db.commit()
+        db.add(
+            Task(
+                id=f"task-cp-{suffix}",
+                readable_id=f"CP-{suffix}",
+                project_id=PROJECT,
+                title=f"Work {suffix}",
+                description="Do the work.",
+                status=status,
+                loop_id=f"loop-cp-{suffix}",
+                spec_document_id=f"doc-cp-{suffix}",
+                spec_task_key="only",
+                declared_files=list(files),
+            )
+        )
+        await db.commit()
+    return f"job-cp-{suffix}", f"task-cp-{suffix}"
+
+
+async def _fire(job_id: str) -> None:
+    """One real firing of the flow's job, its turn run by a fake CLI that ends at once."""
+    from unittest.mock import patch
+
+    from hub.db.models import AIJob
+    from hub.scheduler import JobScheduler
+
+    from .test_agent_trigger import _await_background_run, _fake_pty
+
+    spawn = _fake_pty(['{"type":"result","subtype":"success","is_error":false}\n'])
+    with patch("hub.api.v1.agent_trigger.PtySession.spawn", spawn):  # noqa: SIM117
+        with patch("hub.runner_adapters.base.shutil.which", return_value="/usr/bin/claude"):
+            async with async_session_factory() as db:
+                job = await db.get(AIJob, job_id)
+                await JobScheduler()._fire_job_internal(job, trigger="scheduled", session=db)
+            await _await_background_run()
+
+
+async def _entries(task_id: str, *, review: bool = False):
+    """The queue entries for *task_id*'s build (or review) runs, oldest first."""
+    from hub.db.models import InboundQueueEntry
+
+    column = InboundQueueEntry.review_task_id if review else InboundQueueEntry.task_id
+    async with async_session_factory() as db:
+        return list(
+            (
+                await db.execute(
+                    select(InboundQueueEntry)
+                    .where(column == task_id)
+                    .order_by(InboundQueueEntry.sequence)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+def _section(content: str, heading: str = context_pack.SECTION_HEADING) -> str:
+    """The section under *heading* in a briefing, up to and including its closing line."""
+    if heading not in content:
+        return ""
+    rest = content.split(heading, 1)[1]
+    end = "verdict notes." if heading == context_pack.REVIEW_HEADING else CLOSING
+    return heading + rest.split(end, 1)[0] + end
+
+
+@pytest.fixture
+async def builders(app, auth_headers, bind_runner):
+    from .test_review_turn import _roster
+
+    await _roster(app, auth_headers, bind_runner, BUILDER, CRITIC)
+
+
+@pytest.mark.usefixtures("builders")
+async def test_flow_build_briefing_lists_a_path_matched_lesson(app, tmp_path) -> None:
+    lesson = _lesson(tmp_path, paths=["hub/hub/alpha/**"])
+    job, task = await _flow_task("path", tmp_path, files=[BETA])
+
+    await _fire(job)
+
+    [entry] = await _entries(task)
+    section = _section(entry.content)
+    assert lesson in section
+    assert f"the declared file {BETA}" in section
+    [row] = [r for r in await _rows(entry.id) if r.outcome == "pushed"]
+    assert (row.lesson_id, row.role, row.rank, row.matched) == (lesson, "build", 1, ["path"])
+
+
+async def _status(task_id: str) -> str:
+    async with async_session_factory() as db:
+        return (await db.get(Task, task_id)).status
+
+
+async def _sent_back(task_id: str, reason_class: str, n: int = 1) -> None:
+    """The task back with its builder, as a reviewer's verdict leaves it."""
+    await _send_back(task_id, reason_class, n)
+    async with async_session_factory() as db:
+        task = await db.get(Task, task_id)
+        task.status = "revision_needed"
+        task.assignee = BUILDER
+        await db.commit()
+
+
+@pytest.mark.usefixtures("builders")
+async def test_flow_build_briefing_lists_a_capability_matched_lesson(app, tmp_path) -> None:
+    lesson = _lesson(tmp_path, capability=KNOWLEDGE_VAULT)
+    job, task = await _flow_task("cap", tmp_path, capabilities=[KNOWLEDGE_VAULT])
+
+    await _fire(job)
+
+    [entry] = await _entries(task)
+    section = _section(entry.content)
+    assert lesson in section
+    assert f"the capability {KNOWLEDGE_VAULT}" in section
+
+
+@pytest.mark.usefixtures("builders")
+async def test_flow_reason_class_matches_only_on_the_rebuild(app, tmp_path) -> None:
+    lesson = _lesson(tmp_path, reason_classes=["broken-check"])
+    job, task = await _flow_task("rc", tmp_path, files=[BETA])
+
+    await _fire(job)
+    [first] = await _entries(task)
+    assert context_pack.SECTION_HEADING not in first.content
+
+    await _sent_back(task, "broken-check")
+    await _fire(job)
+
+    first, rebuild = await _entries(task)
+    section = _section(rebuild.content)
+    assert lesson in section
+    assert "the send-back's reason class 'broken-check'" in section
+    assert "Shown again" not in section, "the first build was not shown it"
+
+
+@pytest.mark.usefixtures("builders")
+async def test_flow_unrelated_lesson_not_shown(app, tmp_path) -> None:
+    _lesson(
+        tmp_path,
+        state="promoted",
+        paths=["docs/**"],
+        capability="spec/capabilities/other/spec.json",
+        reason_classes=["flaky"],
+    )
+    job, task = await _flow_task("unrelated", tmp_path, files=[BETA])
+
+    await _fire(job)
+
+    [entry] = await _entries(task)
+    assert context_pack.SECTION_HEADING not in entry.content
+    assert [(r.outcome, r.reason) for r in await _rows(entry.id)] == [("none", "nothing_matched")]
+
+
+@pytest.mark.usefixtures("builders")
+async def test_flow_section_content(app, tmp_path) -> None:
+    promoted = _lesson(
+        tmp_path, state="promoted", paths=[BETA], rule="Promoted rule.", reason="Promoted why."
+    )
+    candidate = _lesson(tmp_path, paths=[BETA], rule="Candidate rule.", reason="Candidate why.")
+    job, task = await _flow_task("content", tmp_path, files=[BETA])
+
+    await _fire(job)
+
+    [entry] = await _entries(task)
+    section = _section(entry.content)
+    assert section.startswith("## Shown because")
+    assert _ids_in(section, [promoted, candidate]) == [promoted, candidate]
+    for text in ("Promoted rule.", "Promoted why.", "Candidate rule.", "Candidate why."):
+        assert text in section
+    assert f"**{candidate}** (candidate)" in section
+    assert f"**{promoted}** (candidate)" not in section and f"**{promoted}**:" in section
+    assert section.count(f"the declared file {BETA}") == 2
+    assert section.endswith(CLOSING)
+
+
+@pytest.mark.usefixtures("builders")
+async def test_flow_shown_again_after_send_back(app, tmp_path) -> None:
+    lesson = _lesson(tmp_path, paths=[BETA])
+    job, task = await _flow_task("again", tmp_path, files=[BETA])
+
+    await _fire(job)
+    await _sent_back(task, "defect")
+    await _fire(job)
+
+    first, rebuild = await _entries(task)
+    assert "Shown again" not in _section(first.content)
+    section = _section(rebuild.content)
+    assert lesson in section
+    assert "Shown again after the send-back (defect)" in section
+    [row] = [r for r in await _rows(rebuild.id) if r.outcome == "pushed"]
+    assert row.lesson_id == lesson and row.shown_again is True
+
+
+@pytest.mark.usefixtures("builders")
+async def test_flow_sibling_section_alongside_three_lessons(app, tmp_path) -> None:
+    from hub import sibling_awareness
+    from hub.db.models import TaskCollision
+
+    lessons_ = [
+        _lesson(tmp_path, paths=[BETA], last_validated=f"2026-0{n + 1}-01") for n in range(4)
+    ]
+    job, task = await _flow_task("sibling", tmp_path, files=[BETA])
+    async with async_session_factory() as db:
+        db.add(
+            sibling_awareness.new_row(
+                project_id=PROJECT,
+                kind="brought_in",
+                task_id=task,
+                other_task_id="task-cp-other",
+                paths=[BETA],
+                detail="CP-other landed and changed hub/hub/alpha/beta.py.",
+            )
+        )
+        await db.commit()
+    # What the sibling section renders, read in a transaction that is then thrown away so the
+    # note is still undelivered when the flow fires.
+    async with async_session_factory() as db:
+        expected = "\n".join(await sibling_awareness.briefing_lines(db, await db.get(Task, task)))
+        await db.rollback()
+    assert "CP-other landed" in expected
+
+    await _fire(job)
+
+    [entry] = await _entries(task)
+    assert expected in entry.content, "the sibling section, byte for byte"
+    section = _section(entry.content)
+    assert "CP-other landed" not in section, "sibling notes stay outside the lessons section"
+    assert entry.content.index(expected) < entry.content.index(context_pack.SECTION_HEADING)
+    assert len(_ids_in(section, lessons_)) == 3
+    async with async_session_factory() as db:
+        delivered = await db.scalar(
+            select(TaskCollision.id).where(
+                TaskCollision.task_id == task, TaskCollision.kind == "note_delivered"
+            )
+        )
+    assert delivered is not None
+
+
+@pytest.mark.usefixtures("builders")
+async def test_flow_push_and_skip_rows(app, tmp_path) -> None:
+    eligible = [
+        _lesson(tmp_path, paths=[BETA], last_validated=f"2026-0{n + 1}-01") for n in range(4)
+    ]
+    unchallenged = _lesson(tmp_path, verdict=None, paths=[BETA])
+    job, task = await _flow_task("rows", tmp_path, files=[BETA])
+
+    await _fire(job)
+
+    [entry] = await _entries(task)
+    rows = await _rows(entry.id)
+    pushed = [r for r in rows if r.outcome == "pushed"]
+    assert [(r.rank, r.matched) for r in pushed] == [(1, ["path"]), (2, ["path"]), (3, ["path"])]
+    assert {r.lesson_id: r.reason for r in rows if r.outcome == "skipped"} == {
+        eligible[0]: "over_cap",
+        unchallenged: "unchallenged",
+    }
+    assert all(r.task_id == task and r.role == "build" for r in rows)
+
+
+@pytest.mark.usefixtures("builders")
+async def test_flow_selection_failure_fails_open(app, tmp_path, monkeypatch) -> None:
+    _lesson(tmp_path, paths=[BETA])
+    job, task = await _flow_task("broken", tmp_path, files=[BETA])
+
+    def broken(*_args, **_kwargs):
+        raise OSError("the vault is unreadable")
+
+    monkeypatch.setattr(vault, "list_lessons", broken)
+    await _fire(job)
+
+    [entry] = await _entries(task)
+    assert context_pack.SECTION_HEADING not in entry.content
+    assert "## Current task" in entry.content, "the briefing still goes out"
+    assert entry.delivered_in_run_id is not None, "and its run started"
+    [row] = await _rows(entry.id)
+    assert row.outcome == "failed" and row.reason.startswith("selection_failed")
+
+
+async def _repo(tmp_path: Path, bind_project_workspace) -> Tuple[Path, str]:
+    """A git repository bound as the project's workspace, with the builder's work committed on a
+    branch that is not main: what a review is given. `(root, commit)`."""
+    from .test_agent_trigger import _init_repo
+    from .test_review_turn import _author_commit
+
+    repo = _init_repo(tmp_path / "repo")
+    sha = _author_commit(repo, filename="beta.py", body="x = 1\n")
+    await bind_project_workspace(repo)
+    return repo, sha
+
+
+async def _completed_by_builder(task_id: str, commit: str) -> None:
+    """The builder hands the work in, through the state machine, with evidence naming its commit,
+    so the flow staffs a reviewer."""
+    from datetime import datetime, timezone
+
+    from hub.db.models import EvidenceFootprint, RequirementEvidence, SpecRequirement
+    from hub.task_transition_service import apply_transition
+    from hub.task_transitions import run_actor
+
+    async with async_session_factory() as db:
+        task = await db.get(Task, task_id)
+        db.add(
+            SpecRequirement(
+                id=f"req-{task_id}",
+                project_id=PROJECT,
+                document_id=task.spec_document_id,
+                identifier="FR-1",
+                key="fr-1",
+                digest="d" * 64,
+            )
+        )
+        db.add(
+            RequirementEvidence(
+                id=f"ev-{task_id}",
+                project_id=PROJECT,
+                requirement_id=f"req-{task_id}",
+                task_id=task_id,
+                digest="d" * 64,
+                kind="commit",
+                actor_kind="agent",
+                actor=BUILDER,
+                summary="done",
+                produced_at=datetime.now(timezone.utc),
+            )
+        )
+        db.add(
+            EvidenceFootprint(
+                id=f"fp-{task_id}",
+                project_id=PROJECT,
+                evidence_id=f"ev-{task_id}",
+                kind="git",
+                commit_sha=commit,
+                branch="agentweave/builder",
+                observed_at=datetime.now(timezone.utc),
+            )
+        )
+        await db.commit()
+        task = await db.get(Task, task_id)
+        actor = run_actor(run_id=f"run-{task_id}-built", agent=BUILDER)
+        if task.status != "in_progress":
+            await apply_transition(db, task, "in_progress", actor)
+        await apply_transition(db, task, "completed", actor)
+        await db.commit()
+
+
+@pytest.mark.usefixtures("builders")
+async def test_flow_reviewer_shown_the_builders_lessons(
+    app, tmp_path, bind_project_workspace
+) -> None:
+    root, sha = await _repo(tmp_path, bind_project_workspace)
+    l1 = _lesson(root, state="promoted", paths=[BETA], rule="Rule one.")
+    l2 = _lesson(root, paths=[BETA], rule="Rule two.")
+    job, task = await _flow_task("review", root, files=[BETA])
+    await _fire(job)
+    # Eligible and matching, but written after the build was briefed: the builder never saw it.
+    l3 = _lesson(root, state="promoted", paths=[BETA], rule="Rule three.")
+    await _completed_by_builder(task, sha)
+
+    await _fire(job)
+
+    [review] = await _entries(task, review=True)
+    assert review.agent == CRITIC
+    section = _section(review.content, context_pack.REVIEW_HEADING)
+    assert section.startswith(context_pack.REVIEW_HEADING)
+    assert _ids_in(section, [l1, l2, l3]) == [l1, l2]
+    assert "Rule three." not in review.content
+    assert section.endswith("Where a lesson was not followed, name its id in your verdict notes.")
+    assert context_pack.SECTION_HEADING not in review.content
+    rows = await _rows(review.id)
+    assert [(r.outcome, r.role, r.lesson_id) for r in rows] == [
+        ("pushed", "review", l1),
+        ("pushed", "review", l2),
+    ]
+
+
+@pytest.mark.usefixtures("builders")
+async def test_flow_reviewer_none_when_builder_none(app, tmp_path, bind_project_workspace) -> None:
+    root, sha = await _repo(tmp_path, bind_project_workspace)
+    job, task = await _flow_task("review-none", root, files=[BETA])
+    await _fire(job)
+    await _completed_by_builder(task, sha)
+
+    await _fire(job)
+
+    [review] = await _entries(task, review=True)
+    assert context_pack.REVIEW_HEADING not in review.content
+    assert [(r.outcome, r.role, r.reason) for r in await _rows(review.id)] == [
+        ("none", "review", "nothing_matched")
+    ]
+
+
+async def _no_turn(project_id, agent):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(waiting_reason=None)
+
+
+async def test_hand_assigned_send_back_gets_the_section(app, tmp_path, monkeypatch) -> None:
+    from hub import assigned_task_start, turn_scheduler
+    from hub.db.models import Agent, InboundQueueEntry
+
+    monkeypatch.setattr(turn_scheduler, "schedule_accepted", _no_turn)
+    lesson = _lesson(tmp_path, reason_classes=["defect"])
+    async with async_session_factory() as db:
+        db.add(Agent(id="ag-cp-builder", project_id=PROJECT, name=BUILDER))
+        db.add(
+            Task(
+                id="task-cp-hand",
+                readable_id="CP-hand",
+                project_id=PROJECT,
+                title="Hand-assigned work",
+                description="Do the work.",
+                status="revision_needed",
+                assignee=BUILDER,
+            )
+        )
+        await db.commit()
+    await _send_back("task-cp-hand", "defect")
+
+    await assigned_task_start.start_for_new_holder("task-cp-hand")
+
+    async with async_session_factory() as db:
+        [entry] = (
+            (
+                await db.execute(
+                    select(InboundQueueEntry).where(InboundQueueEntry.task_id == "task-cp-hand")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    section = _section(entry.content)
+    assert lesson in section
+    assert "the send-back's reason class 'defect'" in section
+    assert entry.content.index("Why it came back") < entry.content.index("## Shown because")
+    [row] = [r for r in await _rows(entry.id) if r.outcome == "pushed"]
+    assert (row.lesson_id, row.role, row.matched) == (lesson, "build", ["reason_class"])
+
+
+async def test_hand_created_first_build_says_why_it_is_empty(
+    app, auth_headers, tmp_path, monkeypatch
+) -> None:
+    from hub import assigned_task_start, turn_scheduler
+    from hub.db.models import Agent, InboundQueueEntry
+
+    monkeypatch.setattr(turn_scheduler, "schedule_accepted", _no_turn)
+    _lesson(tmp_path, state="promoted", paths=[BETA])
+    async with async_session_factory() as db:
+        db.add(Agent(id="ag-cp-builder", project_id=PROJECT, name=BUILDER))
+        db.add(
+            Task(
+                id="task-cp-bare",
+                readable_id="CP-bare",
+                project_id=PROJECT,
+                title="Bare work",
+                status="pending",
+                assignee=BUILDER,
+            )
+        )
+        await db.commit()
+
+    moved = await app.patch(
+        f"/api/v1/projects/{PROJECT}/tasks/task-cp-bare",
+        json={"status": "assigned"},
+        headers=auth_headers,
+    )
+    assert moved.status_code == 200, moved.text
+    await assigned_task_start.settled()
+
+    async with async_session_factory() as db:
+        entry_id = await db.scalar(
+            select(InboundQueueEntry.id).where(InboundQueueEntry.task_id == "task-cp-bare")
+        )
+    assert entry_id is not None
+    assert [(r.outcome, r.reason, r.lesson_id) for r in await _rows(entry_id)] == [
+        ("none", "no_trigger_signals", None)
+    ]
+
+
+async def test_non_flow_reviewer_shown_the_builders_lessons(
+    app, auth_headers, bind_runner, bind_project_workspace, tmp_path, monkeypatch
+) -> None:
+    from unittest.mock import patch
+
+    from hub import worktrees
+
+    from .test_agent_trigger import _await_background_run, _fake_pty, _init_repo
+    from .test_review_turn import (
+        _REAL_ENSURE_REVIEW_CHECKOUT,
+        _author_commit,
+        _reviewable_task,
+        _roster,
+        _trigger_review,
+    )
+
+    repo = _init_repo(tmp_path / "repo")
+    sha = _author_commit(repo, filename="ledger.py", body="x = 1\n")
+    await bind_project_workspace(repo)
+    monkeypatch.setattr(worktrees, "ensure_review_checkout", _REAL_ENSURE_REVIEW_CHECKOUT)
+    await _roster(app, auth_headers, bind_runner, CRITIC)
+    await _reviewable_task(commit=sha)
+    l1 = _lesson(repo, paths=["ledger.py"], rule="Rule one.")
+    # The hand-assigned build was shown L1, as its briefing recorded it.
+    async with async_session_factory() as db:
+        task = await db.get(Task, "task-1")
+        task.declared_files = ["ledger.py"]
+        await db.commit()
+        pack = await context_pack.build_pack(db, PROJECT, repo, _private(repo), task)
+        await context_pack.record(db, PROJECT, "ent-hand-build", task.id, "build", pack)
+        await db.commit()
+    assert [i.lesson_id for i in pack.lessons] == [l1]
+
+    fake_spawn = _fake_pty(['{"type":"result","subtype":"success","is_error":false}\n'])
+    with patch("hub.api.v1.agent_trigger.PtySession.spawn", fake_spawn):  # noqa: SIM117
+        with patch("hub.runner_adapters.base.shutil.which", return_value="/usr/bin/claude"):
+            triggered = await _trigger_review(app, auth_headers)
+            await _await_background_run()
+    assert triggered.status_code < 300, triggered.text
+
+    cwd = Path(fake_spawn.call_args.kwargs["cwd"])
+    context = (cwd / ".agentweave" / "context" / f"{CRITIC}.md").read_text(encoding="utf-8")
+    assert context_pack.REVIEW_HEADING in context
+    assert l1 in context and "Rule one." in context
+    async with async_session_factory() as db:
+        rows = list(
+            (
+                await db.execute(
+                    select(ContextPush).where(
+                        ContextPush.task_id == "task-1", ContextPush.role == "review"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    [row] = rows
+    assert (row.entry_id, row.lesson_id, row.outcome) == (None, l1, "pushed")
+    assert row.run_id is not None and row.run_id.startswith("run-")
