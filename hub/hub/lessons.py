@@ -90,6 +90,7 @@ def write_candidate(
         "cites": list(cites),
         "origin": dict(origin),
         "repeats": [],
+        "helped": [],
         "challenge": None,
         "closed": None,
         "last_validated": _today(),
@@ -133,15 +134,26 @@ def builds(block: Dict[str, Any]) -> List[str]:
     return seen
 
 
+def helped_builds(block: Dict[str, Any]) -> List[str]:
+    """The distinct builds in which a build run named the lesson in work later approved, first
+    first (`each-task-s-briefing-carries-the-few-items-that-matter`, D9)."""
+    seen: List[str] = []
+    for helped in block.get("helped") or []:
+        if helped.get("build") and helped["build"] not in seen:
+            seen.append(helped["build"])
+    return seen
+
+
 def promotion_due(block: Dict[str, Any], *, check_backed: bool) -> bool:
     """Whether a lesson is to be promoted now: a candidate the challenger let stand that has
-    repeated in two distinct builds, or is backed by a failed check later approved (FR-7)."""
+    repeated in two distinct builds, or is backed by a failed check later approved (FR-7), or was
+    named by build runs of approved work in two distinct builds (D9)."""
     if block["state"] != CANDIDATE:
         return False
     challenge = block.get("challenge") or {}
     if challenge.get("verdict") != "stand":
         return False
-    return len(builds(block)) >= 2 or check_backed
+    return len(builds(block)) >= 2 or check_backed or len(helped_builds(block)) >= 2
 
 
 async def check_backed(db: AsyncSession, project_id: str, block: Dict[str, Any]) -> bool:

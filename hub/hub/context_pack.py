@@ -31,8 +31,15 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import project_workspace, spec_documents, vault
-from .db.models import ContextPush, SpecDocument, Task, TaskTransition
+from . import lessons, project_workspace, spec_documents, vault
+from .db.models import (
+    ContextPush,
+    ContextPushUse,
+    InboundQueueEntry,
+    SpecDocument,
+    Task,
+    TaskTransition,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -626,3 +633,164 @@ async def record(
             await db.flush()
     except Exception:  # noqa: BLE001 -- the log is an aid; the briefing still goes out
         logger.warning("context pack log failed for %s", task_id, exc_info=True)
+
+
+# --- named (FR-9, D3) -----------------------------------------------------------------------------
+
+#: Where a run named a lesson it was pushed.
+TASK_NOTES, EVIDENCE, CHECKPOINT_NOTES, VERDICT = (
+    "task_notes",
+    "evidence",
+    "checkpoint_notes",
+    "verdict",
+)
+NAMED = "named"
+
+
+def _named_in(lesson_id: str, text: str) -> bool:
+    """Whether *lesson_id* appears in *text* as a whole id, not inside a longer one."""
+    return re.search(rf"(?<![\w-]){re.escape(lesson_id)}(?![\w-])", text) is not None
+
+
+async def _pushed_to_run(db: AsyncSession, project_id: str, run_id: str) -> List[ContextPush]:
+    """The pushed rows of every briefing delivered to *run_id*: those of the queue entries it
+    received (D2), and those recorded against the run itself where no entry exists (D8)."""
+    delivered = select(InboundQueueEntry.id).where(
+        InboundQueueEntry.project_id == project_id,
+        InboundQueueEntry.delivered_in_run_id == run_id,
+    )
+    rows = await db.execute(
+        select(ContextPush)
+        .where(
+            ContextPush.project_id == project_id,
+            ContextPush.outcome == PUSHED,
+            ContextPush.lesson_id.is_not(None),
+            (ContextPush.entry_id.in_(delivered))
+            | (ContextPush.entry_id.is_(None) & (ContextPush.run_id == run_id)),
+        )
+        .order_by(ContextPush.sequence)
+    )
+    return list(rows.scalars().all())
+
+
+async def note_named(
+    db: AsyncSession, project_id: str, run_id: Optional[str], where: str, text: Optional[str]
+) -> None:
+    """Stage a `named` row in *db*'s transaction for each lesson pushed to *run_id* whose id
+    appears in *text*, which the run wrote at *where* (D3): one row per push per run per place,
+    so naming it again there adds nothing. An id the run was not pushed adds no row. Never
+    raises: written under a savepoint, so the write it rides on goes through whatever happens."""
+    if not run_id or not text:
+        return
+    try:
+        async with db.begin_nested():
+            pushes = [
+                p
+                for p in await _pushed_to_run(db, project_id, run_id)
+                if _named_in(p.lesson_id or "", text)
+            ]
+            if not pushes:
+                return
+            seen = set(
+                (
+                    await db.execute(
+                        select(ContextPushUse.push_id).where(
+                            ContextPushUse.project_id == project_id,
+                            ContextPushUse.run_id == run_id,
+                            ContextPushUse.where == where,
+                            ContextPushUse.push_id.in_([p.id for p in pushes]),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            db.add_all(
+                ContextPushUse(
+                    id=f"cpuse-{uuid.uuid4().hex[:12]}",
+                    project_id=project_id,
+                    push_id=push.id,
+                    run_id=run_id,
+                    kind=NAMED,
+                    where=where,
+                )
+                for push in pushes
+                if push.id not in seen
+            )
+            await db.flush()
+    except Exception:  # noqa: BLE001 -- counting is an aid; the agent's write still goes through
+        logger.warning("context pack named log failed for run %s", run_id, exc_info=True)
+
+
+# --- credit on approval (D9) ----------------------------------------------------------------------
+
+#: The places a build run's naming counts toward promotion; a reviewer's `verdict` never does.
+CREDITED = (TASK_NOTES, EVIDENCE, CHECKPOINT_NOTES)
+
+
+async def _named_by_builds(db: AsyncSession, project_id: str, task_id: str) -> Dict[str, str]:
+    """The lessons a build run of *task_id* was pushed and named in its task notes, evidence or
+    checkpoint notes, each with the first run that named it."""
+    rows = await db.execute(
+        select(ContextPush.lesson_id, ContextPushUse.run_id)
+        .join(ContextPushUse, ContextPushUse.push_id == ContextPush.id)
+        .where(
+            ContextPush.project_id == project_id,
+            ContextPush.task_id == task_id,
+            ContextPush.role == BUILD,
+            ContextPush.outcome == PUSHED,
+            ContextPush.lesson_id.is_not(None),
+            ContextPushUse.project_id == project_id,
+            ContextPushUse.kind == NAMED,
+            ContextPushUse.where.in_(CREDITED),
+        )
+        .order_by(ContextPushUse.sequence)
+    )
+    named: Dict[str, str] = {}
+    for lesson_id, run_id in rows.all():
+        named.setdefault(lesson_id, run_id)
+    return named
+
+
+async def credit_on_approval(
+    db: AsyncSession, project_id: str, project_root: Path, private_root: Path, task: Task
+) -> List[str]:
+    """Credit each lesson a build run of *task*, just approved, was pushed and named: one `helped`
+    entry `{build, task, run, at}` per lesson per task, `build` being the task's build or
+    `task:<id>` for a task in none, then evaluate its promotion (D9). A task sent back and approved
+    again is credited once. Answers the lessons credited this time."""
+    named = await _named_by_builds(db, project_id, task.id)
+    build = task.build_id or f"task:{task.id}"
+    credited: List[str] = []
+    for lesson_id, run_id in named.items():
+        entry = {"build": build, "task": task.id, "run": run_id, "at": lessons._now()}
+
+        def add(current: Dict[str, Any], entry: Dict[str, Any] = entry) -> Dict[str, Any]:
+            helped = list(current.get("helped") or [])
+            if any(h.get("task") == entry["task"] for h in helped):
+                return current
+            return {**current, "helped": [*helped, entry]}
+
+        try:
+            await asyncio.to_thread(vault.update_lesson, project_root, private_root, lesson_id, add)
+        except vault.VaultError:
+            logger.warning("lesson %s named by %s is gone; not credited", lesson_id, task.id)
+            continue
+        await lessons.evaluate_promotion(db, project_id, project_root, private_root, lesson_id)
+        credited.append(lesson_id)
+    return credited
+
+
+async def credit_after_approval(db: AsyncSession, task: Task) -> None:
+    """The approval path's hook for `credit_on_approval`: nothing to do when no build run of the
+    task named a lesson, and never raises, so a failure here neither refuses nor rolls back the
+    approval it rides on (D9)."""
+    try:
+        # Under a savepoint, so a database error here leaves the approval's transaction usable.
+        async with db.begin_nested():
+            if not await _named_by_builds(db, task.project_id, task.id):
+                return
+            root, private = await _roots(db, task.project_id)
+            await credit_on_approval(db, task.project_id, root, private, task)
+    except Exception:  # noqa: BLE001 -- crediting is an aid; the approval stands
+        logger.warning("crediting named lessons failed for %s", task.id, exc_info=True)
