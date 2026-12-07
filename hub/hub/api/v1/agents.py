@@ -2839,6 +2839,15 @@ async def _render_hub_agent_context(
             lines.extend(f"- {line}" for line in findings_lines(reviewed_task))
             if reviewed_task is not None:
                 lines.extend(f"- {line}" for line in await test_duty_lines(db, reviewed_task))
+            # Work reviewed outside a flow: the lessons its builder was shown, here, because no
+            # loop briefing carries them (`each-task-s-briefing-carries-the-few-items-that-matter`,
+            # D8). The trigger records them against the run.
+            from ... import context_pack
+
+            outside_flow = await context_pack.outside_flow_review(db, reviewed_task)
+            review_pack_lines = context_pack.lines_for(outside_flow, is_review=True)
+            if review_pack_lines:
+                lines.extend(["", *review_pack_lines])
             # Design D8. Copilot's own built-in review agents, consulted only on a Copilot runner
             # (the setting has no effect for any other CLI) and only when the operator turned at
             # least one on. The renderer filters the stored value to the closed vocabulary and

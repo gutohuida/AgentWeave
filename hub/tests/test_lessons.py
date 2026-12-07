@@ -343,7 +343,6 @@ async def test_no_lesson_reaches_a_briefing_a_pre_mortem_or_the_turn_context(
 ) -> None:
     from hub import pre_mortem
 
-    from .test_briefing_names_its_contract import _brief, _loop, _task
     from .test_copilot_context_split import _fixture, _render
 
     settings = await app.get(f"/api/v1/projects/{PROJECT}/vault/settings", headers=auth_headers)
@@ -354,13 +353,10 @@ async def test_no_lesson_reaches_a_briefing_a_pre_mortem_or_the_turn_context(
         lesson_id
     ]
 
-    async with async_session_factory() as db:
-        _job, loop = await _loop(db, suffix="lessons")
-        task = await _task(db, loop, "lessons", title="Fix calc/split.py for the empty input")
-    texts = {
-        "builder briefing": await _brief(loop, task, is_review=False),
-        "reviewer briefing": await _brief(loop, task, is_review=True),
-    }
+    # The builder and reviewer briefings now carry matching lessons on purpose: that is
+    # `each-task-s-briefing-carries-the-few-items-that-matter` FR-4 and FR-7, tested in
+    # `test_context_pack.py`. The pre-mortem and the turn context's vault line still carry none.
+    texts: dict[str, str] = {}
     payload = {
         "title": "Split handles empty input",
         "tasks": [{"key": "fix-split", "title": "Fix split", "files": ["calc/split.py"]}],

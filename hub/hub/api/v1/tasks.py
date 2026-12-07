@@ -2111,6 +2111,10 @@ async def get_task(
     return responses[0]
 
 
+#: The moves whose notes are a reviewer's verdict.
+_VERDICT_STATUSES = frozenset({"revision_needed", "approved", "rejected"})
+
+
 def _verdict_text(notes) -> Optional[str]:
     """A task's notes as one line of text, for the evidence decision its verdict records.
 
@@ -2662,6 +2666,17 @@ async def update_task_for_actor(
         task.title = body.title
     if body.notes is not None:
         task.notes = body.notes
+        # FR-9, D3: a lesson pushed to this run and named in the notes it set counts as named; on a
+        # verdict (a send-back, approval or rejection) the notes are the reviewer's verdict notes.
+        from ... import context_pack
+
+        await context_pack.note_named(
+            session,
+            project_id,
+            actor.run_id,
+            context_pack.VERDICT if body.status in _VERDICT_STATUSES else context_pack.TASK_NOTES,
+            _verdict_text(body.notes),
+        )
     if handed_over_blocker is not None and task.status == "completed":
         task.handover_blocker = handed_over_blocker
         said = body.notes if isinstance(body.notes, str) and body.notes.strip() else ""
