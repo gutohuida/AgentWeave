@@ -552,6 +552,13 @@ async def test_data_note_names_the_shown_log() -> None:
     at = headings.index(data_notes.VAULT_INDEX_TRAP)
     assert headings[at - 1] == data_notes.PUSHED_LESSONS_TRAP
     trap = dict(data_notes.TRAPS)[data_notes.VAULT_INDEX_TRAP]
-    for word in ("vault_index_shows", "index_full", "held_out", "failed", "vault_reads"):
+    for word in (
+        "vault_index_shows",
+        "index_full",
+        "held_out",
+        "failed",
+        "vault_empty",
+        "vault_reads",
+    ):
         assert word in trap
     assert data_notes.VAULT_INDEX_TRAP in data_notes.NOTE_TEXT

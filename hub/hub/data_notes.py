@@ -248,7 +248,8 @@ not rows. The worked query, and the detail: "{PUSHED_LESSONS_SECTION}" in the da
     (
         VAULT_INDEX_TRAP,
         """`vault_index_shows`, per `run_id`: `shown` (`position` 1..N), `left_out` (`reason` `index_full`
-or `held_out`), and run-level rows with no `entry_id`, `none` and `failed`. Count lessons with
+or `held_out`), and run-level rows with no `entry_id`: `none` (`reason` `vault_empty` when the
+turn carried no section) and `failed`. Count lessons with
 `entry_id is not null`; shown then read joins `vault_reads` on `run_id` and `entry_id`.""",
     ),
 )
