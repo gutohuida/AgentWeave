@@ -562,3 +562,16 @@ async def test_data_note_names_the_shown_log() -> None:
     ):
         assert word in trap
     assert data_notes.VAULT_INDEX_TRAP in data_notes.NOTE_TEXT
+
+
+def test_turn_section_text_matches_the_view_preview():
+    """The index view's preview (vaultIndexModel.renderTurnSection) asserts this same text."""
+    from hub import vault
+
+    assert "\n".join(
+        vault.render_turn_index([{"entry_id": "src-pin", "line": "When editing x.py: P."}])
+    ) == (
+        "### Knowledge vault\n"
+        "- When editing x.py: P. (src-pin)\n"
+        "- Search the vault with vault_search, read an entry with vault_read, browse it with vault_map."
+    )

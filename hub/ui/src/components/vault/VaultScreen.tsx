@@ -14,7 +14,9 @@ import {
   useDistilVaultSource,
   useResolveContradiction,
   useRetireVaultLesson,
+  useChangeVaultIndex,
   useUpdateVaultSettings,
+  useVaultIndex,
   useUploadVaultFile,
   useUploadVaultSource,
   useVaultContradictions,
@@ -32,6 +34,7 @@ import {
   type VaultContradiction,
   type VaultEntry,
   type VaultEntryPage,
+  type VaultIndexSize,
   type VaultSettings,
   type VaultType,
 } from '@/api/vault'
@@ -39,6 +42,7 @@ import { Icon } from '@/components/common/Icon'
 import { toast } from '@/lib/toast'
 import type { VaultAddInput, VaultAddResult } from './VaultAddDialog'
 import { VaultLibrary } from './VaultLibrary'
+import { VaultIndexView, type VaultIndexRead, type VaultIndexResult } from './VaultIndexView'
 import { VaultDistillationStatus } from './VaultDistillationStatus'
 import type { FactUses, TextSearch } from './VaultOverview'
 import type { LessonsData } from './VaultLessons'
@@ -88,6 +92,8 @@ export function VaultScreen({
   const reports = useVaultReports(every)
   const factUses = useVaultFactUses()
   const lessonsQuery = useVaultLessons()
+  const indexQuery = useVaultIndex()
+  const changeIndex = useChangeVaultIndex()
   const retireLesson = useRetireVaultLesson()
   // What is typed, and what was typed when typing last paused: the text search asks for the latter,
   // keyed by it, so an earlier word's answer lands under its own key and never replaces this one's.
@@ -205,6 +211,34 @@ export function VaultScreen({
       : lessonsQuery.data
         ? { state: 'ready', lessons: lessonsQuery.data }
         : { state: 'loading' }
+
+  // A Hub that predates the index answers 404: no Agents' index view. A failed read is said, never
+  // shown as an empty list. Each change answers with the refusal's own words, and the read is
+  // fetched again so the view shows what the next turn carries.
+  const indexRead: VaultIndexRead = indexQuery.error
+    ? { state: 'error', message: readableApiError(indexQuery.error, 'The Hub could not read it.') }
+    : indexQuery.data
+      ? { state: 'ready', index: indexQuery.data }
+      : { state: 'loading' }
+  const act = async (change: Parameters<typeof changeIndex.mutateAsync>[0], fallback: string): VaultIndexResult => {
+    try {
+      return { index: await changeIndex.mutateAsync(change) }
+    } catch (error) {
+      return { error: readableApiError(error, fallback) }
+    }
+  }
+  const index = isNoVault(indexQuery.error) ? undefined : (
+    <VaultIndexView
+      read={indexRead}
+      onRetry={() => void indexQuery.refetch()}
+      onOpen={(id) => open(id)}
+      onPin={(entryId) => act({ op: 'pin', entryId }, 'Could not pin that lesson.')}
+      onUnpin={(entryId) => act({ op: 'unpin', entryId }, 'Could not unpin that lesson.')}
+      onKeepOut={(entryId) => act({ op: 'keep_out', entryId }, 'Could not keep that lesson out.')}
+      onLetBackIn={(entryId) => act({ op: 'let_back_in', entryId }, 'Could not let that lesson back in.')}
+      onSize={(size: VaultIndexSize) => act({ op: 'size', size }, 'Could not change the size.')}
+    />
+  )
 
   const typed = query.trim()
   const text: TextSearch | undefined = !typed
@@ -369,6 +403,7 @@ export function VaultScreen({
     <VaultLibrary
       status={<VaultDistillationStatus />}
       uses={uses}
+      index={index ? { view: index } : undefined}
       textSearch={text}
       onQueryChange={setQuery}
       entries={entries}

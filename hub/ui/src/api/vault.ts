@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, fetchWithAuth, getJson, postJson, putJson } from './client'
+import { ApiError, deleteJson, fetchWithAuth, getJson, postJson, putJson } from './client'
 import { useConfigStore } from '@/store/configStore'
 
 /** `a-vault-the-operator-fills-with-text-and-agents-can-read`: the project's knowledge vault. The
@@ -720,5 +720,74 @@ export function useVaultTextSearch(query: string) {
       ).hits,
     enabled: isConfigured && !!projectId && typed.length >= 2,
     retry: (count, error) => !isNoVault(error) && count < 2,
+  })
+}
+
+/** How many lessons every turn's vault index holds (spec every-turn-carries-a-small-vault-index). */
+export type VaultIndexSize = 'small' | 'medium' | 'large'
+
+/** A lesson in the index: its line as turns carry it, without the entry id the turn appends. */
+export interface VaultIndexLine {
+  entry_id: string
+  line: string
+}
+
+/** `GET /vault/index`, and the answer of every change to it: `POST /vault/index/pins`,
+ *  `DELETE /vault/index/pins/{id}`, `POST /vault/index/holds`, `DELETE /vault/index/holds/{id}` and
+ *  `PUT /vault/index/size`. `ranked`, `did_not_fit` and `held_out` are in score order, highest
+ *  first; `held_out` are the promoted lessons the operator keeps out of every turn's index; `room`
+ *  is how many more pins fit. */
+export interface VaultIndex {
+  size: VaultIndexSize
+  capacity: number
+  pinned: VaultIndexLine[]
+  ranked: Array<VaultIndexLine & { score: number }>
+  did_not_fit: Array<VaultIndexLine & { score: number }>
+  held_out: Array<VaultIndexLine & { score: number }>
+  room: number
+}
+
+/** The index as the next turn will carry it. Read afresh each time the screen opens: it moves with
+ *  every build, not only with the operator's changes. */
+export function useVaultIndex() {
+  const { isConfigured, selectedProjectId: projectId } = useConfigStore()
+  return useQuery<VaultIndex>({
+    queryKey: ['project', projectId, 'vault', 'index'],
+    queryFn: () => getJson<VaultIndex>(`/api/v1/projects/${projectId}/vault/index`),
+    enabled: isConfigured && !!projectId,
+    staleTime: 0,
+    retry: (count, error) => !isNoVault(error) && count < 2,
+  })
+}
+
+/** One change to the index; the answer is the index after it, and the cached read is refetched so
+ *  the view shows what the next turn carries. */
+export type VaultIndexChange =
+  | { op: 'pin' | 'keep_out'; entryId: string }
+  | { op: 'unpin' | 'let_back_in'; entryId: string }
+  | { op: 'size'; size: VaultIndexSize }
+
+export function useChangeVaultIndex() {
+  const queryClient = useQueryClient()
+  const projectId = useConfigStore((state) => state.selectedProjectId)
+  return useMutation({
+    mutationFn: (change: VaultIndexChange): Promise<VaultIndex> => {
+      const base = `/api/v1/projects/${projectId}/vault/index`
+      switch (change.op) {
+        case 'pin':
+          return postJson<VaultIndex>(`${base}/pins`, { entry_id: change.entryId })
+        case 'unpin':
+          return deleteJson<VaultIndex>(`${base}/pins/${change.entryId}`)
+        case 'keep_out':
+          return postJson<VaultIndex>(`${base}/holds`, { entry_id: change.entryId })
+        case 'let_back_in':
+          return deleteJson<VaultIndex>(`${base}/holds/${change.entryId}`)
+        case 'size':
+          return putJson<VaultIndex>(`${base}/size`, { size: change.size })
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'vault', 'index'] })
+    },
   })
 }

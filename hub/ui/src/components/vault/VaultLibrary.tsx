@@ -79,6 +79,9 @@ export interface VaultLibraryProps {
    *  its Overview, lists Facts in their own right and searches facts and text; absent, it is the
    *  library as it was. */
   uses?: FactUses
+  /** The index every agent turn carries (spec every-turn-carries-a-small-vault-index): given, the
+   *  rail lists it as a view of its own, drawn by `VaultIndexView`; `open` starts on it. */
+  index?: { view: React.ReactNode; open?: boolean }
   /** The search inside documents' text for the current query; absent while nothing is searched. */
   textSearch?: TextSearch
   /** Called as the search changes, so the container can ask the Hub to search the text. */
@@ -108,6 +111,7 @@ export interface VaultLibraryProps {
 
 type Filter =
   | { kind: 'overview' }
+  | { kind: 'index' }
   | { kind: 'facts' }
   | { kind: 'all' }
   | { kind: 'type'; type: string }
@@ -150,7 +154,9 @@ export function VaultLibrary(props: VaultLibraryProps) {
     },
     [onQueryChange],
   )
-  const [chosen, setChosen] = React.useState<Filter>(overviewOn ? { kind: 'overview' } : { kind: 'all' })
+  const [chosen, setChosen] = React.useState<Filter>(
+    props.index?.open ? { kind: 'index' } : overviewOn ? { kind: 'overview' } : { kind: 'all' },
+  )
   // The Lessons filter lives in the address, the others here; choosing another leaves Lessons.
   const lessonsOn = props.lessons !== undefined && Boolean(props.lessonFilter) && props.onLessonFilter !== undefined
   const onLessonFilter = props.onLessonFilter
@@ -162,7 +168,7 @@ export function VaultLibrary(props: VaultLibraryProps) {
   // that turned out to predate them) gets the library as it was.
   const filter: Filter = lessonsOn
     ? { kind: 'lessons' }
-    : !overviewOn && (chosen.kind === 'overview' || chosen.kind === 'facts')
+    : (!overviewOn && (chosen.kind === 'overview' || chosen.kind === 'facts')) || (!props.index && chosen.kind === 'index')
       ? { kind: 'all' }
       : chosen
   const lessons = props.lessons
@@ -220,6 +226,7 @@ export function VaultLibrary(props: VaultLibraryProps) {
   const reviewing = filter.kind === 'contradictions' || filter.kind === 'reports'
   const showLessons = filter.kind === 'lessons'
   const showResults = searching && !reviewing && !showLessons
+  const showIndex = !showResults && filter.kind === 'index'
   const showOverview = !showResults && filter.kind === 'overview'
   const showFacts = !showResults && filter.kind === 'facts'
   const visible = sources.filter(
@@ -227,7 +234,7 @@ export function VaultLibrary(props: VaultLibraryProps) {
       // With the Facts view, a fact whose source is not in the map is listed there, not here.
       !(overviewOn && e.kind === 'fact') &&
       matchesQuery(e, query) &&
-      (filter.kind === 'all' || filter.kind === 'overview' || filter.kind === 'facts' ||
+      (filter.kind === 'all' || filter.kind === 'overview' || filter.kind === 'facts' || filter.kind === 'index' ||
         (filter.kind === 'type' ? e.type === filter.type : filter.kind === 'folder' ? folderOf(e) === filter.folder : false)),
   )
   const grouped = filter.kind === 'all' && !query.trim()
@@ -265,6 +272,8 @@ export function VaultLibrary(props: VaultLibraryProps) {
     ? 'Search results'
     : filter.kind === 'overview'
       ? 'Overview'
+      : filter.kind === 'index'
+        ? 'Agents’ index'
       : filter.kind === 'facts'
         ? 'Facts'
         : filter.kind === 'all'
@@ -320,6 +329,15 @@ export function VaultLibrary(props: VaultLibraryProps) {
               active={filter.kind === 'overview'}
               testId="vault-side-overview"
               onClick={() => setFilter({ kind: 'overview' })}
+            />
+          ) : null}
+          {props.index ? (
+            <SideRow
+              icon="pin"
+              label="Agents’ index"
+              active={filter.kind === 'index'}
+              testId="vault-side-index"
+              onClick={() => setFilter({ kind: 'index' })}
             />
           ) : null}
           {overviewOn ? (
@@ -421,7 +439,7 @@ export function VaultLibrary(props: VaultLibraryProps) {
         <header className="vault-list-head">
           <h2 className="vault-list-title">
             {filterTitle}
-            {showOverview || showResults || (showLessons && !lessonList) ? null : (
+            {showOverview || showIndex || showResults || (showLessons && !lessonList) ? null : (
               <span className="vault-list-count">
                 {showLessons
                   ? (lessonFilter === 'all' ? lessonList ?? [] : (lessonList ?? []).filter((one) => one.lesson.state === lessonFilter)).length
@@ -457,6 +475,8 @@ export function VaultLibrary(props: VaultLibraryProps) {
               onOpen={onSelect}
               onClear={() => setQuery('')}
             />
+          ) : showIndex ? (
+            props.index?.view
           ) : showOverview ? (
             <VaultOverview
               entries={entries}
@@ -547,7 +567,7 @@ export function VaultLibrary(props: VaultLibraryProps) {
               <EntryRow key={e.id} entry={e} factCount={factCounts[e.id] ?? 0} active={e.id === selectedId} wide={!selected} ambiguous={duplicates.has(e.name)} onOpen={() => onSelect(e.id)} onExtract={props.onExtractFacts} onDelete={props.onDelete} now={now} />
             ))
           )}
-          {!reviewing && !showOverview && !showFacts && !showResults && !showLessons && archived.length ? (
+          {!reviewing && !showOverview && !showIndex && !showFacts && !showResults && !showLessons && archived.length ? (
             <section className="vault-archived" data-testid="vault-archived" aria-label="Archived sources">
               <p className="vault-group-head">
                 Archived
