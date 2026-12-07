@@ -22,6 +22,10 @@ vault (`vault_spec_check.py`), and checking a document again now.
 
 `lessons-are-items-with-a-trigger-scope-and-life-cycle` (FR-10): the operator lists the lesson items
 by state and retires one with a reason (`lessons.py` makes the change).
+
+`every-turn-carries-a-small-vault-index` (Contract): the operator reads the index every turn
+carries, pins and unpins a promoted lesson, keeps one out and lets it back in, and chooses the
+index size (`vault_pins.py`). An agent run's credential is refused with 403 on these routes.
 """
 
 import asyncio
@@ -37,8 +41,10 @@ from fastapi import (
     Query,
     Request,
     Response,
+    Security,
     status,
 )
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,10 +56,12 @@ from ... import (
     vault,
     vault_access,
     vault_intake,
+    vault_pins,
     vault_reports,
     vault_spec_check,
 )
-from ...auth import get_project
+from ...agent_auth import _RUN_TOKEN_PREFIX
+from ...auth import bearer_scheme, get_project
 from ...db.engine import get_session
 from ...spec_manifest import SpecPathError, validate_spec_path
 
@@ -64,6 +72,8 @@ router = APIRouter(prefix="/vault", tags=["vault"])
 class SettingsUpdate(BaseModel):
     private_location: Optional[str] = Field(default=None, max_length=1024)
     default_visibility: Optional[str] = Field(default=None, max_length=16)
+    # Any JSON value, so a number or a wrong word reaches `vault_pins.set_size`'s own refusal.
+    index_size: Optional[Any] = None
 
     model_config = {"extra": "forbid"}
 
@@ -88,6 +98,19 @@ class Resolution(BaseModel):
 
 class LessonRetire(BaseModel):
     reason: str = Field(max_length=4000)
+
+    model_config = {"extra": "forbid"}
+
+
+class IndexEntry(BaseModel):
+    entry_id: str = Field(max_length=64)
+
+    model_config = {"extra": "forbid"}
+
+
+class IndexSize(BaseModel):
+    # Any JSON value, so `5` is refused as `index_size_invalid` rather than as a type error.
+    size: Any = None
 
     model_config = {"extra": "forbid"}
 
@@ -155,7 +178,8 @@ async def get_vault_settings(
     project: Tuple[str, str] = Depends(get_project),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    return await vault.get_settings(session, project[0])
+    listed = await vault.get_settings(session, project[0])
+    return {**listed, "index_sizes": vault_pins.size_choices()}
 
 
 @router.put("/settings")
@@ -166,15 +190,23 @@ async def put_vault_settings(
 ) -> dict:
     project_id = project[0]
     root = await project_root(session, project_id)
+    fields = body.model_dump(exclude_unset=True)
+    size = fields.pop("index_size", None)
     try:
-        listed = await vault.set_settings(
-            session, project_id, root, body.model_dump(exclude_unset=True)
-        )
+        if "index_size" in body.model_fields_set:
+            current = await vault.get_settings(session, project_id)
+            await vault_pins.set_size(
+                session, project_id, root, Path(current["effective_private_location"]), size
+            )
+        listed = await vault.set_settings(session, project_id, root, fields)
+    except vault_pins.IndexRefused as exc:
+        await session.rollback()
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
     except vault.VaultError as exc:
         await session.rollback()
         raise _refused(exc) from exc
     await session.commit()
-    return listed
+    return {**listed, "index_sizes": vault_pins.size_choices()}
 
 
 @router.post("/sources", status_code=status.HTTP_201_CREATED)
@@ -467,11 +499,15 @@ async def archive_vault_source(
     or held on another machine."""
     root, private = await roots(session, project[0])
     try:
-        return await asyncio.to_thread(
+        archived = await asyncio.to_thread(
             vault.archive_source, root, private, source_id, actor=vault.OPERATOR
         )
     except vault.VaultError as exc:
         raise _refused(exc) from exc
+    # An archived lesson leaves the index with its pin or hold (FR-18).
+    await vault_pins.release(session, project[0], [source_id])
+    await session.commit()
+    return archived
 
 
 @router.post("/sources/{source_id}/restore")
@@ -547,6 +583,9 @@ async def retire_vault_lesson(
         )
     except vault.VaultError as exc:
         raise _refused(exc) from exc
+    # A retired lesson leaves the index with its pin or hold (FR-18).
+    await vault_pins.release(session, project[0], [lesson_id])
+    await session.commit()
     found = await asyncio.to_thread(vault.source_text, root, private, lesson_id)
     name = found[0]["name"] if found is not None else lesson_id
     return {"id": lesson_id, "name": name, "lesson": block}
@@ -788,3 +827,98 @@ async def check_vault_warnings(
     # Announced as a run when it starts and ended on every exit (`manager.manager_run`).
     background.add_task(vault_spec_check.check_requested, plan)
     return {"document": plan.path, "queued": True}
+
+
+# --------------------------------------------------------------------------- the turn index
+
+
+async def get_operator_project_only(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+    session: AsyncSession = Depends(get_session),
+) -> Tuple[str, str]:
+    """`get_project`, refusing an agent run's credential with 403: a pin, a hold or the size
+    changes every turn of every agent, so only the operator sets them (FR-3)."""
+    if credentials is not None and credentials.credentials.startswith(_RUN_TOKEN_PREFIX):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "operator_only",
+                "message": "Only the operator reads and changes the vault index; an agent may "
+                "suggest a pin in conversation.",
+            },
+        )
+    return await get_project(request, credentials, session)
+
+
+async def _index_answer(session: AsyncSession, project_id: str, change: Any, *args: Any) -> dict:
+    root, private = await roots(session, project_id)
+    try:
+        body = await change(session, project_id, root, private, *args)
+    except vault_pins.IndexRefused as exc:
+        await session.rollback()
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+    await session.commit()
+    return body
+
+
+@router.get("/index")
+async def get_vault_index(
+    project: Tuple[str, str] = Depends(get_operator_project_only),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """What the next turn's index carries: `{size, capacity, pinned, ranked, did_not_fit,
+    held_out, room}` (Contract)."""
+    return await _index_answer(session, project[0], vault_pins.index)
+
+
+@router.post("/index/pins")
+async def pin_vault_lesson(
+    body: IndexEntry,
+    project: Tuple[str, str] = Depends(get_operator_project_only),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Pin a promoted lesson; 422 `not_a_lesson` or `not_promoted`, 409 `index_full` or
+    `held_out`, 404 `no_entry`."""
+    return await _index_answer(session, project[0], vault_pins.pin, body.entry_id)
+
+
+@router.delete("/index/pins/{entry_id}")
+async def unpin_vault_lesson(
+    entry_id: str,
+    project: Tuple[str, str] = Depends(get_operator_project_only),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Unpin a lesson; 404 `not_pinned` for one that is not pinned."""
+    return await _index_answer(session, project[0], vault_pins.unpin, entry_id)
+
+
+@router.post("/index/holds")
+async def hold_vault_lesson(
+    body: IndexEntry,
+    project: Tuple[str, str] = Depends(get_operator_project_only),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Keep a promoted lesson out of the index; 422 `not_a_lesson` or `not_promoted`, 409
+    `pinned`, 404 `no_entry`."""
+    return await _index_answer(session, project[0], vault_pins.hold, body.entry_id)
+
+
+@router.delete("/index/holds/{entry_id}")
+async def let_vault_lesson_back(
+    entry_id: str,
+    project: Tuple[str, str] = Depends(get_operator_project_only),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Let a kept-out lesson back into the index; 404 `not_held` for one not kept out."""
+    return await _index_answer(session, project[0], vault_pins.let_back, entry_id)
+
+
+@router.put("/index/size")
+async def put_vault_index_size(
+    body: IndexSize,
+    project: Tuple[str, str] = Depends(get_operator_project_only),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Choose the index size; 422 `index_size_invalid`, 409 `pins_exceed_size`."""
+    return await _index_answer(session, project[0], vault_pins.set_size, body.size)

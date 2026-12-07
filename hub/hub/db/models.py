@@ -1902,9 +1902,53 @@ class VaultSettings(Base):
     default_visibility: Mapped[str] = mapped_column(
         String(16), default="tracked", server_default="tracked", nullable=False
     )
+    # How many lessons every turn's vault index lists: `small` (3), `medium` (7) or `large` (16)
+    # (`every-turn-carries-a-small-vault-index`, migration 0210).
+    index_size: Mapped[str] = mapped_column(
+        String(16), default="medium", server_default="medium", nullable=False
+    )
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=_now, onupdate=_now, nullable=False
     )
+
+
+class VaultIndexPin(Base):
+    """A promoted lesson the operator pinned to the top of every turn's vault index.
+
+    `every-turn-carries-a-small-vault-index` (FR-3, FR-4, migration 0210). One row per pinned
+    lesson; pinned lessons come first in every turn's index, in `position` order. Only the operator
+    pins and unpins (`hub/hub/vault_pins.py`); retiring or archiving the lesson deletes its row.
+    """
+
+    __tablename__ = "vault_index_pins"
+
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"))
+    # The pinned lesson's vault id (`src-`).
+    entry_id: Mapped[str] = mapped_column(String(64))
+    # The pin order, earliest pin first; a pin made later takes a higher number.
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    pinned_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+    __table_args__ = (PrimaryKeyConstraint("project_id", "entry_id", name="pk_vault_index_pins"),)
+
+
+class VaultIndexHold(Base):
+    """A promoted lesson the operator keeps out of every turn's vault index.
+
+    `every-turn-carries-a-small-vault-index` (FR-21, migration 0210). A kept-out lesson stays
+    promoted everywhere else (the per-task context pack, search); only the index leaves it out. Only
+    the operator keeps a lesson out and lets it back in; retiring or archiving the lesson deletes
+    its row.
+    """
+
+    __tablename__ = "vault_index_holds"
+
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"))
+    # The kept-out lesson's vault id (`src-`).
+    entry_id: Mapped[str] = mapped_column(String(64))
+    held_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+    __table_args__ = (PrimaryKeyConstraint("project_id", "entry_id", name="pk_vault_index_holds"),)
 
 
 class AgentHeartbeat(Base):
