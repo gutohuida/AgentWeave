@@ -60,8 +60,12 @@ ADD_CRITERION = "add_criterion"
 CHANGE_CRITERION = "change_criterion"
 REMOVE_CRITERION = "remove_criterion"
 CANNOT_SATISFY = "cannot_satisfy"
-#: A roadmap's one added slice (RTRR-3): applied at once, never by a tester, never a proposal.
+#: A roadmap's one added slice (RTRR-3), and an agent's edit of an approved roadmap's slices and
+#: text (`edit-an-approved-roadmap-without-re-approving-it`, D1): applied at once by an agent
+#: working on the roadmap, recorded in its history, never a proposal and never listed for review.
 ADD_SLICE = "add_slice"
+EDIT_ROADMAP = "edit_roadmap"
+ROADMAP_OPS = (ADD_SLICE, EDIT_ROADMAP)
 OPS = (ADD_TASK, ADD_REQUIREMENT, ADD_CRITERION, CHANGE_CRITERION, REMOVE_CRITERION)
 #: What a tester applies at once: a new requirement is only ever proposed (non-goals: the tester's
 #: amendments are unchanged).
@@ -533,8 +537,9 @@ async def amend(
             "this document has no readable payload", code="payload_unreadable", status=409
         )
 
-    if op == ADD_SLICE:
-        return await _add_slice(
+    if op in ROADMAP_OPS:
+        return await _edit_roadmap(
+            op,
             session,
             workspace,
             document,
@@ -650,7 +655,8 @@ async def amend(
     return view
 
 
-async def _add_slice(
+async def _edit_roadmap(
+    op: str,
     session: AsyncSession,
     workspace: Any,
     document: SpecDocument,
@@ -662,75 +668,47 @@ async def _add_slice(
     actor: Any,
     change: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """An agent adds one slice to an approved roadmap (RTRR-3, FR-8): applied at once, recorded
-    with the agent and the run, and listed not reviewed. Only an agent the operator opened a slice
-    conversation with, or the roadmap's author, may; the operator never adds one by hand."""
+    """An agent working on an approved roadmap edits it (`roadmap_edits.edit_roadmap`): its slices
+    and text replaced (`edit_roadmap`), or one slice added (`add_slice`, the shorthand, RTRR-3
+    FR-8). Applied at once, recorded with the agent, the run and the reason in the roadmap's
+    history, and listed nowhere for review."""
     from . import roadmap_edits, spec_lifecycle
 
-    if document.kind != "roadmap":
-        raise AmendmentRefused(
-            "add_slice amends a roadmap", code="amendment_invalid", status=422, field="path"
-        )
-    asked = await roadmap_edits.asked_agents(session, document)
-    writers = await authors(session, document)
-    if actor.kind != "agent" or actor.name not in {*asked, *writers}:
-        raise AmendmentRefused(
-            "a slice is added by an agent the operator opened a conversation with (Add a slice "
-            "on the roadmap's page), or by the roadmap's author; there is no form for adding one "
-            "by hand",
-            code="add_slice_not_asked",
-            status=403,
-        )
     reason_text = _text(reason, "reason")
     check_text = _text(how_to_check, "how_to_check", required=False)
-    current = _without_identity(stored_before)
-    new_payload, key, detail = roadmap_edits.add_slice_to_payload(
-        current, change, added_by=actor.name
-    )
-    payload = _validated(new_payload)
-    amendment_id = f"amd-{short_id()}"
-    await _apply_and_write(
+    added: Dict[str, Any] = {}
+
+    def build(current: Dict[str, Any]) -> Dict[str, Any]:
+        if op == EDIT_ROADMAP:
+            return roadmap_edits._new_payload(current, change, editor=actor.name)
+        new_payload, key, detail = roadmap_edits.add_slice_to_payload(
+            current, change, added_by=actor.name
+        )
+        added.update(slice=key, position=detail["change"]["position"])
+        return new_payload
+
+    result = await roadmap_edits.edit_roadmap(
         session,
         workspace,
         document,
-        payload,
         stored_before,
         existing_content,
+        build=build,
+        reason=reason_text,
         actor=actor,
-        extra_detail={"amendment": amendment_id},
+        op=op,
+        extra={"how_to_check": check_text} if check_text else None,
     )
-    event = await spec_lifecycle.record_event(
-        session,
-        document,
-        kind=EVENT,
-        actor=actor,
-        detail={
-            "id": amendment_id,
-            "op": ADD_SLICE,
-            "target": key,
-            "requirement": None,
-            "identifier": None,
-            "reason": reason_text,
-            "how_to_check": check_text,
-            **detail,
-        },
-    )
-    await spec_lifecycle.record_event(
-        session,
-        document,
-        kind=roadmap_edits.ADDED_EVENT,
-        actor=actor,
-        detail={"slice": key, "amendment": amendment_id, "position": detail["change"]["position"]},
-    )
-    return {
-        "id": amendment_id,
-        "op": ADD_SLICE,
-        "target": key,
-        "requirement": None,
-        "identifier": None,
-        "reviewed": False,
-        "event_id": event.id,
-    }
+    if op == ADD_SLICE and result.get("edited"):
+        await spec_lifecycle.record_event(
+            session,
+            document,
+            kind=roadmap_edits.ADDED_EVENT,
+            actor=actor,
+            detail={"slice": added["slice"], "position": added["position"]},
+        )
+        result["target"] = added["slice"]
+    return result
 
 
 def _arguments(
