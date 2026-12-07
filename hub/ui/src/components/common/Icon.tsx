@@ -142,6 +142,8 @@ import {
   Download,
   ChartGantt,
   Ban,
+  Pin,
+  PinOff,
 } from 'lucide-react'
 
 /**
@@ -311,6 +313,8 @@ const ICONS: Record<string, LucideIcon> = {
   library_books: Library,
   clipboard_check: ClipboardCheck,
   trophy: Trophy,
+  pin: Pin,
+  pin_off: PinOff,
 }
 
 

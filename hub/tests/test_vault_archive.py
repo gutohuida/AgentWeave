@@ -65,14 +65,18 @@ async def _vault(app, auth_headers, tmp_path):
 
 
 def _turn_lines(tmp_path, private) -> list:
-    return vault.render_turn_index(vault.build_map(tmp_path, private))
+    # The section a turn carries: none for a vault whose map lists nothing
+    # (`every-turn-carries-a-small-vault-index` FR-1); these sources are not lessons, so it lists
+    # none and is the heading and tool line.
+    listed, _lessons = vault.turn_index_inputs(tmp_path, private)
+    return vault.render_turn_index([]) if listed else []
 
 
 @pytest.mark.asyncio
 async def test_ac_archive(app, auth_headers, tmp_path) -> None:
     s1, s2, only, both = await _vault(app, auth_headers, tmp_path)
     private = vault.default_private_location("proj-test")
-    assert "4 entries" in _turn_lines(tmp_path, private)[1]
+    assert _turn_lines(tmp_path, private)[0] == "### Knowledge vault"
 
     archived = await _archive(app, auth_headers, s1["id"])
     assert archived.status_code == 200, archived.text
@@ -81,7 +85,7 @@ async def test_ac_archive(app, auth_headers, tmp_path) -> None:
     ids = await _map_ids(app, auth_headers)
     assert s1["id"] not in ids and only not in ids
     assert s2["id"] in ids and both in ids
-    assert "2 entries" in _turn_lines(tmp_path, private)[1]
+    assert _turn_lines(tmp_path, private)[0] == "### Knowledge vault"
 
     # Archiving again is refused; nothing else changes.
     assert (await _archive(app, auth_headers, s1["id"])).status_code == 409
@@ -118,7 +122,7 @@ async def test_ac_restore(app, auth_headers, tmp_path) -> None:
     assert (await _archive(app, auth_headers, s1["id"], "restore")).status_code == 409
 
     assert await _map_ids(app, auth_headers) == before
-    assert "4 entries" in _turn_lines(tmp_path, private)[1]
+    assert _turn_lines(tmp_path, private)[0] == "### Knowledge vault"
     assert [f["id"] for f in vault.dated_facts(tmp_path, private, current_only=True)] == compared
     got = await app.get(f"{BASE}/vault/entries/{only}", headers=auth_headers)
     assert got.json()["archived"] is False and "ARCHIVED" not in got.json()["content"]

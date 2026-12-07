@@ -401,6 +401,9 @@ def _listed_settings(project_id: str, row: Optional[VaultSettings]) -> Dict[str,
         "private_location": chosen,
         "effective_private_location": chosen or str(default_private_location(project_id)),
         "default_visibility": row.default_visibility if row is not None else DEFAULT_VISIBILITY,
+        # How many lessons every turn's index lists (`every-turn-carries-a-small-vault-index`);
+        # chosen through `vault_pins.set_size`, which refuses any other value.
+        "index_size": (row.index_size if row is not None else None) or "medium",
     }
 
 
@@ -1923,6 +1926,10 @@ def update_lesson(
 
 def list_lessons(project_root: Path, private_root: Path) -> List[Dict[str, Any]]:
     """Every lesson item, archived or not, newest first, as `{id, name, archived, lesson}`."""
+    return _lessons_of(_records(project_root, private_root))
+
+
+def _lessons_of(records: Dict[str, "_Record"]) -> List[Dict[str, Any]]:
     found = [
         {
             "id": r.meta["id"],
@@ -1931,7 +1938,7 @@ def list_lessons(project_root: Path, private_root: Path) -> List[Dict[str, Any]]
             "archived": r.archived,
             "lesson": r.meta["lesson"],
         }
-        for r in _records(project_root, private_root).values()
+        for r in records.values()
         if lesson_state(r.meta) is not None
     ]
     return _newest_first(found)
@@ -3045,20 +3052,36 @@ def _encode(meta: Any) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-def render_turn_index(entries: List[Dict[str, Any]]) -> List[str]:
-    """The Knowledge vault section of a turn's context, or nothing for an empty vault.
+#: The line every turn's section ends with, shared by the renderer and the index view
+#: (`every-turn-carries-a-small-vault-index`, Contract).
+TOOL_LINE = (
+    "Search the vault with vault_search, read an entry with vault_read, browse it with vault_map."
+)
 
-    One line that says the vault exists, how many entries it holds and which tools read it, search
-    first and the map as a paged browse. It deliberately names no entry, so its cost does not grow with the vault (the operator's choice,
-    2026-10-09, over an index of entries capped at 2,000 characters)."""
-    if not entries:
-        return []
-    count = len(entries)
-    noun = "entry" if count == 1 else "entries"
+
+def render_turn_index(lessons: List[Dict[str, Any]]) -> List[str]:
+    """The Knowledge vault section of a turn's context: the heading, one line per lesson the index
+    selected (each `{entry_id, line}`, pins first, in the order given) as `- {line} ({entry_id})`,
+    then the tool line (`every-turn-carries-a-small-vault-index` FR-1, FR-7, FR-10). With no lesson
+    it is the heading and the tool line alone. Whether a turn carries it at all is the caller's:
+    a vault with no entry carries none."""
     return [
         "### Knowledge vault",
-        f"- This project has a knowledge vault with {count} {noun} (meeting transcripts, rules, "
-        "documents, lessons from past builds): `vault_search(query)` finds the entries that "
-        "answer a question, `vault_read(entry_id)` reads one, and `vault_map()` browses them a "
-        "page at a time. Search it before guessing at what the business decided.",
+        *(f"- {one['line']} ({one['entry_id']})" for one in lessons),
+        f"- {TOOL_LINE}",
     ]
+
+
+def turn_index_inputs(project_root: Path, private_root: Path) -> Tuple[bool, List[Dict[str, Any]]]:
+    """What a turn's index reads from the vault, without building the map (FR-12): whether the vault
+    holds an entry an agent's map lists, and every lesson (as `list_lessons`). Only the sources'
+    records are read, and the facts' only when no source is listed."""
+    records = _records(project_root, private_root)
+    listed = any(
+        not r.archived and lesson_state(r.meta) in (None, "promoted") for r in records.values()
+    )
+    if not listed:
+        listed = any(
+            not fact.archived(records) for fact in _facts(project_root, private_root).values()
+        )
+    return listed, _lessons_of(records)
