@@ -2,6 +2,7 @@ import * as React from 'react'
 import type { VaultIndex, VaultIndexLine, VaultIndexSize } from '@/api/vault'
 import { Icon } from '@/components/common/Icon'
 import { Button } from '@/components/ui/button'
+import { LoadingThread } from '@/components/common/LoadingThread'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Segmented } from '@/components/ui/segmented'
 import { formatScore, formatWhole } from '@/lib/format'
@@ -144,8 +145,8 @@ function IndexReady({
   return (
     <div className="vault-index" data-testid="vault-index" data-state={empty ? 'empty' : 'ready'}>
       <p className="vault-index-intro">
-        Every run of every agent starts with this list in its context: your pinned lessons first, then the lessons
-        that have helped builds most recently. Agents reach the rest of the vault by searching it.
+        Every run of every profile starts with this list in its context: your pinned lessons first, then the lessons
+        that have helped builds most recently. Profiles reach the rest of the vault by searching it.
       </p>
 
       <div className="vault-index-size">
@@ -300,7 +301,7 @@ function IndexReady({
           onClick={() => setShowTurn((v) => !v)}
         >
           <Icon name={showTurn ? 'expand_more' : 'chevron_right'} size={14} />
-          As agents see it
+          As profiles see it
         </button>
         {showTurn ? (
           <pre id="vault-index-turn-text" className="vault-index-turn-text" data-testid="vault-index-turn-text">
@@ -491,7 +492,7 @@ function PinDialog({
     <Dialog open={line !== null} onOpenChange={(open) => (open ? null : onClose())}>
       <DialogContent
         title="Pin this lesson"
-        description="Every turn of every agent will carry it after the lessons already pinned."
+        description="Every turn of every profile will carry it after the lessons already pinned."
         width={600}
         footer={
           <>
@@ -527,12 +528,8 @@ function PinDialog({
 
 function IndexLoading() {
   return (
-    <div className="vault-index aw-delayed" data-testid="vault-index" data-state="loading" aria-busy="true" aria-label="Reading the index">
-      <div className="vault-index-skeleton" style={{ width: '62%' }} />
-      <div className="vault-index-skeleton" style={{ width: 320, height: 28 }} />
-      {[0, 1, 2, 3, 4].map((i) => (
-        <div key={i} className="vault-index-skeleton" style={{ height: 34 }} />
-      ))}
+    <div className="vault-index" data-testid="vault-index" data-state="loading">
+      <LoadingThread label="Reading the index" />
     </div>
   )
 }
