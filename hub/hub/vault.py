@@ -617,6 +617,11 @@ def check_lesson(block: Any) -> Dict[str, Any]:
         isinstance(r, dict) and isinstance(r.get("build"), str) for r in repeats
     ):
         raise VaultError("A lesson's repeats are a list of {build, entry, at}.")
+    helped = block.get("helped") or []
+    if not isinstance(helped, list) or not all(
+        isinstance(h, dict) and isinstance(h.get("build"), str) for h in helped
+    ):
+        raise VaultError("A lesson's helped entries are a list of {build, task, run, at}.")
     for key in ("challenge", "closed"):
         if block.get(key) is not None and not isinstance(block.get(key), dict):
             raise VaultError(f"A lesson's {key} is an object or null.")
@@ -639,6 +644,7 @@ def check_lesson(block: Any) -> Dict[str, Any]:
             },
         },
         "repeats": [dict(r) for r in repeats],
+        "helped": [dict(h) for h in helped],
         "challenge": block.get("challenge"),
         "closed": block.get("closed"),
         "last_validated": last_validated,

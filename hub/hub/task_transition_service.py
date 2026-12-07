@@ -1972,6 +1972,12 @@ async def apply_transition(
         send_back_lessons.fire_after_commit(
             session, task.project_id, task.id, trigger=send_back_lessons.TASK_APPROVED
         )
+        # Each lesson a build run of this task was pushed and named is credited with the task's
+        # build, and promoted once credited in two builds (`each-task-s-briefing-carries-the-few-
+        # items-that-matter`, D9). Never raises: the approval stands whatever happens there.
+        from . import context_pack
+
+        await context_pack.credit_after_approval(session, task)
         # A prerequisite is met at approval (FR-6): each task waiting on this one is asked again,
         # and released to its builder once nothing else holds it (FR-3).
         await release_waiting_dependents(session, task, actor)
