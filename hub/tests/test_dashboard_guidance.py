@@ -88,8 +88,12 @@ async def test_ac_first_time_right_the_guidance_keeps_values_numeric() -> None:
 
 
 def test_the_send_back_trap_shows_the_per_reason_breakdown_pivoted() -> None:
-    trap = dict(data_notes.TRAPS)["A send-back's run is the reviewer's, not the builder's"]
-    assert "`stacked_bar`" in trap
+    # The per-reason query lives in the note's worked queries, which the trap names (the compact
+    # reference carries every trap and must fit one result).
+    pointer = dict(data_notes.TRAPS)["A send-back's run is the reviewer's, not the builder's"]
+    assert "`stacked_bar`" in pointer and data_notes.SEND_BACKS_BY_REASON_SECTION in pointer
+    trap = dict(data_notes.QUERIES)[data_notes.SEND_BACKS_BY_REASON_SECTION]
+    assert "`stacked_bar`" in trap and trap in data_notes.NOTE_TEXT
     for reason in (
         "defect",
         "regression",

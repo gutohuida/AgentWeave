@@ -1951,6 +1951,38 @@ class VaultIndexHold(Base):
     __table_args__ = (PrimaryKeyConstraint("project_id", "entry_id", name="pk_vault_index_holds"),)
 
 
+class VaultIndexShow(Base):
+    """What one run's vault index showed, left out, or why it showed nothing.
+
+    `every-turn-carries-a-small-vault-index` (FR-9, FR-10, FR-11, migration 0211). Append-only,
+    staged with the run it describes. `outcome` is `shown` (`position` 1..N, in the order the turn
+    listed them), `left_out` (`reason` `index_full` or `held_out`), `none` (a run-level row, no
+    entry: the index listed no lesson) or `failed` (a run-level row, `reason` `vault_unreadable` or
+    `pins_unreadable`: the section was left out). Joins `vault_reads` on `run_id` to tell a lesson
+    shown and then read. Runs before this table existed have no row.
+    """
+
+    __tablename__ = "vault_index_shows"
+
+    # `vshow-` and 12 hex digits.
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), nullable=False)
+    # The run whose context carried the index.
+    run_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The lesson's vault id (`src-`); null on a run-level row.
+    entry_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # 1..N on a shown row, the order the turn listed it; null otherwise.
+    position: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # `shown`, `left_out`, `none` or `failed`.
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    # `index_full` or `held_out` on a left-out row; `vault_unreadable` or `pins_unreadable` on a
+    # failed one; null otherwise.
+    reason: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+    __table_args__ = (Index("ix_vault_index_shows_project_run", "project_id", "run_id"),)
+
+
 class AgentHeartbeat(Base):
     __tablename__ = "agent_heartbeats"
 

@@ -5,7 +5,6 @@ import contextlib
 import logging
 import re
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any, Dict, List, Literal, NamedTuple, Optional, Sequence, Tuple, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -2628,28 +2627,6 @@ async def write_copilot_home_after_commit(
         )
 
 
-async def _vault_index_lines(db: AsyncSession, project_id: str) -> List[str]:
-    """The Knowledge vault section, or nothing. A vault that cannot be read is left out rather
-    than failing the turn: the tools still answer, and say why."""
-    from ... import vault
-
-    try:
-        workspace = await project_workspace.resolve_project_workspace(db, project_id)
-        settings = await vault.get_settings(db, project_id)
-        # Counted as the agent's own map lists it: promoted lessons only (FR-12 of
-        # `lessons-are-items-with-a-trigger-scope-and-life-cycle`).
-        entries = await asyncio.to_thread(
-            vault.build_map,
-            workspace.root,
-            Path(settings["effective_private_location"]),
-            promoted_lessons_only=True,
-        )
-    except (project_workspace.ProjectWorkspaceError, OSError) as exc:
-        logger.warning("Vault index left out of %s's context: %s", project_id, exc)
-        return []
-    return vault.render_turn_index(entries)
-
-
 async def _render_hub_agent_context(
     *,
     agent: str,
@@ -3325,11 +3302,15 @@ async def _render_hub_agent_context(
             )
         lines.append("")
 
-    # The vault pointer (`a-vault-the-operator-fills-with-text-and-agents-can-read` D2): per turn,
-    # because it changes with every upload; absent when the vault is empty.
-    vault_lines = await _vault_index_lines(db, project_id)
-    if vault_lines:
-        lines.extend(vault_lines)
+    # The vault index (`every-turn-carries-a-small-vault-index`): per turn, because pins, holds
+    # and promotions change between turns, and so Copilot and OpenCode get it in the turn input;
+    # absent when the vault is empty or cannot be read. Its log rows go back to the trigger, which
+    # stages them against the run.
+    from ... import vault_turn_index
+
+    vault_index = await vault_turn_index.turn_index(db, project_id)
+    if vault_index.lines:
+        lines.extend(vault_index.lines)
         lines.append("")
 
     _part("stable")
@@ -3422,6 +3403,8 @@ async def _render_hub_agent_context(
         # The review agents the bullet named, empty when none was rendered (D8a): what a
         # Copilot turn's report is measured against.
         "copilot_review_agents": review_agent_names,
+        # What the vault index showed and left out, for the trigger to log against the run (FR-9).
+        "vault_index_shows": vault_index.rows,
     }
 
 
