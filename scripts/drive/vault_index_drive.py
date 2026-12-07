@@ -30,7 +30,7 @@ Checks (each prints `check <key>: reached=<yes|no> failed_at_assertion=<yes|no> 
   ranked-entry-second      in both, its second lesson line names RANKED
   tool-line-present        in both, the section holds the Contract's tool line, after its lessons
   shows-logged             `vault_index_shows` holds, for each run, `shown` rows naming PINNED at
-                           position 1 and RANKED at 2. Not reached while the table does not exist.
+                           position 1 and RANKED at 2. A missing table is no rows for any run.
 
 The three context checks are judged on the captured contexts whatever the others found, so on code
 without the feature each fails at its own assertion. A run whose context could not be captured
@@ -216,13 +216,16 @@ class Project:
         root = root / STAMP / "proj"
         root.mkdir(parents=True)
         git(root, "init", "-q", "-b", "main")
-        (root / "README.md").write_text("A throwaway project for the vault index drive.\n",
-                                        encoding="utf-8")
+        (root / "README.md").write_text(
+            "A throwaway project for the vault index drive.\n", encoding="utf-8"
+        )
         (root / ".gitignore").write_text(".agentweave/\n", encoding="utf-8")
         git(root, "add", "README.md", ".gitignore")
         git(root, "commit", "-q", "-m", "seed")
         self.root = root
-        code, out = api("POST", "/projects/open", {"path": str(root), "name": f"vault-index-{STAMP}"})
+        code, out = api(
+            "POST", "/projects/open", {"path": str(root), "name": f"vault-index-{STAMP}"}
+        )
         setup(code in (200, 201), f"the throwaway project opens ({code} {str(out)[:200]})")
         self.id = out["id"]
         self.base = f"/projects/{self.id}"
@@ -236,11 +239,14 @@ class Project:
         self.runs = []
 
     def agents(self):
-        code, runner = api("POST", f"{self.base}/runners",
-                           {"name": "Haiku", "cli": "claude", "model": HAIKU})
+        code, runner = api(
+            "POST", f"{self.base}/runners", {"name": "Haiku", "cli": "claude", "model": HAIKU}
+        )
         setup(code in (200, 201), f"a Haiku runner ({code} {str(runner)[:200]})")
         for name in (BUILDER, TALKER):
-            code, out = api("POST", f"{self.base}/agents", {"name": name, "runner_id": runner["id"]})
+            code, out = api(
+                "POST", f"{self.base}/agents", {"name": name, "runner_id": runner["id"]}
+            )
             setup(code in (200, 201), f"agent {name} on Haiku ({code} {str(out)[:200]})")
 
     def lessons(self):
@@ -258,28 +264,45 @@ class Project:
                 rule=rule,
                 reason="Because a reader scans the notes folder quickly.",
                 cites=["tt-vault-index-drive"],
-                origin={"kind": "retrospective", "build": builds[0], "task": None,
-                        "transition": None, "source": None},
+                origin={
+                    "kind": "retrospective",
+                    "build": builds[0],
+                    "task": None,
+                    "transition": None,
+                    "source": None,
+                },
                 paths=["notes/**"],
                 made_by={"job": "vault-index-drive"},
             )
             lesson_id = written["id"]
             async with sessions() as db:
-                await lessons.record_challenge(db, self.id, self.root, private, lesson_id,
-                                               verdict="stand", reason="written by the drive",
-                                               model="drive")
+                await lessons.record_challenge(
+                    db,
+                    self.id,
+                    self.root,
+                    private,
+                    lesson_id,
+                    verdict="stand",
+                    reason="written by the drive",
+                    model="drive",
+                )
                 block = None
                 for build in builds[1:]:
-                    block = await lessons.record_repeat(db, self.id, self.root, private,
-                                                        lesson_id, build=build, entry=lesson_id)
+                    block = await lessons.record_repeat(
+                        db, self.id, self.root, private, lesson_id, build=build, entry=lesson_id
+                    )
             return lesson_id, block
 
         try:
-            pinned, pblock = asyncio.run(promote(PINNED_RULE, [f"build-vid-a-{STAMP}",
-                                                               f"build-vid-b-{STAMP}"]))
-            ranked, rblock = asyncio.run(promote(RANKED_RULE, [f"build-vid-a-{STAMP}",
-                                                               f"build-vid-b-{STAMP}",
-                                                               f"build-vid-c-{STAMP}"]))
+            pinned, pblock = asyncio.run(
+                promote(PINNED_RULE, [f"build-vid-a-{STAMP}", f"build-vid-b-{STAMP}"])
+            )
+            ranked, rblock = asyncio.run(
+                promote(
+                    RANKED_RULE,
+                    [f"build-vid-a-{STAMP}", f"build-vid-b-{STAMP}", f"build-vid-c-{STAMP}"],
+                )
+            )
         except vault.VaultError as exc:
             setup(False, f"the Hub's lesson code refused the drive's lessons: {exc}")
         setup(
@@ -301,22 +324,34 @@ class Project:
             say("the pin route refused or does not exist: the turns are judged without a pin")
 
     def task(self):
-        code, out = api("POST", f"{self.base}/tasks",
-                        {"title": "Add notes/hello.txt", "description": TASK_MESSAGE,
-                         "assignee": BUILDER})
+        code, out = api(
+            "POST",
+            f"{self.base}/tasks",
+            {"title": "Add notes/hello.txt", "description": TASK_MESSAGE, "assignee": BUILDER},
+        )
         setup(code in (200, 201), f"the task is created ({code} {str(out)[:200]})")
         return out["id"]
 
     def stop(self, keep):
         for run_id, agent in self.runs:
-            if ro("select status from runs where id=? and status in ('queued','starting','running')",
-                  (run_id,)):
+            if ro(
+                "select status from runs where id=? and status in ('queued','starting','running')",
+                (run_id,),
+            ):
                 api("POST", f"{self.base}/agent/{agent}/stop", {})
         if keep:
             say(f"kept project {self.id} at {self.root}")
         else:
-            code, _ = api("DELETE", f"/projects/{self.id}")
-            say(f"removed project {self.id}: {code}")
+            # A 409 here has been a run still winding down; it deletes nothing, so ask again.
+            for _ in range(10):
+                code, out = api("DELETE", f"/projects/{self.id}")
+                if code != 409:
+                    break
+                time.sleep(3)
+            say(
+                f"removed project {self.id}: {code}"
+                + ("" if code in (200, 204) else f" {str(out)[:300]} (left on :{PORT})")
+            )
 
 
 # --------------------------------------------------------------------------- the turns
@@ -339,21 +374,29 @@ def turn(project, agent, message, label, task_id=None):
     body = {"agent": agent, "message": message}
     if task_id:
         body["task_id"] = task_id
-    before = {r[0] for r in ro("select id from runs where project_id=? and agent=?",
-                               (project.id, agent))}
+    before = {
+        r[0] for r in ro("select id from runs where project_id=? and agent=?", (project.id, agent))
+    }
     code, out = api("POST", f"{project.base}/agent/trigger", body)
     run_id = out.get("run_id") if isinstance(out, dict) else None
     if code < 300 and not run_id:
         # A queued trigger answers no run id yet: the run is the agent's first new one.
         end = time.time() + 120
         while time.time() < end and not run_id:
-            fresh = [r[0] for r in ro("select id from runs where project_id=? and agent=? "
-                                      "order by started_at", (project.id, agent))
-                     if r[0] not in before]
+            fresh = [
+                r[0]
+                for r in ro(
+                    "select id from runs where project_id=? and agent=? " "order by started_at",
+                    (project.id, agent),
+                )
+                if r[0] not in before
+            ]
             run_id = fresh[0] if fresh else None
             time.sleep(SAMPLE)
-    setup(code < 300 and bool(run_id), f"{label}: a turn of {agent} starts ({code} "
-                                       f"{json.dumps(out)[:300]})")
+    setup(
+        code < 300 and bool(run_id),
+        f"{label}: a turn of {agent} starts ({code} " f"{json.dumps(out)[:300]})",
+    )
     project.runs.append((run_id, agent))
     context, status, started = None, None, time.time()
     while time.time() - started < TURN_CAP:
@@ -369,8 +412,10 @@ def turn(project, agent, message, label, task_id=None):
         say(f"{label}: the turn did not end within {TURN_CAP} s; stopped it")
     if context is None:
         context = context_of(run_id, agent)
-    say(f"{label}: run {run_id} ended {status!r} after {int(time.time() - started)} s; context "
-        f"{'captured, ' + str(len(context)) + ' characters' if context else 'not captured'}")
+    say(
+        f"{label}: run {run_id} ended {status!r} after {int(time.time() - started)} s; context "
+        f"{'captured, ' + str(len(context)) + ' characters' if context else 'not captured'}"
+    )
     return run_id, context
 
 
@@ -403,48 +448,67 @@ def judge_contexts(project, contexts):
     for label, (run_id, ctx) in contexts.items():
         body = section(ctx)
         found[label] = (run_id, body, lesson_ids(body or []))
-    want = {"pinned-entry-in-context": (0, project.pinned, "PINNED"),
-            "ranked-entry-second": (1, project.ranked, "RANKED")}
+    want = {
+        "pinned-entry-in-context": (0, project.pinned, "PINNED"),
+        "ranked-entry-second": (1, project.ranked, "RANKED"),
+    }
     for key, (at, entry, name) in want.items():
         wrong = []
         for label, (run_id, body, ids) in found.items():
             if body is None:
                 wrong.append(f"{label} run {run_id}: no '{HEADING}' section")
             elif len(ids) <= at or ids[at] != entry:
-                wrong.append(f"{label} run {run_id}: lesson line {at + 1} is "
-                             f"{ids[at] if len(ids) > at else 'absent'} (lesson ids {ids}), "
-                             f"not {name} {entry}; section {' | '.join(body)[:300]!r}")
-        record(key, not wrong, "; ".join(wrong) or f"{name} {entry} is lesson line {at + 1} "
-                                                     "in both runs")
+                wrong.append(
+                    f"{label} run {run_id}: lesson line {at + 1} is "
+                    f"{ids[at] if len(ids) > at else 'absent'} (lesson ids {ids}), "
+                    f"not {name} {entry}; section {' | '.join(body)[:300]!r}"
+                )
+        record(
+            key,
+            not wrong,
+            "; ".join(wrong) or f"{name} {entry} is lesson line {at + 1} " "in both runs",
+        )
     wrong = []
     for label, (run_id, body, _ids) in found.items():
         if body is None:
             wrong.append(f"{label} run {run_id}: no '{HEADING}' section")
             continue
         tool = [i for i, line in enumerate(body) if TOOL_LINE in line]
-        last_lesson = max((i for i, line in enumerate(body) if LESSON_LINE.search(line)),
-                          default=-1)
+        last_lesson = max(
+            (i for i, line in enumerate(body) if LESSON_LINE.search(line)), default=-1
+        )
         if not tool:
-            wrong.append(f"{label} run {run_id}: the section does not hold the tool line "
-                         f"{TOOL_LINE!r}")
+            wrong.append(
+                f"{label} run {run_id}: the section does not hold the tool line " f"{TOOL_LINE!r}"
+            )
         elif tool[0] < last_lesson:
             wrong.append(f"{label} run {run_id}: the tool line comes before a lesson line")
     record("tool-line-present", not wrong, "; ".join(wrong) or "the tool line ends both sections")
 
 
 def judge_shows(project, contexts):
+    """A missing vault_index_shows table reads as no shown rows for each run, so on code without
+    the feature this check fails at its own assertion, as absent lesson lines do."""
     try:
         ro("select 1 from vault_index_shows limit 1")
+        table = True
     except sqlite3.OperationalError as exc:
-        unreached("shows-logged", f"no vault_index_shows table in {DB.name}: {exc}")
-        return
+        table = False
+        say(f"no vault_index_shows table in {DB.name} ({exc}): no run has shown rows")
     wrong = []
     for label, (run_id, _ctx) in contexts.items():
-        rows = ro("select entry_id, position from vault_index_shows where project_id=? and "
-                  "run_id=? and outcome='shown' order by position", (project.id, run_id))
+        rows = []
+        if table:
+            rows = ro(
+                "select entry_id, position from vault_index_shows where project_id=? and "
+                "run_id=? and outcome='shown' order by position",
+                (project.id, run_id),
+            )
         if [tuple(r) for r in rows[:2]] != [(project.pinned, 1), (project.ranked, 2)]:
-            wrong.append(f"{label} run {run_id}: shown rows {rows}, not "
-                         f"[({project.pinned}, 1), ({project.ranked}, 2)]")
+            wrong.append(
+                f"{label} run {run_id}: shown rows {rows}, not "
+                f"[({project.pinned}, 1), ({project.ranked}, 2)]"
+            )
     record("shows-logged", not wrong, "; ".join(wrong) or "both runs logged PINNED 1, RANKED 2")
 
 
@@ -457,8 +521,11 @@ def observe_reads(project, contexts):
             print(f"observation {label}-read-a-lesson: unknown -- {exc}", flush=True)
             continue
         read = [r[0] for r in rows if r[0] in (project.pinned, project.ranked)]
-        print(f"observation {label}-read-a-lesson: {'yes' if read else 'no'} -- vault_reads for "
-              f"run {run_id}: {[r[0] for r in rows]}", flush=True)
+        print(
+            f"observation {label}-read-a-lesson: {'yes' if read else 'no'} -- vault_reads for "
+            f"run {run_id}: {[r[0] for r in rows]}",
+            flush=True,
+        )
 
 
 def drive(project):
@@ -476,16 +543,21 @@ def drive(project):
 
 
 def baseline():
-    print("\nBASELINE (the drive_baseline shape; only reached checks belong in a baseline)",
-          flush=True)
+    print(
+        "\nBASELINE (the drive_baseline shape; only reached checks belong in a baseline)",
+        flush=True,
+    )
     left_out = []
     for key in KEYS:
         reached, failed, detail = checks.get(key, (False, False, "not reached"))
         if not reached:
             left_out.append(f"{key} ({detail[:200]})")
             continue
-        print(f"check {key}: reached=yes failed_at_assertion={'yes' if failed else 'no'} -- "
-              f"{detail[:700]}", flush=True)
+        print(
+            f"check {key}: reached=yes failed_at_assertion={'yes' if failed else 'no'} -- "
+            f"{detail[:700]}",
+            flush=True,
+        )
     if left_out:
         print("not reached, so not part of the baseline: " + "; ".join(left_out), flush=True)
 
