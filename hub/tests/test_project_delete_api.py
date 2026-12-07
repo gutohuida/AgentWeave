@@ -32,6 +32,8 @@ from hub.db.models import (
     Checkpoint,
     CheckpointNote,
     CheckTestOutcome,
+    ContextPush,
+    ContextPushUse,
     Conversation,
     Dashboard,
     DashboardVersion,
@@ -122,6 +124,10 @@ PROJECT_SCOPED_TABLE_NAMES = [
     # What the Hub detected or did about sibling tasks (`parallel-tasks-see-what-their-siblings-
     # changed`, D1).
     "task_collisions",
+    # What briefings were shown, and runs naming it (`each-task-s-briefing-carries-the-few-items-
+    # that-matter`, D2, D3).
+    "context_pushes",
+    "context_push_uses",
     "task_requirement_references",
     "task_integrations",
     "task_check_runs",
@@ -745,6 +751,27 @@ async def _seed_full_project(session, project_id: str, tag: str) -> None:
             kind="predicted_overlap",
             task_id=f"task-{tag}",
             paths=["x.py"],
+        )
+    )
+    session.add(
+        ContextPush(
+            id=f"cpush-{tag}",
+            project_id=project_id,
+            entry_id=f"ent-{tag}",
+            task_id=f"task-{tag}",
+            role="build",
+            outcome="none",
+            reason="no_trigger_signals",
+        )
+    )
+    session.add(
+        ContextPushUse(
+            id=f"cpuse-{tag}",
+            project_id=project_id,
+            push_id=f"cpush-{tag}",
+            run_id=f"run-{tag}",
+            kind="named",
+            where="task_notes",
         )
     )
     await session.flush()
