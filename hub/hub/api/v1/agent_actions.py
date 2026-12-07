@@ -586,6 +586,17 @@ async def submit_checkpoint_notes(
         warnings=list(body.warnings),
     )
     session.add(note)
+    # A lesson this run was pushed and names here counts as named (`each-task-s-briefing-carries-
+    # the-few-items-that-matter`, FR-9, D3).
+    from ... import context_pack
+
+    await context_pack.note_named(
+        session,
+        actor.project_id,
+        actor.run_id,
+        context_pack.CHECKPOINT_NOTES,
+        "\n".join([body.intent, *body.suspicions, *body.warnings]),
+    )
     await session.commit()
     await persist_event(
         session,
@@ -2058,6 +2069,12 @@ async def record_evidence(
             detail={"message": str(exc), "code": exc.code},
         ) from exc
 
+    # FR-9, D3: a pushed lesson named in the summary counts as named.
+    from ... import context_pack
+
+    await context_pack.note_named(
+        session, actor.project_id, actor.run_id, context_pack.EVIDENCE, body.summary
+    )
     await session.commit()
     if actor.run_id:
         run_liveness.runs_that_recorded_evidence.add(actor.run_id)

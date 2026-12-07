@@ -32,7 +32,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import project_workspace, spec_documents, vault
-from .db.models import ContextPush, SpecDocument, Task, TaskTransition
+from .db.models import (
+    ContextPush,
+    ContextPushUse,
+    InboundQueueEntry,
+    SpecDocument,
+    Task,
+    TaskTransition,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -582,3 +589,90 @@ async def record(
             await db.flush()
     except Exception:  # noqa: BLE001 -- the log is an aid; the briefing still goes out
         logger.warning("context pack log failed for %s", task_id, exc_info=True)
+
+
+# --- named (FR-9, D3) -----------------------------------------------------------------------------
+
+#: Where a run named a lesson it was pushed.
+TASK_NOTES, EVIDENCE, CHECKPOINT_NOTES, VERDICT = (
+    "task_notes",
+    "evidence",
+    "checkpoint_notes",
+    "verdict",
+)
+NAMED = "named"
+
+
+def _named_in(lesson_id: str, text: str) -> bool:
+    """Whether *lesson_id* appears in *text* as a whole id, not inside a longer one."""
+    return re.search(rf"(?<![\w-]){re.escape(lesson_id)}(?![\w-])", text) is not None
+
+
+async def _pushed_to_run(db: AsyncSession, project_id: str, run_id: str) -> List[ContextPush]:
+    """The pushed rows of every briefing delivered to *run_id*: those of the queue entries it
+    received (D2), and those recorded against the run itself where no entry exists (D8)."""
+    delivered = select(InboundQueueEntry.id).where(
+        InboundQueueEntry.project_id == project_id,
+        InboundQueueEntry.delivered_in_run_id == run_id,
+    )
+    rows = await db.execute(
+        select(ContextPush)
+        .where(
+            ContextPush.project_id == project_id,
+            ContextPush.outcome == PUSHED,
+            ContextPush.lesson_id.is_not(None),
+            (ContextPush.entry_id.in_(delivered))
+            | (ContextPush.entry_id.is_(None) & (ContextPush.run_id == run_id)),
+        )
+        .order_by(ContextPush.sequence)
+    )
+    return list(rows.scalars().all())
+
+
+async def note_named(
+    db: AsyncSession, project_id: str, run_id: Optional[str], where: str, text: Optional[str]
+) -> None:
+    """Stage a `named` row in *db*'s transaction for each lesson pushed to *run_id* whose id
+    appears in *text*, which the run wrote at *where* (D3): one row per push per run per place,
+    so naming it again there adds nothing. An id the run was not pushed adds no row. Never
+    raises: written under a savepoint, so the write it rides on goes through whatever happens."""
+    if not run_id or not text:
+        return
+    try:
+        async with db.begin_nested():
+            pushes = [
+                p
+                for p in await _pushed_to_run(db, project_id, run_id)
+                if _named_in(p.lesson_id or "", text)
+            ]
+            if not pushes:
+                return
+            seen = set(
+                (
+                    await db.execute(
+                        select(ContextPushUse.push_id).where(
+                            ContextPushUse.project_id == project_id,
+                            ContextPushUse.run_id == run_id,
+                            ContextPushUse.where == where,
+                            ContextPushUse.push_id.in_([p.id for p in pushes]),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            db.add_all(
+                ContextPushUse(
+                    id=f"cpuse-{uuid.uuid4().hex[:12]}",
+                    project_id=project_id,
+                    push_id=push.id,
+                    run_id=run_id,
+                    kind=NAMED,
+                    where=where,
+                )
+                for push in pushes
+                if push.id not in seen
+            )
+            await db.flush()
+    except Exception:  # noqa: BLE001 -- counting is an aid; the agent's write still goes through
+        logger.warning("context pack named log failed for run %s", run_id, exc_info=True)

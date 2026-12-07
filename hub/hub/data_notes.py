@@ -61,6 +61,30 @@ group by sh.entry_id
 order by 2 desc, 1
 limit 50"""
 
+#: The pushed-lesson funnel (`each-task-s-briefing-carries-the-few-items-that-matter`, FR-10): per
+#: lesson and role, how many runs it was pushed to, how many of those read it, how many named it,
+#: for one period. The trap quotes it, and the tests run it as quoted.
+PUSHED_LESSONS_QUERY = """with pushes as (  -- each lesson pushed, with the run that received it
+  select p.id as push_id, p.lesson_id, p.role,
+         coalesce(e.delivered_in_run_id, p.run_id) as run_id
+  from context_pushes p
+  left join inbound_queue_entries e on e.id = p.entry_id
+  where p.outcome = 'pushed'
+    and p.created_at >= '2026-12-01' and p.created_at < '2027-01-01'),  -- the period
+runs_pushed as (  -- one row per lesson per run it reached
+  select distinct lesson_id, role, run_id from pushes where run_id is not null)
+select rp.lesson_id as "Lesson",
+       rp.role as "Role",
+       count(*) as "Pushed",
+       sum(exists (select 1 from vault_reads r
+                   where r.run_id = rp.run_id and r.entry_id = rp.lesson_id)) as "Read",
+       sum(exists (select 1 from context_push_uses u join pushes x on x.push_id = u.push_id
+                   where u.run_id = rp.run_id and x.lesson_id = rp.lesson_id
+                     and u.kind = 'named')) as "Named"
+from runs_pushed rp
+group by rp.lesson_id, rp.role
+order by 3 desc, 1, 2"""
+
 #: The known traps, as (heading, text). The note is seeded with all of them; a note seeded before
 #: a trap was added gets that trap appended at the next seeding, never rewritten.
 TRAPS: Tuple[Tuple[str, str], ...] = (
@@ -227,6 +251,35 @@ order by 3 desc
 row is written again only when its result changed, so count rows as changes, not pairs; a pair's
 current state is its newest row (highest `sequence`). `paths` is a JSON list (`json_each`).
 `tasks.declared_files` `[]` means unknown, not "touches nothing".""",
+    ),
+    (
+        "Pushed lessons: pushed, read and named",
+        f"""A lesson the Hub put in a build or review briefing (its "Shown because" or "Lessons the builder
+was shown" section) is a `context_pushes` row with `outcome = 'pushed'`; `role` is `build` (a
+builder's run) or `review` (a reviewer's). Other outcomes are decisions, not pushes: `skipped` (a
+matching lesson left out, `reason` says why), `none` and `failed` (the briefing carried no lesson).
+A row is keyed by the queue entry its briefing was composed into (`entry_id`), because the entry
+exists before any run does: the run that received it is that entry's
+`inbound_queue_entries.delivered_in_run_id`, null until it is delivered. A review briefed without
+an entry has `entry_id` null and `run_id` set instead. Count runs, not rows: one run can receive a
+lesson in two entries.
+
+**Read** is not stored: it is a `vault_reads` row for the lesson's id in the run that received it.
+A read in any other run, of the same agent or not, does not count. **Named** is a
+`context_push_uses` row (`kind = 'named'`): the run wrote the lesson's id in the task notes it set
+(`where = 'task_notes'`), an evidence summary (`evidence`), its checkpoint notes
+(`checkpoint_notes`) or, reviewing, its verdict notes (`verdict`). Only an id the run was pushed
+counts; commit messages are not scanned. Named is a lower bound on use, not proof: an agent can
+follow a lesson without writing its id, and writing the id does not show it was followed (in a
+review's verdict it usually marks a lesson *not* followed). Pushes made before these tables existed
+have no row.
+
+Per lesson and role for one period (change both dates); for the period's total, drop
+`rp.lesson_id` from the select and the `group by`:
+
+```sql
+{PUSHED_LESSONS_QUERY}
+```""",
     ),
 )
 
