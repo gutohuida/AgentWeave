@@ -401,6 +401,9 @@ def _listed_settings(project_id: str, row: Optional[VaultSettings]) -> Dict[str,
         "private_location": chosen,
         "effective_private_location": chosen or str(default_private_location(project_id)),
         "default_visibility": row.default_visibility if row is not None else DEFAULT_VISIBILITY,
+        # How many lessons every turn's index lists (`every-turn-carries-a-small-vault-index`);
+        # chosen through `vault_pins.set_size`, which refuses any other value.
+        "index_size": (row.index_size if row is not None else None) or "medium",
     }
 
 

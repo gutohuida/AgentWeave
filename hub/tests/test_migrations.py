@@ -37,7 +37,7 @@ ALEMBIC_INI = Path(__file__).parent.parent / "hub" / "alembic.ini"
 # The revision `alembic upgrade head` must land on. Named once so the assertion and its failure
 # message cannot disagree — they did, for two head bumps, telling anyone debugging a failure to go
 # read the wrong migration.
-HEAD_REVISION = "0209"
+HEAD_REVISION = "0210"
 
 
 # ---------------------------------------------------------------------------
@@ -6496,3 +6496,67 @@ def test_migration_0206_adds_the_vault_use_funnel_and_round_trips(tmp_path) -> N
         kept = conn.execute("SELECT identifier FROM spec_requirements").fetchall()
     assert not {"vault_searches", "vault_reads"} & tables
     assert "facts" not in columns and kept == [("FR-1",)]
+
+
+# ---------------------------------------------------------------------------------------------
+# 0210 -- the vault index's size, pins and kept-out lessons (`every-turn-carries-a-small-vault-
+# index`, task pins-and-size). An existing vault_settings row reads `medium`; the downgrade drops
+# the two tables and the column and keeps the row's other choices.
+# ---------------------------------------------------------------------------------------------
+
+
+def test_migration_vault_index_pins_adds_size_and_tables_and_downgrade_drops_only_them(
+    tmp_path,
+) -> None:
+    db_file = tmp_path / "index.db"
+    db_url = f"sqlite+aiosqlite:///{db_file}"
+    _run(_create_all_at(db_url))
+    with sqlite3.connect(db_file) as conn:
+        before = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        conn.execute("DROP TABLE vault_index_pins")
+        conn.execute("DROP TABLE vault_index_holds")
+        conn.execute("ALTER TABLE vault_settings DROP COLUMN index_size")
+        conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+        conn.execute("INSERT INTO alembic_version (version_num) VALUES ('0209')")
+        conn.execute(
+            "INSERT INTO projects (id, name, created_at) VALUES ('p', 'p', '2026-01-01T00:00:00Z')"
+        )
+        conn.execute(
+            "INSERT INTO vault_settings (project_id, default_visibility, updated_at) "
+            "VALUES ('p', 'private', '2026-01-01T00:00:00Z')"
+        )
+        conn.commit()
+
+    _upgrade_to(db_url, "0210")
+
+    with sqlite3.connect(db_file) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert tables == before | {"alembic_version"}
+        assert conn.execute(
+            "SELECT default_visibility, index_size FROM vault_settings"
+        ).fetchone() == ("private", "medium")
+        pins = {r[1]: r for r in conn.execute("PRAGMA table_info(vault_index_pins)")}
+        assert set(pins) == {"project_id", "entry_id", "position", "pinned_at"}
+        holds = {r[1]: r for r in conn.execute("PRAGMA table_info(vault_index_holds)")}
+        assert set(holds) == {"project_id", "entry_id", "held_at"}
+        conn.execute(
+            "INSERT INTO vault_index_pins (project_id, entry_id, position, pinned_at) "
+            "VALUES ('p', 'src-aaaaaaaaaaaa', 1, '2026-01-01T00:00:00Z')"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO vault_index_pins (project_id, entry_id, position, pinned_at) "
+                "VALUES ('p', 'src-aaaaaaaaaaaa', 2, '2026-01-01T00:00:00Z')"
+            )
+        conn.commit()
+
+    _downgrade_to(db_url, "0209")
+
+    with sqlite3.connect(db_file) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(vault_settings)")}
+        assert conn.execute("SELECT default_visibility FROM vault_settings").fetchone() == (
+            "private",
+        )
+    assert "index_size" not in columns
+    assert tables == (before - {"vault_index_pins", "vault_index_holds"}) | {"alembic_version"}
