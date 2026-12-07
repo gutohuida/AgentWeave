@@ -2680,6 +2680,24 @@ async def _trigger_agent_directly(
         # (`_bind` below) would refuse the new CLI's session after the turn had already run.
         set_provider_session(conversation, None, None)
 
+    if review_context is not None:
+        # What the turn context showed a reviewer of work outside a flow, logged against this run
+        # and committed with it (`each-task-s-briefing-carries-the-few-items-that-matter`, D8).
+        from ... import context_pack
+
+        reviewed = await session.get(Task, review_context.task_id)
+        outside_flow = await context_pack.outside_flow_review(session, reviewed)
+        if outside_flow is not None and reviewed is not None:
+            await context_pack.record(
+                session,
+                project_id,
+                None,
+                reviewed.id,
+                context_pack.REVIEW,
+                outside_flow,
+                run_id=run_id,
+            )
+
     delivered = []
     if queue_entry_ids:
         try:

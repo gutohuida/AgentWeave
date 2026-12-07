@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from . import (
+    context_pack,
     dependency_gate,
     landing_queue,
     requirement_evidence,
@@ -4439,6 +4440,7 @@ async def _compose_loop_briefing(
     *,
     is_review: bool,
     agent: str,
+    pack: Optional[context_pack.Pack] = None,
 ) -> str:
     """The context a loop firing gets ahead of the operator's own message (design D5): purpose,
     the claimed queue item, the prior firing's checkpoint if one exists, and a one-line queue
@@ -4487,6 +4489,11 @@ async def _compose_loop_briefing(
     firing's work is concluded. Stated for a loop as well as a flow, because the lifecycle is the
     same in both -- but *what completing causes* is stated only where it is true, which is the same
     split the tier statement above already draws.
+
+    **`pack` is the caller's** (`each-task-s-briefing-carries-the-few-items-that-matter`, D2, D7):
+    chosen by `context_pack.for_briefing` before the queue entry exists, rendered here only through
+    `context_pack`'s renderers, and recorded by the caller against the entry it then writes. None
+    renders no lessons section.
     """
     lines: list[str] = ["# Loop briefing", ""]
 
@@ -4542,6 +4549,9 @@ async def _compose_loop_briefing(
             duty = await review_turn.test_duty_lines(session, claimed_task)
             if duty:
                 lines.extend([*duty, ""])
+            # The lessons the builder was shown, to check they were followed (`each-task-s-
+            # briefing-carries-the-few-items-that-matter`, FR-7, D7).
+            lines.extend(context_pack.lines_for(pack, is_review=True))
         if not is_review:
             lines.extend(await _briefing_revision_lines(session, claimed_task))
             # What running siblings share with this task (`parallel-tasks-see-what-their-siblings-
@@ -4549,6 +4559,9 @@ async def _compose_loop_briefing(
             from . import sibling_awareness
 
             lines.extend(await sibling_awareness.briefing_lines(session, claimed_task))
+            # The lessons chosen for this build, after the sibling lines and apart from them
+            # (FR-4, FR-6).
+            lines.extend(context_pack.lines_for(pack, is_review=False))
 
     if loop.purpose:
         lines.append(f"Purpose: {loop.purpose}")
@@ -5131,6 +5144,7 @@ class JobScheduler:
                 return False
 
             content = job.message
+            pack: Optional[context_pack.Pack] = None
             # Who this firing is actually for. `job.agent` until a selection says otherwise
             # (design D2) — a job with no loop has no selection to say anything, so it stays the
             # job's own agent and this variable changes nothing for it.
@@ -5333,6 +5347,13 @@ class JobScheduler:
                     # so nothing to be reviewing.
                     is_review=bool(selection is not None and selection.is_review),
                 )
+                # Chosen before the entry exists and recorded against it below, in its
+                # transaction (`each-task-s-briefing-carries-the-few-items-that-matter`, D2).
+                pack = await context_pack.for_briefing(
+                    session,
+                    claimed_task,
+                    is_review=bool(selection is not None and selection.is_review),
+                )
                 briefing = await _compose_loop_briefing(
                     session,
                     loop,
@@ -5340,6 +5361,7 @@ class JobScheduler:
                     prior_checkpoint,
                     is_review=bool(selection is not None and selection.is_review),
                     agent=acting_agent,
+                    pack=pack,
                 )
                 content = f"{briefing}\n{job.message}"
 
@@ -5408,6 +5430,15 @@ class JobScheduler:
                 ),
             )
             session.add(entry)
+            if pack is not None and claimed_task is not None:
+                await context_pack.record(
+                    session,
+                    job.project_id,
+                    entry.id,
+                    claimed_task.id,
+                    context_pack.role_of(bool(selection is not None and selection.is_review)),
+                    pack,
+                )
             # The firing genuinely becomes "in progress" here, not at `JobRun` creation above —
             # `status="fired"` there only means "successfully enqueued"; every early-return
             # above this point (skip, loop-stopped) overwrites it with `"skipped"` first, so
@@ -5870,8 +5901,9 @@ class JobScheduler:
         session.add(run)
 
         prior_checkpoint = await _briefing_checkpoint(session, loop, task, is_review=is_review)
+        pack = await context_pack.for_briefing(session, task, is_review=is_review)
         briefing = await _compose_loop_briefing(
-            session, loop, task, prior_checkpoint, is_review=is_review, agent=agent
+            session, loop, task, prior_checkpoint, is_review=is_review, agent=agent, pack=pack
         )
         entry = new_entry(
             project_id=job.project_id,
@@ -5891,6 +5923,10 @@ class JobScheduler:
             task_id=task.id if not is_review else None,
         )
         session.add(entry)
+        if pack is not None:
+            await context_pack.record(
+                session, job.project_id, entry.id, task.id, context_pack.role_of(is_review), pack
+            )
         # `run_count` is not touched here: it counts firings, not dispatches (design D1,
         # `a-firing-is-counted-once-however-many-agents-it-starts`) — the primary path already
         # stamped it once for this firing, and an additional selection is the same firing reaching

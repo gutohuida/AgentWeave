@@ -1312,6 +1312,77 @@ class TaskCollision(Base):
     __table_args__ = (Index("ix_task_collisions_project_created", "project_id", "created_at"),)
 
 
+class ContextPush(Base):
+    """A lesson pushed to or skipped for a briefing, or why it had none.
+
+    Append-only, never updated (`each-task-s-briefing-carries-the-few-items-that-matter`, D2, D7,
+    migration 0209). Keyed by the queue entry the briefing was composed into (`entry_id`), because the entry exists
+    before any run does; the run is the entry's `delivered_in_run_id`. A review whose briefing has
+    no entry (a reviewer handed hand-assigned work, D8) sets `run_id` instead. A run-level row
+    (`outcome` `none` or `failed`) has no `lesson_id`. This table is the only record of what a build
+    was shown: "shown again" and the reviewer's lessons both read it.
+    """
+
+    __tablename__ = "context_pushes"
+
+    # Ordered by an autoincrement key, for the reason `TaskCollision` is: the rows of one briefing
+    # are staged in one flush and share a timestamp.
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # `cpush-` and 12 hex digits.
+    id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), nullable=False)
+    # `inbound_queue_entries.id`; null only where no entry exists (D8).
+    entry_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    # Set only where no entry exists (D8).
+    run_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    task_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    # `build` or `review`.
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    # The lesson's vault id; null on a run-level row.
+    lesson_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # `pushed`, `skipped`, `none` or `failed`.
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    # 1-3 on a pushed row, else null.
+    rank: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # JSON list of the dimensions matched: `path`, `capability`, `reason_class`.
+    matched: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    # The declared file, capability or reason class matched, in words.
+    matched_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    shown_again: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
+    # Why a row is not a push: `over_cap`, `unchallenged`, `rejected`, `retired`,
+    # `no_trigger_signals`, `nothing_matched`, `all_ineligible`, `builder_selection_failed`, or
+    # `selection_failed: <error>`.
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+    __table_args__ = (Index("ix_context_pushes_project_created", "project_id", "created_at"),)
+
+
+class ContextPushUse(Base):
+    """A run naming a lesson it was pushed.
+
+    Append-only: one row per push per run per place it wrote the id
+    (`each-task-s-briefing-carries-the-few-items-that-matter`, D3, migration 0209).
+    """
+
+    __tablename__ = "context_push_uses"
+
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # `cpuse-` and 12 hex digits.
+    id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), nullable=False)
+    # `context_pushes.id`.
+    push_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    run_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    # `named`.
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    # `task_notes`, `evidence`, `checkpoint_notes` or `verdict`.
+    where: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+
 class RunDivergence(Base):
     """One occurrence of a bound run ending without its task moving.
 
