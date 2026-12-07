@@ -31,7 +31,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import project_workspace, spec_documents, vault
+from . import lessons, project_workspace, spec_documents, vault
 from .db.models import (
     ContextPush,
     ContextPushUse,
@@ -676,3 +676,77 @@ async def note_named(
             await db.flush()
     except Exception:  # noqa: BLE001 -- counting is an aid; the agent's write still goes through
         logger.warning("context pack named log failed for run %s", run_id, exc_info=True)
+
+
+# --- credit on approval (D9) ----------------------------------------------------------------------
+
+#: The places a build run's naming counts toward promotion; a reviewer's `verdict` never does.
+CREDITED = (TASK_NOTES, EVIDENCE, CHECKPOINT_NOTES)
+
+
+async def _named_by_builds(db: AsyncSession, project_id: str, task_id: str) -> Dict[str, str]:
+    """The lessons a build run of *task_id* was pushed and named in its task notes, evidence or
+    checkpoint notes, each with the first run that named it."""
+    rows = await db.execute(
+        select(ContextPush.lesson_id, ContextPushUse.run_id)
+        .join(ContextPushUse, ContextPushUse.push_id == ContextPush.id)
+        .where(
+            ContextPush.project_id == project_id,
+            ContextPush.task_id == task_id,
+            ContextPush.role == BUILD,
+            ContextPush.outcome == PUSHED,
+            ContextPush.lesson_id.is_not(None),
+            ContextPushUse.project_id == project_id,
+            ContextPushUse.kind == NAMED,
+            ContextPushUse.where.in_(CREDITED),
+        )
+        .order_by(ContextPushUse.sequence)
+    )
+    named: Dict[str, str] = {}
+    for lesson_id, run_id in rows.all():
+        named.setdefault(lesson_id, run_id)
+    return named
+
+
+async def credit_on_approval(
+    db: AsyncSession, project_id: str, project_root: Path, private_root: Path, task: Task
+) -> List[str]:
+    """Credit each lesson a build run of *task*, just approved, was pushed and named: one `helped`
+    entry `{build, task, run, at}` per lesson per task, `build` being the task's build or
+    `task:<id>` for a task in none, then evaluate its promotion (D9). A task sent back and approved
+    again is credited once. Answers the lessons credited this time."""
+    named = await _named_by_builds(db, project_id, task.id)
+    build = task.build_id or f"task:{task.id}"
+    credited: List[str] = []
+    for lesson_id, run_id in named.items():
+        entry = {"build": build, "task": task.id, "run": run_id, "at": lessons._now()}
+
+        def add(current: Dict[str, Any], entry: Dict[str, Any] = entry) -> Dict[str, Any]:
+            helped = list(current.get("helped") or [])
+            if any(h.get("task") == entry["task"] for h in helped):
+                return current
+            return {**current, "helped": [*helped, entry]}
+
+        try:
+            await asyncio.to_thread(vault.update_lesson, project_root, private_root, lesson_id, add)
+        except vault.VaultError:
+            logger.warning("lesson %s named by %s is gone; not credited", lesson_id, task.id)
+            continue
+        await lessons.evaluate_promotion(db, project_id, project_root, private_root, lesson_id)
+        credited.append(lesson_id)
+    return credited
+
+
+async def credit_after_approval(db: AsyncSession, task: Task) -> None:
+    """The approval path's hook for `credit_on_approval`: nothing to do when no build run of the
+    task named a lesson, and never raises, so a failure here neither refuses nor rolls back the
+    approval it rides on (D9)."""
+    try:
+        # Under a savepoint, so a database error here leaves the approval's transaction usable.
+        async with db.begin_nested():
+            if not await _named_by_builds(db, task.project_id, task.id):
+                return
+            root, private = await _roots(db, task.project_id)
+            await credit_on_approval(db, task.project_id, root, private, task)
+    except Exception:  # noqa: BLE001 -- crediting is an aid; the approval stands
+        logger.warning("crediting named lessons failed for %s", task.id, exc_info=True)
