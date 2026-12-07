@@ -909,13 +909,31 @@ async def _record_merge(
         landing.landed_sha = carried_by
     landing.ended_at = _now()
     merged = any(result.outcome == ti.MERGED for result in results)
-    project_id = task.project_id
+    project_id, task_id = task.project_id, task.id
+    merges = [
+        (result.target_branch, result.merged_sha)
+        for result in results
+        if result.outcome == ti.MERGED and result.target_branch and result.merged_sha
+    ]
     if merged:
         _redrain_after_commit(session, project_id)
     await session.commit()
     await _announce(session, [landing_id])
     if merged and root is not None:
         await _refresh_reachability(project_id, root)
+        # The task's work, as the merge commit that put it on main, brought into the running tasks
+        # that changed the same files, as a batch's landing does
+        # (`parallel-tasks-see-what-their-siblings-changed`, FR-7, D6).
+        from . import sibling_awareness
+
+        for branch, merge_commit in merges:
+            parent = await blocking.run(
+                project_checks._git, root, "rev-parse", "--verify", "--quiet", f"{merge_commit}^1"
+            )
+            before = parent.stdout.strip() if parent.returncode == 0 else ""
+            sibling_awareness.schedule_bring_in_landed(
+                project_id, branch, [(task_id, before, merge_commit)]
+            )
 
 
 def _record(
@@ -2554,6 +2572,18 @@ async def _record_landed(
         run = await session.get(TaskCheckRun, check_run_id) if check_run_id else None
         ran_on_landed = run is not None and bool(prefixes) and run.merged_sha == prefixes[-1]
     await _refresh_reachability(project_id, root)
+    # Each landed task's work, as the commit that put it on main, brought into the running tasks
+    # that changed the same files (`parallel-tasks-see-what-their-siblings-changed`, FR-7, D6).
+    from . import sibling_awareness
+
+    sibling_awareness.schedule_bring_in_landed(
+        project_id,
+        main_branch,
+        [
+            (landing.task_id, before, prefix)
+            for landing, before, prefix in zip(landings, previous, prefixes, strict=True)
+        ],
+    )
     if ran_on_landed:
         # Main is now exactly the tree this run checked: a run on main's tree (`failures-already-
         # known-are-on-a-list-not-re-argued`, FR-3, FR-4). Not where the batch was narrowed, whose

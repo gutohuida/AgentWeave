@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from hub import flow_advance, main, project_checks, worktrees
+from hub import flow_advance, main, project_checks, sibling_awareness, worktrees
 from hub.db.engine import async_session_factory
 from hub.db.models import Stall, Task, TaskCheckRun, TaskTransition
 
@@ -83,14 +83,26 @@ def _conflicting_main(repo: Path, filename: str = "ledger.py") -> None:
     commit_on_branch(repo, "main", filename, "x = 'main'\n", create=False)
 
 
+def conflict_after_hand_in(monkeypatch) -> None:
+    """The conflict reaches the check run, not the hand-in: main moved after the builder handed
+    its work in (`parallel-tasks-see-what-their-siblings-changed` refuses a conflict known at the
+    hand-in, FR-5). The check run's merge-needed send-back is what these tests are about."""
+
+    async def nothing_known(session, task, *, agent=None):
+        return sibling_awareness.HandIn()
+
+    monkeypatch.setattr(sibling_awareness, "check_hand_in", nothing_known)
+
+
 # ---------------------------------------------------------------------------------------------
 # FR-7 conflict-goes-to-builder
 # ---------------------------------------------------------------------------------------------
 
 
 async def test_a_conflict_goes_back_to_its_builder_and_is_not_run_again_until_the_branch_moves(
-    app, tmp_path
+    app, tmp_path, monkeypatch
 ):
+    conflict_after_hand_in(monkeypatch)
     await _builder_task(tmp_path, content="x = 1\n")
     await _configure([_lint(tmp_path)])
     _conflicting_main(tmp_path)
@@ -146,6 +158,7 @@ async def test_a_conflicts_send_back_waits_for_the_completion_to_commit(app, tmp
     (`update_task_for_actor`, F1084's shape). Here everything the move scheduled runs to its end
     before the commit, every time, so that second ask is what sends it back (AW-55).
     """
+    conflict_after_hand_in(monkeypatch)
     await _builder_task(tmp_path, content="x = 1\n")
     await _configure([_lint(tmp_path)])
     _conflicting_main(tmp_path)
