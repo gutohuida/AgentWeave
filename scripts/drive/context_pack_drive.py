@@ -544,12 +544,17 @@ def main():
                 pass
         stop_hub(proc)
     log(f"\nper-check result ({int(time.time() - started)}s, artefacts {TESTBED}):")
+    # Only reached checks print as `check` lines, so the output pastes into a drive_baseline as is.
     for key in CHECK_KEYS:
-        reached, passed, detail = verdict.get(key, (False, False, "not reached"))
-        log(
-            f"check {key}: reached={'yes' if reached else 'no'} "
-            f"failed_at_assertion={'yes' if reached and not passed else 'no'} -- {detail[:600]}"
-        )
+        if key in verdict:
+            reached, passed, detail = verdict[key]
+            log(
+                f"check {key}: reached={'yes' if reached else 'no'} "
+                f"failed_at_assertion={'yes' if reached and not passed else 'no'} -- {detail[:600]}"
+            )
+    unreached = [k for k in CHECK_KEYS if k not in verdict]
+    if unreached:
+        log(f"\nnot reached (not part of any baseline): {', '.join(unreached)}")
     sys.exit(0 if all(verdict.get(k, (0, 0))[1] for k in CHECK_KEYS) else 1)
 
 
