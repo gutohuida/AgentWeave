@@ -1313,11 +1313,10 @@ class TaskCollision(Base):
 
 
 class ContextPush(Base):
-    """One decision the Hub made about a lesson for a briefing: pushed, skipped, or why the
-    briefing carried none. Append-only, never updated (`each-task-s-briefing-carries-the-few-items-
-    that-matter`, D2, D7, migration 0209).
+    """A lesson pushed to or skipped for a briefing, or why it had none.
 
-    Keyed by the queue entry the briefing was composed into (`entry_id`), because the entry exists
+    Append-only, never updated (`each-task-s-briefing-carries-the-few-items-that-matter`, D2, D7,
+    migration 0209). Keyed by the queue entry the briefing was composed into (`entry_id`), because the entry exists
     before any run does; the run is the entry's `delivered_in_run_id`. A review whose briefing has
     no entry (a reviewer handed hand-assigned work, D8) sets `run_id` instead. A run-level row
     (`outcome` `none` or `failed`) has no `lesson_id`. This table is the only record of what a build
@@ -1362,8 +1361,11 @@ class ContextPush(Base):
 
 
 class ContextPushUse(Base):
-    """A run naming a lesson it was pushed in what it wrote: append-only, one row per push per run
-    per place (`each-task-s-briefing-carries-the-few-items-that-matter`, D3, migration 0209)."""
+    """A run naming a lesson it was pushed.
+
+    Append-only: one row per push per run per place it wrote the id
+    (`each-task-s-briefing-carries-the-few-items-that-matter`, D3, migration 0209).
+    """
 
     __tablename__ = "context_push_uses"
 
