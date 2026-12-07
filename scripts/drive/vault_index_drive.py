@@ -48,7 +48,9 @@ It never starts a Hub and never uses :8000.
 
 VAULT_INDEX_DRIVE_PROFILE names another profile directory (its bootstrap-key.txt and
 agentweave.db) when :8010 runs on a fresh one; write its key first from GET /api/v1/setup/token
-(`.claude/reference/hubs.md`).
+(`.claude/reference/hubs.md`). The baseline was taken that way (operator, 2026-12-07): the trial
+profile's database lagged this checkout's migrations, so a throwaway Hub was started from this
+checkout's hub/ on :8010 with a fresh profile.
 """
 
 import argparse
@@ -476,10 +478,16 @@ def drive(project):
 def baseline():
     print("\nBASELINE (the drive_baseline shape; only reached checks belong in a baseline)",
           flush=True)
+    left_out = []
     for key in KEYS:
         reached, failed, detail = checks.get(key, (False, False, "not reached"))
-        print(f"check {key}: reached={'yes' if reached else 'no'} "
-              f"failed_at_assertion={'yes' if failed else 'no'} -- {detail[:700]}", flush=True)
+        if not reached:
+            left_out.append(f"{key} ({detail[:200]})")
+            continue
+        print(f"check {key}: reached=yes failed_at_assertion={'yes' if failed else 'no'} -- "
+              f"{detail[:700]}", flush=True)
+    if left_out:
+        print("not reached, so not part of the baseline: " + "; ".join(left_out), flush=True)
 
 
 def main():
