@@ -337,12 +337,37 @@ async def test_data_note_query_counts_the_funnel(app, auth_headers) -> None:
 
 
 async def test_the_trap_says_what_named_means() -> None:
-    traps = dict(data_notes.TRAPS)
-    text = traps["Pushed lessons: pushed, read and named"]
-    assert data_notes.PUSHED_LESSONS_QUERY in text
-    assert "lower bound" in text
+    trap = dict(data_notes.TRAPS)[data_notes.PUSHED_LESSONS_TRAP]
+    assert data_notes.PUSHED_LESSONS_TRAP == "Pushed lessons: pushed, read and named"
+    assert "lower bound" in trap and "context_push_uses" in trap
+    # The trap names where its worked query is, and the note carries it whole, with the detail.
+    assert data_notes.PUSHED_LESSONS_SECTION in trap and data_notes.NOTE_ID in trap
+    section = dict(data_notes.QUERIES)[data_notes.PUSHED_LESSONS_SECTION]
+    assert data_notes.PUSHED_LESSONS_QUERY in section and "lower bound" in section
     for where in ("task_notes", "evidence", "checkpoint_notes", "verdict"):
-        assert f"`{where}`" in text or f"'{where}'" in text
-    assert "Pushed lessons: pushed, read and named" in data_notes.NOTE_TEXT
+        assert f"`{where}`" in section or f"'{where}'" in section
+    for heading in (data_notes.PUSHED_LESSONS_TRAP, data_notes.PUSHED_LESSONS_SECTION):
+        assert f"### {heading}" in data_notes.NOTE_TEXT
+    assert data_notes.PUSHED_LESSONS_QUERY in data_notes.NOTE_TEXT
     # The search funnel beside it is unchanged.
     assert data_notes.FUNNEL_QUERY.startswith("with shown as (")
+
+
+async def test_a_note_seeded_before_gets_the_worked_query(tmp_path) -> None:
+    """A note seeded without the trap and its query gets both appended, the rest untouched."""
+    from hub import vault
+
+    root, private = tmp_path / "project", tmp_path / "private"
+    root.mkdir()
+    old = data_notes.NOTE_TEXT.split(f"### {data_notes.PUSHED_LESSONS_TRAP}")[0]
+    vault.seed_source(
+        root, private, entry_id=data_notes.NOTE_ID, name=data_notes.NOTE_NAME,
+        type="note", content=old, added_by="hub",
+    )  # fmt: skip
+    assert data_notes.seed(root, private) is not None
+    text = vault.read_entry(root, private, data_notes.NOTE_ID, 0)["content"]
+    assert text.startswith(old)
+    assert data_notes.PUSHED_LESSONS_QUERY in text
+    for heading in (data_notes.PUSHED_LESSONS_TRAP, data_notes.PUSHED_LESSONS_SECTION):
+        assert text.count(f"### {heading}") == 1, heading
+    assert data_notes.seed(root, private) is None, "seeded twice"

@@ -64,6 +64,8 @@ limit 50"""
 #: The pushed-lesson funnel (`each-task-s-briefing-carries-the-few-items-that-matter`, FR-10): per
 #: lesson and role, how many runs it was pushed to, how many of those read it, how many named it,
 #: for one period. The trap quotes it, and the tests run it as quoted.
+PUSHED_LESSONS_TRAP = "Pushed lessons: pushed, read and named"
+PUSHED_LESSONS_SECTION = "Worked query: pushed lessons, read and named"
 PUSHED_LESSONS_QUERY = """with pushes as (  -- each lesson pushed, with the run that received it
   select p.id as push_id, p.lesson_id, p.role,
          coalesce(e.delivered_in_run_id, p.run_id) as run_id
@@ -253,7 +255,22 @@ current state is its newest row (highest `sequence`). `paths` is a JSON list (`j
 `tasks.declared_files` `[]` means unknown, not "touches nothing".""",
     ),
     (
-        "Pushed lessons: pushed, read and named",
+        PUSHED_LESSONS_TRAP,
+        f"""A lesson put in a briefing is a `context_pushes` row with `outcome = 'pushed'`, `role` `build`
+or `review`; the run that got it is its entry's `inbound_queue_entries.delivered_in_run_id` (its
+own `run_id` where `entry_id` is null). Read: a `vault_reads` row for the lesson in that run.
+Named: a `context_push_uses` row, the run having written the id in its task notes, an evidence
+summary, its checkpoint notes or its verdict. Named is a lower bound on use, not proof. Count runs,
+not rows. The worked query, and the detail: "{PUSHED_LESSONS_SECTION}" in the data note `{NOTE_ID}`.""",
+    ),
+)
+
+#: Worked queries too long for a trap, as (heading, text): the note carries them in full, while the
+#: dashboard reference carries only the traps, which point here (its compact form has to fit one
+#: tool result). A note seeded before one was known gets it appended.
+QUERIES: Tuple[Tuple[str, str], ...] = (
+    (
+        PUSHED_LESSONS_SECTION,
         f"""A lesson the Hub put in a build or review briefing (its "Shown because" or "Lessons the builder
 was shown" section) is a `context_pushes` row with `outcome = 'pushed'`; `role` is `build` (a
 builder's run) or `review` (a reviewer's). Other outcomes are decisions, not pushes: `skipped` (a
@@ -376,7 +393,7 @@ naming the tables and columns it concerns.
 ## Traps
 
 """ + (
-    "\n".join(_section(h, t) for h, t in TRAPS)
+    "\n".join(_section(h, t) for h, t in TRAPS + QUERIES)
     + f"\n{_EXAMPLES_HEADING}\n\n{_EXAMPLES_INTRO}\n"
     + "\n".join(_example(k, q, sql) for k, q, sql in EXAMPLES)
     + f"\n{_ADDED_BY_AGENTS}\n"
@@ -403,7 +420,7 @@ def seed(project_root: Path, private_root: Path) -> Optional[Dict[str, Any]]:
         project_root,
         private_root,
         NOTE_ID,
-        [(f"### {h}", "\n" + _section(h, t)) for h, t in TRAPS]
+        [(f"### {h}", "\n" + _section(h, t)) for h, t in TRAPS + QUERIES]
         + [(_EXAMPLES_HEADING, f"\n{_EXAMPLES_HEADING}\n\n{_EXAMPLES_INTRO}")]
         + [(f"### {_example_heading(k, q)}", "\n" + _example(k, q, sql)) for k, q, sql in EXAMPLES],
     )
