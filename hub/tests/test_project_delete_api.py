@@ -92,6 +92,8 @@ from hub.db.models import (
     TurnUsage,
     UnlistedTestFailure,
     VaultFetch,
+    VaultIndexHold,
+    VaultIndexPin,
     VaultRead,
     VaultReader,
     VaultSearch,
@@ -166,6 +168,9 @@ PROJECT_SCOPED_TABLE_NAMES = [
     "vault_readers",
     "vault_searches",
     "vault_reads",
+    # The vault index's pins and kept-out lessons (`every-turn-carries-a-small-vault-index`).
+    "vault_index_pins",
+    "vault_index_holds",
     "trace_spans",
     "trace_settings",
     "event_logs",
@@ -446,6 +451,8 @@ async def _seed_full_project(session, project_id: str, tag: str) -> None:
             run_id=f"run-{tag}",
         )
     )
+    session.add(VaultIndexPin(project_id=project_id, entry_id=f"src-pin-{tag}", position=1))
+    session.add(VaultIndexHold(project_id=project_id, entry_id=f"src-hold-{tag}"))
     session.add(AgentHeartbeat(id=f"heartbeat-{tag}", project_id=project_id, agent=f"agent-{tag}"))
     session.add(
         AgentOutput(id=f"output-{tag}", project_id=project_id, agent=f"agent-{tag}", content="hi")

@@ -249,7 +249,15 @@ async def record_challenge(
             changed["closed"] = _closed("challenger", reason)
         return changed
 
-    await asyncio.to_thread(vault.update_lesson, project_root, private_root, lesson_id, record)
+    after = await asyncio.to_thread(
+        vault.update_lesson, project_root, private_root, lesson_id, record
+    )
+    if after["state"] == RETIRED:
+        # A retired lesson leaves the vault index with its pin or hold
+        # (`every-turn-carries-a-small-vault-index`, FR-18).
+        from . import vault_pins
+
+        await vault_pins.release(db, project_id, [lesson_id])
     return await evaluate_promotion(db, project_id, project_root, private_root, lesson_id)
 
 
