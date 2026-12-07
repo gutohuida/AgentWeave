@@ -66,6 +66,9 @@ TASK_REFERENCES: List[Reference] = [
     # The collision record about a task goes with it; a sibling's row naming it keeps its own task.
     ("task_collisions", "task_id", DELETE),
     ("task_collisions", "other_task_id", CLEAR),
+    # What a task's briefings were shown goes with it (`each-task-s-briefing-carries-the-few-
+    # items-that-matter`, D2).
+    ("context_pushes", "task_id", DELETE),
     ("task_check_runs", "task_id", DELETE),
     # A known failure outlives its fix task: the entry stays listed with no owner (FR-1, FR-5);
     # the last task an unlisted failure was held against goes with that task (FR-13).
