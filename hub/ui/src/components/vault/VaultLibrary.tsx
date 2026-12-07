@@ -273,7 +273,7 @@ export function VaultLibrary(props: VaultLibraryProps) {
     : filter.kind === 'overview'
       ? 'Overview'
       : filter.kind === 'index'
-        ? 'Agents’ index'
+        ? 'Profiles’ index'
       : filter.kind === 'facts'
         ? 'Facts'
         : filter.kind === 'all'
@@ -334,7 +334,7 @@ export function VaultLibrary(props: VaultLibraryProps) {
           {props.index ? (
             <SideRow
               icon="pin"
-              label="Agents’ index"
+              label="Profiles’ index"
               active={filter.kind === 'index'}
               testId="vault-side-index"
               onClick={() => setFilter({ kind: 'index' })}

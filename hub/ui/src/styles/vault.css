@@ -422,7 +422,6 @@ button.vault-index-line:focus-visible { outline: none; box-shadow: 0 0 0 2px var
 .vault-index-pin { display: flex; flex-direction: column; gap: 8px; }
 .vault-index-pin-label { font-size: 12px; font-weight: 500; color: var(--text-2); }
 .vault-index-pin-room { font-size: 13px; color: var(--text); }
-.vault-index-skeleton { height: 14px; border-radius: var(--radius-sm); background: var(--surface-2); }
 @media (max-width: 720px) {
   .vault-index-row { grid-template-columns: 22px minmax(0, 1fr); }
   .vault-index-end { grid-column: 2; }
