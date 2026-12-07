@@ -416,6 +416,50 @@ async def review_pack(db: AsyncSession, project_id: str, task: Task) -> List[Pac
     return (await review(db, project_id, task)).lessons
 
 
+async def for_build(db: AsyncSession, project_id: str, task: Task) -> Pack:
+    """`build_pack` for a composer that holds only a session: the project's root and private vault
+    location resolved here. Never raises (FR-11)."""
+    try:
+        root, private = await _roots(db, project_id)
+    except Exception as exc:  # noqa: BLE001 -- the briefing goes out without the section
+        logger.warning("context pack could not resolve the vault for %s", task.id, exc_info=True)
+        return Pack(failed=f"{SELECTION_FAILED}: {type(exc).__name__}: {exc}"[:500])
+    return await build_pack(db, project_id, root, private, task)
+
+
+async def for_briefing(
+    db: AsyncSession, task: Optional[Task], *, is_review: bool
+) -> Optional[Pack]:
+    """The pack a run on *task* is briefed with: the review's (D7) or a fresh build selection.
+    None when there is no task, so nothing is recorded."""
+    if task is None:
+        return None
+    if is_review:
+        return await review(db, task.project_id, task)
+    return await for_build(db, task.project_id, task)
+
+
+def lines_for(pack: Optional[Pack], *, is_review: bool) -> List[str]:
+    """The section *pack* renders to in a briefing, with the blank line that separates it, or
+    nothing."""
+    if pack is None:
+        return []
+    lines = review_lines(pack.lessons) if is_review else briefing_lines(pack)
+    return [*lines, ""] if lines else []
+
+
+def role_of(is_review: bool) -> str:
+    return REVIEW if is_review else BUILD
+
+
+async def outside_flow_review(db: AsyncSession, task: Optional[Task]) -> Optional[Pack]:
+    """What a review of hand-assigned work is shown in its turn context (D8); None for a task a
+    loop or flow briefs, whose briefing carries it instead."""
+    if task is None or task.loop_id:
+        return None
+    return await review(db, task.project_id, task)
+
+
 # --- rendering ------------------------------------------------------------------------------------
 
 
