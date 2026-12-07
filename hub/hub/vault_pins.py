@@ -42,9 +42,7 @@ LABEL: Dict[str, str] = {size: label for size, label, _lessons in SIZES}
 DEFAULT_SIZE = "medium"
 
 #: The line every turn's section ends with, shared by the renderer and the view (Contract).
-TOOL_LINE = (
-    "Search the vault with vault_search, read an entry with vault_read, browse it with vault_map."
-)
+TOOL_LINE = vault.TOOL_LINE
 
 #: Older use counts half every this many days (algorithm 'lesson use score').
 HALF_LIFE_DAYS = 30.0
@@ -225,11 +223,16 @@ class _Lesson:
         return not self.archived and self.block.get("state") == "promoted"
 
 
-def _lessons(project_root: Path, private_root: Path) -> Dict[str, _Lesson]:
+def lessons_by_id(listed: Sequence[Dict[str, Any]]) -> Dict[str, _Lesson]:
+    """*listed* (as `vault.list_lessons` answers) keyed by id, as `select_index` takes them."""
     return {
         one["id"]: _Lesson(one["id"], one["lesson"], bool(one["archived"]), one["created_at"] or "")
-        for one in vault.list_lessons(project_root, private_root)
+        for one in listed
     }
+
+
+def _lessons(project_root: Path, private_root: Path) -> Dict[str, _Lesson]:
+    return lessons_by_id(vault.list_lessons(project_root, private_root))
 
 
 def select_index(

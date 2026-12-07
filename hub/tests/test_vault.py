@@ -498,10 +498,12 @@ async def test_an_empty_vault_adds_nothing_to_a_turn(app, auth_headers, add_agen
 
 
 @pytest.mark.asyncio
-async def test_a_turn_names_the_vault_in_one_line_in_its_per_turn_part(
+async def test_a_vault_without_lessons_gives_a_turn_the_heading_and_tool_line(
     app, auth_headers, add_agent
 ) -> None:
-    """The operator's choice (2026-10-09): a one-line pointer, not an index of entries."""
+    """`every-turn-carries-a-small-vault-index` FR-1, FR-10 (retiring the 2026-10-09 one-line
+    pointer): sources that are not lessons are never listed; the per-turn part carries the heading
+    and the tool line alone."""
     await add_agent("vaulter")
     first = await _upload(app, auth_headers, name="First meeting")
     second = await _upload(app, auth_headers, name="Refund rules", type="rules")
@@ -509,16 +511,13 @@ async def test_a_turn_names_the_vault_in_one_line_in_its_per_turn_part(
     per_turn = rendered["per_turn"]
     assert "Knowledge vault" not in rendered["stable"]
     section = per_turn[per_turn.index("### Knowledge vault") :].split(chr(10) * 2)[0].splitlines()
-    assert len(section) == 2, section
-    line = section[1]
-    assert "2 entries" in line
-    assert "vault_map()" in line and "vault_read(" in line
+    assert section == ["### Knowledge vault", f"- {vault.TOOL_LINE}"], section
     assert first["id"] not in per_turn and second["id"] not in per_turn
     assert "Refund rules" not in per_turn
 
 
 @pytest.mark.asyncio
-async def test_the_pointer_stays_one_line_however_large_the_vault(
+async def test_the_section_does_not_grow_with_the_vault(
     app, auth_headers, add_agent, tmp_path
 ) -> None:
     await add_agent("vaulter")
@@ -534,30 +533,26 @@ async def test_the_pointer_stays_one_line_however_large_the_vault(
     rendered = await _context()
     per_turn = rendered["per_turn"]
     section = per_turn[per_turn.index("### Knowledge vault") :].split(chr(10) * 2)[0].splitlines()
-    assert len(section) == 2, section
-    assert "200 entries" in section[1]
+    assert section == ["### Knowledge vault", f"- {vault.TOOL_LINE}"], section
     assert "src-" not in per_turn
 
 
-def test_turn_index_names_search_first_whatever_the_size() -> None:
-    # agents-can-search-and-navigate-the-vault FR-11 (turn-line): search to find an entry, the map
-    # as a paged browse, no entry named, one line that differs only in the count.
-    small = vault.render_turn_index([{"id": f"src-{i:012x}"} for i in range(3)])
-    large = vault.render_turn_index([{"id": f"fct-{i:012x}"} for i in range(3000)])
-    for lines in (small, large):
-        assert len(lines) == 2 and lines[0] == "### Knowledge vault"
-        line = lines[1]
-        assert "`vault_search(query)` finds the entries" in line
-        assert "`vault_map()` browses them a page at a time" in line
-        assert line.index("vault_search") < line.index("vault_map")
-        assert "src-" not in line and "fct-" not in line
-    assert small[1].replace("with 3 entries", "with 3000 entries") == large[1]
-
-
-def test_one_entry_is_named_in_the_singular() -> None:
-    lines = vault.render_turn_index([{"id": "src-0123456789ab"}])
-    assert "with 1 entry (" in lines[1]
-    assert vault.render_turn_index([]) == []
+def test_turn_index_lists_the_lessons_given_then_the_tool_line() -> None:
+    # every-turn-carries-a-small-vault-index FR-1, FR-7, FR-10: the heading, one line per selected
+    # lesson ending with its id, then the Contract's tool line; with none, heading and tool line.
+    lessons = [
+        {"entry_id": "src-0123456789ab", "line": "When editing a.py: Do the thing."},
+        {"entry_id": "src-ba9876543210", "line": "Another rule."},
+    ]
+    assert vault.render_turn_index(lessons) == [
+        "### Knowledge vault",
+        "- When editing a.py: Do the thing. (src-0123456789ab)",
+        "- Another rule. (src-ba9876543210)",
+        f"- {vault.TOOL_LINE}",
+    ]
+    assert vault.render_turn_index([]) == ["### Knowledge vault", f"- {vault.TOOL_LINE}"]
+    line = vault.TOOL_LINE
+    assert line.index("vault_search") < line.index("vault_read") < line.index("vault_map")
 
 
 # ---------------------------------------------------------------------------
