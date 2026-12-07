@@ -1,0 +1,678 @@
+"""The lessons a task's briefing carries, chosen for that task, and the log of every choice
+(`each-task-s-briefing-carries-the-few-items-that-matter`, D1, D4, D5, D6, D7 and the Contract).
+
+A deterministic function the briefing composers call while they compose (D1): no model, no job,
+nothing to wait for. For a build run it selects the lessons whose trigger matches the task -- a
+trigger path matching one of the task's declared files, a trigger capability among those its
+specification document changes, or, on a rebuild after a send-back, a trigger reason class equal to
+that send-back's (D4) -- keeps only promoted lessons and candidates whose challenge stood (FR-2),
+ranks them and keeps three (FR-3). A review run is shown exactly what the task's latest build entry
+was shown (D7); it makes no selection of its own.
+
+`context_pushes` is the one record of what a build was shown: every push, every matching lesson
+skipped and why, and, when nothing was pushed, why not (FR-8). "Shown again" and the reviewer's
+lessons both read it. All the text is rendered here, by `briefing_lines` and `review_lines`; the
+composers never write the wording themselves.
+
+Knowledge delivery is an aid: any failure to read or match lessons answers a pack with `failed` set
+and no lessons, so the briefing goes out without the section (FR-11), and `record` never raises.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from . import project_workspace, spec_documents, vault
+from .db.models import (
+    ContextPush,
+    ContextPushUse,
+    InboundQueueEntry,
+    SpecDocument,
+    Task,
+    TaskTransition,
+)
+
+logger = logging.getLogger(__name__)
+
+SECTION_HEADING = "## Shown because"
+REVIEW_HEADING = "## Lessons the builder was shown — check they were followed"
+#: The most characters either section takes, heading included (FR-5).
+SECTION_LIMIT = 2500
+#: The most lessons a build run is shown (FR-3).
+CAP = 3
+
+BUILD, REVIEW = "build", "review"
+PUSHED, SKIPPED, NONE, FAILED = "pushed", "skipped", "none", "failed"
+PATH, CAPABILITY, REASON_CLASS = "path", "capability", "reason_class"
+DIMENSIONS = (PATH, CAPABILITY, REASON_CLASS)
+
+# Why a matching lesson was not pushed, and why a briefing carried none.
+OVER_CAP = "over_cap"
+UNCHALLENGED = "unchallenged"
+NO_TRIGGER_SIGNALS = "no_trigger_signals"
+NOTHING_MATCHED = "nothing_matched"
+ALL_INELIGIBLE = "all_ineligible"
+BUILDER_SELECTION_FAILED = "builder_selection_failed"
+NO_BUILD_ENTRY = "no_build_entry"
+SELECTION_FAILED = "selection_failed"
+
+_PROMOTED, _CANDIDATE, _REJECTED, _RETIRED = "promoted", "candidate", "rejected", "retired"
+#: How `matched_value` joins the values of a lesson that matched on more than one dimension.
+_VALUE_SEPARATOR = "; "
+_CUT = "…"
+
+
+@dataclass
+class PackItem:
+    lesson_id: str
+    rank: int
+    state: str
+    matched: List[str]
+    matched_value: str
+    shown_again: bool = False
+    rule: str = ""
+    reason: str = ""
+    #: The send-back's reason class a repeated lesson is shown again after, where there is one.
+    again_after: Optional[str] = None
+
+
+@dataclass
+class Skip:
+    lesson_id: str
+    reason: str
+    matched: List[str]
+    matched_value: str
+
+
+@dataclass
+class Pack:
+    lessons: List[PackItem] = field(default_factory=list)
+    skips: List[Skip] = field(default_factory=list)
+    none_reason: Optional[str] = None
+    failed: Optional[str] = None
+
+
+# --- matching (D4) -------------------------------------------------------------------------------
+
+
+def _norm(path: str) -> str:
+    path = path.strip().replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+def _glob_regex(pattern: str) -> "re.Pattern[str]":
+    """*pattern* as a regular expression: `**` crosses directories, `*` and `?` do not."""
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z")
+
+
+def _stem(pattern: str) -> str:
+    """The directories of *pattern* before its first wildcard, with a trailing `/`, or the whole
+    path when it has none."""
+    parts = pattern.split("/")
+    for index, part in enumerate(parts):
+        if any(ch in part for ch in "*?["):
+            return "/".join(parts[:index]) + "/" if index else ""
+    return pattern
+
+
+def _beneath(inner: str, outer: str) -> bool:
+    """Whether *inner* is *outer* or lies beneath it as a directory."""
+    outer = outer.rstrip("/")
+    return bool(outer) and (inner.rstrip("/") == outer or inner.startswith(outer + "/"))
+
+
+def path_matches(trigger: str, declared: str) -> bool:
+    """Whether a lesson's trigger path matches a task's declared file (D4): the glob matches it,
+    or one is a directory prefix of the other."""
+    trigger, declared = _norm(trigger), _norm(declared)
+    if not trigger or not declared:
+        return False
+    if _glob_regex(trigger).match(declared.rstrip("/")):
+        return True
+    stem = _stem(trigger)
+    if stem != trigger:
+        # A glob: a declared directory the glob's fixed part lies beneath matches it.
+        return bool(stem) and declared.endswith("/") and _beneath(stem, declared)
+    return _beneath(declared, trigger) or _beneath(trigger, declared)
+
+
+def _capability_key(path: str) -> str:
+    path = _norm(path).rstrip("/")
+    return path[: -len("/spec.json")] if path.endswith("/spec.json") else path
+
+
+def _match(
+    trigger: Dict[str, Any],
+    files: Sequence[str],
+    capabilities: Sequence[str],
+    reason_class: Optional[str],
+) -> Tuple[List[str], List[str]]:
+    """The dimensions a lesson's trigger matches the task on, and the task's value for each."""
+    dimensions: List[str] = []
+    values: List[str] = []
+    paths = trigger.get("paths") or []
+    hit = next((f for f in files for p in paths if path_matches(p, f)), None)
+    if hit is not None:
+        dimensions.append(PATH)
+        values.append(hit)
+    capability = trigger.get("capability")
+    if capability:
+        key = _capability_key(capability)
+        found = next((c for c in capabilities if _capability_key(c) == key), None)
+        if found is not None:
+            dimensions.append(CAPABILITY)
+            values.append(found)
+    if reason_class and reason_class in (trigger.get("reason_classes") or []):
+        dimensions.append(REASON_CLASS)
+        values.append(reason_class)
+    return dimensions, values
+
+
+def _ineligible(block: Dict[str, Any]) -> Optional[str]:
+    """Why a lesson may not be pushed, or None when it may (FR-2)."""
+    state = block.get("state")
+    if state == _PROMOTED:
+        return None
+    if state == _CANDIDATE:
+        verdict = (block.get("challenge") or {}).get("verdict")
+        return None if verdict == "stand" else UNCHALLENGED
+    return state if state in (_REJECTED, _RETIRED) else str(state)
+
+
+# --- what the task brings -------------------------------------------------------------------------
+
+
+async def _document_scope(db: AsyncSession, task: Task) -> Tuple[List[str], List[str]]:
+    """The files *task*'s spec task declares and the capabilities its document changes, from the
+    document's payload. Neither for a task of no document. Raises what reading it raises."""
+    if not task.spec_document_id:
+        return [], []
+    document = await db.get(SpecDocument, task.spec_document_id)
+    if document is None:
+        return [], []
+    workspace = await project_workspace.resolve_project_workspace(db, task.project_id)
+    payload = await asyncio.to_thread(spec_documents.read_payload, workspace, document.path) or {}
+    files: List[str] = []
+    for entry in payload.get("tasks") or []:
+        if (
+            isinstance(entry, dict)
+            and task.spec_task_key
+            and entry.get("key") == task.spec_task_key
+        ):
+            files = [p for p in entry.get("files") or [] if isinstance(p, str)]
+            break
+    link = payload.get("capabilities")
+    changes = link.get("changes") if isinstance(link, dict) else None
+    return files, [c for c in changes or [] if isinstance(c, str)]
+
+
+async def _send_back_class(db: AsyncSession, project_id: str, task_id: str) -> Optional[str]:
+    """The reason class of the task's latest send-back, or None for a task never sent back: a
+    build run briefed after one is a rebuild."""
+    return await db.scalar(
+        select(TaskTransition.reason_class)
+        .where(
+            TaskTransition.project_id == project_id,
+            TaskTransition.task_id == task_id,
+            TaskTransition.to_status == "revision_needed",
+        )
+        .order_by(TaskTransition.sequence.desc())
+        .limit(1)
+    )
+
+
+async def _latest_build_rows(db: AsyncSession, project_id: str, task_id: str) -> List[ContextPush]:
+    """Every row of the task's most recent build briefing, in the order written; none for a task
+    never briefed for a build (D7)."""
+    latest = await db.scalar(
+        select(ContextPush)
+        .where(
+            ContextPush.project_id == project_id,
+            ContextPush.task_id == task_id,
+            ContextPush.role == BUILD,
+        )
+        .order_by(ContextPush.sequence.desc())
+        .limit(1)
+    )
+    if latest is None:
+        return []
+    query = select(ContextPush).where(
+        ContextPush.project_id == project_id,
+        ContextPush.task_id == task_id,
+        ContextPush.role == BUILD,
+    )
+    if latest.entry_id is not None:
+        query = query.where(ContextPush.entry_id == latest.entry_id)
+    else:
+        query = query.where(ContextPush.entry_id.is_(None), ContextPush.run_id == latest.run_id)
+    return list((await db.execute(query.order_by(ContextPush.sequence))).scalars().all())
+
+
+def _rank(found: List[Tuple[Dict[str, Any], List[str], List[str]]]) -> None:
+    """Order *found* in place (FR-3): promoted before candidates, then more dimensions matched,
+    then the more recently validated, then by id, so the same input always gives the same order."""
+    found.sort(key=lambda f: f[0]["id"])
+    found.sort(key=lambda f: f[0]["lesson"].get("last_validated") or "", reverse=True)
+    found.sort(key=lambda f: (0 if f[0]["lesson"]["state"] == _PROMOTED else 1, -len(f[1])))
+
+
+async def build_pack(
+    db: AsyncSession, project_id: str, project_root: Path, private_root: Path, task: Task
+) -> Pack:
+    """The lessons a build run on *task* is shown, ranked, with every matching lesson not shown
+    and why, or why none is. Never raises: a failure answers `failed` and no lessons (FR-11)."""
+    try:
+        return await _build_pack(db, project_id, project_root, private_root, task)
+    except Exception as exc:  # noqa: BLE001 -- the briefing goes out without the section
+        logger.warning("context pack selection failed for %s", task.id, exc_info=True)
+        return Pack(failed=f"{SELECTION_FAILED}: {type(exc).__name__}: {exc}"[:500])
+
+
+async def _build_pack(
+    db: AsyncSession, project_id: str, project_root: Path, private_root: Path, task: Task
+) -> Pack:
+    document_files, capabilities = await _document_scope(db, task)
+    files = list(dict.fromkeys([*(task.declared_files or []), *document_files]))
+    reason_class = await _send_back_class(db, project_id, task.id)
+    if not files and not capabilities and not reason_class:
+        return Pack(none_reason=NO_TRIGGER_SIGNALS)
+
+    kept = await asyncio.to_thread(vault.list_lessons, project_root, private_root)
+    eligible: List[Tuple[Dict[str, Any], List[str], List[str]]] = []
+    ineligible: List[Tuple[Dict[str, Any], List[str], List[str], str]] = []
+    for entry in kept:
+        if entry.get("archived"):
+            continue
+        block = entry["lesson"]
+        dimensions, values = _match(block.get("trigger") or {}, files, capabilities, reason_class)
+        if not dimensions:
+            continue
+        why = _ineligible(block)
+        if why is None:
+            eligible.append((entry, dimensions, values))
+        else:
+            ineligible.append((entry, dimensions, values, why))
+    if not eligible and not ineligible:
+        return Pack(none_reason=NOTHING_MATCHED)
+
+    _rank(eligible)
+    previous = {
+        row.lesson_id
+        for row in await _latest_build_rows(db, project_id, task.id)
+        if row.outcome == PUSHED
+    }
+    pack = Pack()
+    for index, (entry, dimensions, values) in enumerate(eligible):
+        value = _VALUE_SEPARATOR.join(values)
+        if index >= CAP:
+            pack.skips.append(Skip(entry["id"], OVER_CAP, dimensions, value))
+            continue
+        block = entry["lesson"]
+        again = entry["id"] in previous
+        pack.lessons.append(
+            PackItem(
+                lesson_id=entry["id"],
+                rank=index + 1,
+                state=block["state"],
+                matched=dimensions,
+                matched_value=value,
+                shown_again=again,
+                rule=block.get("rule") or "",
+                reason=block.get("reason") or "",
+                again_after=reason_class if again else None,
+            )
+        )
+    for entry, dimensions, values, why in sorted(ineligible, key=lambda f: f[0]["id"]):
+        pack.skips.append(Skip(entry["id"], why, dimensions, _VALUE_SEPARATOR.join(values)))
+    if not pack.lessons:
+        pack.none_reason = ALL_INELIGIBLE
+    return pack
+
+
+# --- the review run (D7) -------------------------------------------------------------------------
+
+
+async def _roots(db: AsyncSession, project_id: str) -> Tuple[Path, Path]:
+    workspace = await project_workspace.resolve_project_workspace(db, project_id)
+    settings = await vault.get_settings(db, project_id)
+    return workspace.root, Path(settings["effective_private_location"])
+
+
+async def review(db: AsyncSession, project_id: str, task: Task) -> Pack:
+    """What a review run on *task* is shown: the pushed lessons of the task's latest build entry,
+    in their rank, with no selection of its own. None when that build was shown none (its reason
+    carried over), when its selection failed (`builder_selection_failed`), or when the task has no
+    build entry. Never raises."""
+    try:
+        rows = await _latest_build_rows(db, project_id, task.id)
+        if not rows:
+            return Pack(none_reason=NO_BUILD_ENTRY)
+        if any(row.outcome == FAILED for row in rows):
+            return Pack(none_reason=BUILDER_SELECTION_FAILED)
+        pushed = sorted((r for r in rows if r.outcome == PUSHED), key=lambda r: r.rank or 0)
+        if not pushed:
+            reason = next((r.reason for r in rows if r.outcome == NONE and r.reason), None)
+            return Pack(none_reason=reason or ALL_INELIGIBLE)
+        blocks = await _blocks(db, project_id, [row.lesson_id for row in pushed])
+        items = []
+        for row in pushed:
+            block = blocks.get(row.lesson_id or "") or {}
+            items.append(
+                PackItem(
+                    lesson_id=row.lesson_id or "",
+                    rank=row.rank or 0,
+                    state=block.get("state") or "",
+                    matched=list(row.matched or []),
+                    matched_value=row.matched_value or "",
+                    shown_again=row.shown_again,
+                    rule=block.get("rule") or "",
+                    reason=block.get("reason") or "",
+                )
+            )
+        return Pack(lessons=items)
+    except Exception as exc:  # noqa: BLE001 -- the review goes out without the section
+        logger.warning("context pack review failed for %s", task.id, exc_info=True)
+        return Pack(failed=f"{SELECTION_FAILED}: {type(exc).__name__}: {exc}"[:500])
+
+
+async def _blocks(
+    db: AsyncSession, project_id: str, lesson_ids: Iterable[Optional[str]]
+) -> Dict[str, Dict[str, Any]]:
+    """The current blocks of *lesson_ids*; an unreadable vault answers none, and the review then
+    names the ids alone."""
+    wanted = {i for i in lesson_ids if i}
+    try:
+        root, private = await _roots(db, project_id)
+        kept = await asyncio.to_thread(vault.list_lessons, root, private)
+    except Exception:  # noqa: BLE001 -- ids alone still let the reviewer vault_read them
+        logger.warning("context pack could not read lessons for a review", exc_info=True)
+        return {}
+    return {entry["id"]: entry["lesson"] for entry in kept if entry["id"] in wanted}
+
+
+async def review_pack(db: AsyncSession, project_id: str, task: Task) -> List[PackItem]:
+    """The pushed rows of the task's latest build entry, as items (D7)."""
+    return (await review(db, project_id, task)).lessons
+
+
+# --- rendering ------------------------------------------------------------------------------------
+
+
+def _because(item: PackItem) -> str:
+    words = {
+        PATH: "the declared file {}",
+        CAPABILITY: "the capability {}",
+        REASON_CLASS: "the send-back's reason class '{}'",
+    }
+    values = item.matched_value.split(_VALUE_SEPARATOR) if item.matched_value else []
+    parts = [words.get(d, "{}").format(v) for d, v in zip(item.matched, values, strict=False)]
+    line = "  Shown because it matches " + (", and ".join(parts) or "this task") + "."
+    if item.shown_again:
+        after = f" after the send-back ({item.again_after})" if item.again_after else ""
+        line += f" Shown again{after}: the previous build run was shown it too."
+    return line
+
+
+def _cut(text: str, room: int) -> str:
+    text = " ".join(text.split())
+    if len(text) <= room:
+        return text
+    return text[: max(room - len(_CUT), 0)].rstrip() + _CUT if room > 0 else ""
+
+
+def _render(
+    heading: str, intro: str, items: Sequence[PackItem], closing: str, *, with_reason: bool
+) -> List[str]:
+    """The section: each lesson's head, rule, reason and match line, the rule and reason cut so
+    the whole stays within SECTION_LIMIT (FR-5); ids are never cut."""
+
+    def head(item: PackItem) -> str:
+        label = " (candidate)" if item.state and item.state != _PROMOTED else ""
+        return f"- **{item.lesson_id}**{label}:"
+
+    def lesson(item: PackItem, rule: str, reason: str) -> List[str]:
+        lines = [f"{head(item)} {rule}".rstrip()]
+        if with_reason and reason:
+            lines.append(f"  Why: {reason}")
+        lines.append(_because(item))
+        return lines
+
+    def whole(rules: Sequence[str], reasons: Sequence[str]) -> List[str]:
+        lines = [heading, "", intro, ""]
+        for item, rule, reason in zip(items, rules, reasons, strict=True):
+            lines.extend(lesson(item, rule, reason))
+        return lines + ["", closing]
+
+    rules = [" ".join(i.rule.split()) for i in items]
+    reasons = [" ".join(i.reason.split()) if with_reason else "" for i in items]
+    lines = whole(rules, reasons)
+    if len("\n".join(lines)) <= SECTION_LIMIT:
+        return lines
+    # Too long: share what the skeleton leaves between the lessons' rules and reasons.
+    more = " (cut: vault_read the id for the rest)"
+    skeleton = len("\n".join(whole([""] * len(items), [""] * len(items))))
+    room = SECTION_LIMIT - skeleton - len(items) * (len(more) + len(_CUT) + len("  Why: ") + 2)
+    share = max(room // max(len(items), 1), 0)
+    cut_rules, cut_reasons = [], []
+    for rule, reason in zip(rules, reasons, strict=True):
+        reason_room = min(len(reason), share // 3)
+        rule_room = share - reason_room
+        if len(rule) < rule_room:
+            reason_room += rule_room - len(rule)
+        cut_rule = rule if len(rule) <= rule_room else _cut(rule, rule_room) + more
+        cut_rules.append(cut_rule)
+        cut_reasons.append(_cut(reason, reason_room))
+    lines = whole(cut_rules, cut_reasons)
+    if len("\n".join(lines)) > SECTION_LIMIT:
+        # Match lines alone exceed the bound: keep the ids and the match lines, drop the text.
+        lines = whole(["(read it with vault_read)"] * len(items), [""] * len(items))
+    return lines
+
+
+def briefing_lines(pack: Pack) -> List[str]:
+    """The 'Shown because' section for a build run's briefing, or nothing when the pack holds no
+    lesson or its selection failed (FR-4, FR-5, FR-11)."""
+    if pack.failed or not pack.lessons:
+        return []
+    return _render(
+        SECTION_HEADING,
+        "Lessons from earlier work on this project, chosen because they match this task. A lesson "
+        "marked candidate has been challenged and stood, but is not yet promoted.",
+        pack.lessons,
+        "Where a lesson shaped your work, name its id in your task notes or evidence.",
+        with_reason=True,
+    )
+
+
+def review_lines(items: Sequence[PackItem]) -> List[str]:
+    """The reviewer's section: the lessons the builder was shown this round, to check they were
+    followed (FR-7). Nothing when the builder was shown none."""
+    if not items:
+        return []
+    return _render(
+        REVIEW_HEADING,
+        "The builder's briefing for this round carried these lessons. Check the work followed them.",
+        items,
+        "Where a lesson was not followed, name its id in your verdict notes.",
+        with_reason=False,
+    )
+
+
+# --- the log (FR-8) -------------------------------------------------------------------------------
+
+
+def _id() -> str:
+    return f"cpush-{uuid.uuid4().hex[:12]}"
+
+
+async def record(
+    db: AsyncSession,
+    project_id: str,
+    entry_id: Optional[str],
+    task_id: str,
+    role: str,
+    pack: Pack,
+    run_id: Optional[str] = None,
+) -> None:
+    """Stage the log rows for one briefing in *db*'s transaction: a pushed row per lesson shown,
+    a skipped row per matching lesson not shown, and, when nothing was shown, one row saying why
+    (`none`) or that selection failed (`failed`). Never raises: written under a savepoint, so a
+    failure (the table absent after a downgrade, D5) leaves the caller's transaction whole."""
+    rows: List[ContextPush] = []
+
+    def row(**fields: Any) -> None:
+        rows.append(
+            ContextPush(
+                id=_id(),
+                project_id=project_id,
+                entry_id=entry_id,
+                run_id=run_id,
+                task_id=task_id,
+                role=role,
+                matched=fields.pop("matched", []),
+                **fields,
+            )
+        )
+
+    if pack.failed:
+        row(outcome=FAILED, reason=pack.failed)
+    for item in pack.lessons:
+        row(
+            lesson_id=item.lesson_id,
+            outcome=PUSHED,
+            rank=item.rank,
+            matched=list(item.matched),
+            matched_value=item.matched_value,
+            shown_again=item.shown_again,
+        )
+    for skip in pack.skips:
+        row(
+            lesson_id=skip.lesson_id,
+            outcome=SKIPPED,
+            matched=list(skip.matched),
+            matched_value=skip.matched_value,
+            reason=skip.reason,
+        )
+    if not pack.failed and not pack.lessons:
+        row(outcome=NONE, reason=pack.none_reason or NOTHING_MATCHED)
+    try:
+        async with db.begin_nested():
+            db.add_all(rows)
+            await db.flush()
+    except Exception:  # noqa: BLE001 -- the log is an aid; the briefing still goes out
+        logger.warning("context pack log failed for %s", task_id, exc_info=True)
+
+
+# --- named (FR-9, D3) -----------------------------------------------------------------------------
+
+#: Where a run named a lesson it was pushed.
+TASK_NOTES, EVIDENCE, CHECKPOINT_NOTES, VERDICT = (
+    "task_notes",
+    "evidence",
+    "checkpoint_notes",
+    "verdict",
+)
+NAMED = "named"
+
+
+def _named_in(lesson_id: str, text: str) -> bool:
+    """Whether *lesson_id* appears in *text* as a whole id, not inside a longer one."""
+    return re.search(rf"(?<![\w-]){re.escape(lesson_id)}(?![\w-])", text) is not None
+
+
+async def _pushed_to_run(db: AsyncSession, project_id: str, run_id: str) -> List[ContextPush]:
+    """The pushed rows of every briefing delivered to *run_id*: those of the queue entries it
+    received (D2), and those recorded against the run itself where no entry exists (D8)."""
+    delivered = select(InboundQueueEntry.id).where(
+        InboundQueueEntry.project_id == project_id,
+        InboundQueueEntry.delivered_in_run_id == run_id,
+    )
+    rows = await db.execute(
+        select(ContextPush)
+        .where(
+            ContextPush.project_id == project_id,
+            ContextPush.outcome == PUSHED,
+            ContextPush.lesson_id.is_not(None),
+            (ContextPush.entry_id.in_(delivered))
+            | (ContextPush.entry_id.is_(None) & (ContextPush.run_id == run_id)),
+        )
+        .order_by(ContextPush.sequence)
+    )
+    return list(rows.scalars().all())
+
+
+async def note_named(
+    db: AsyncSession, project_id: str, run_id: Optional[str], where: str, text: Optional[str]
+) -> None:
+    """Stage a `named` row in *db*'s transaction for each lesson pushed to *run_id* whose id
+    appears in *text*, which the run wrote at *where* (D3): one row per push per run per place,
+    so naming it again there adds nothing. An id the run was not pushed adds no row. Never
+    raises: written under a savepoint, so the write it rides on goes through whatever happens."""
+    if not run_id or not text:
+        return
+    try:
+        async with db.begin_nested():
+            pushes = [
+                p
+                for p in await _pushed_to_run(db, project_id, run_id)
+                if _named_in(p.lesson_id or "", text)
+            ]
+            if not pushes:
+                return
+            seen = set(
+                (
+                    await db.execute(
+                        select(ContextPushUse.push_id).where(
+                            ContextPushUse.project_id == project_id,
+                            ContextPushUse.run_id == run_id,
+                            ContextPushUse.where == where,
+                            ContextPushUse.push_id.in_([p.id for p in pushes]),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            db.add_all(
+                ContextPushUse(
+                    id=f"cpuse-{uuid.uuid4().hex[:12]}",
+                    project_id=project_id,
+                    push_id=push.id,
+                    run_id=run_id,
+                    kind=NAMED,
+                    where=where,
+                )
+                for push in pushes
+                if push.id not in seen
+            )
+            await db.flush()
+    except Exception:  # noqa: BLE001 -- counting is an aid; the agent's write still goes through
+        logger.warning("context pack named log failed for run %s", run_id, exc_info=True)

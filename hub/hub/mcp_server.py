@@ -1090,13 +1090,21 @@ def dashboard_query_reference(tables: Optional[List[str]] = None) -> Dict[str, A
     reference = _hub_request("GET", "/dashboards/query-reference")
     if isinstance(reference, dict) and isinstance(reference.get("tables"), list):
         reference["tables"] = [
-            {**t, "columns": [c.get("name") for c in t.get("columns") or [] if isinstance(c, dict)]}
+            {
+                **t,
+                "columns": [
+                    c.get("name")
+                    for c in t.get("columns") or []
+                    if isinstance(c, dict) and c.get("name") != "project_id"
+                ],
+            }
             for t in reference["tables"]
             if isinstance(t, dict)
         ]
         reference["tables_note"] = (
             "Columns are listed by name only; call dashboard_query_reference again with "
-            "tables=[...] naming the tables you will query for each column's type and meaning."
+            "tables=[...] naming the tables you will query for each column's type and meaning. "
+            "`project_id` is left out here: every table holds only this project's rows."
         )
     return reference
 
