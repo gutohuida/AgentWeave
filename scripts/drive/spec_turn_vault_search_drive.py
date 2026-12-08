@@ -6,7 +6,7 @@ exist, so the drive fails at `duty-line` and `funnel-row`, their own assertions,
 
 Which Hub (the criterion's runs_on). It never waits for somebody else to start one, never uses
 :8000 and stops any Hub it started:
-  1. GET http://127.0.0.1:8010/api/v1/health answers and its `branch` is this checkout's: drive it;
+  1. GET http://127.0.0.1:8010/health answers (the criterion says /api/v1/health, which is a 404) and its `branch` is this checkout's: drive it;
   2. nothing answers on :8010: start the trial Hub from this checkout's hub/ in the background
      (py -3.11 -m uvicorn hub.main:app --port 8010 --host 127.0.0.1, DATABASE_URL naming the trial
      profile, `.claude/reference/hubs.md`), poll health for up to 3 minutes;
@@ -27,14 +27,17 @@ printed in the `drive_baseline` shape:
   check <key>: reached=yes failed_at_assertion=<yes|no> -- <detail>
 
   duty-line         the run's assembled context carries the search instruction, naming the title
-  search-row        vault_searches holds a row for the run (a turn that never searched is said so)
-  facts-first       the first search's shown_ids begin with facts (fct-), all before any src-
-  passage-pointers  the fact hits of that search's answer carry citations: source, line, offset
-  read-after-search vault_reads holds a row for the run at or after its first search (reported on
-                    its own: the criterion accepts a citation in its place)
-  cited-fact-exists the saved document's active requirements cite a fact id the vault holds
+  facts-first       a vault_searches row for the run whose shown_ids begin with facts (fct-), all
+                    before any src- (a turn that never searched fails here and says so)
+  passage-pointers  the fact hits of the search's answer carry citations: source, line_start and
+                    offset (FR-5)
+  fact-used         one of those pointer-carrying fact hits, or the source it points at, was read
+                    after the search (vault_reads) or cited by a saved requirement that exists
   funnel-row        the data note's per-document query, run as quoted, answers this document with
                     at least 1 search and 1 cited fact
+
+Printed beside them as `observation <key>:` lines, never checks: whether the author searched, what
+it read after searching, and whether it saved requirements and which facts they cite.
 
 Exit 0 all pass, 1 any failed, 3 no Hub could be had.
 
@@ -79,11 +82,9 @@ NOTE_ID = "src-27723331ae1d"  # the data note that quotes the funnel queries
 LIVE = ("queued", "starting", "started", "running")
 KEYS = (
     "duty-line",
-    "search-row",
     "facts-first",
     "passage-pointers",
-    "read-after-search",
-    "cited-fact-exists",
+    "fact-used",
     "funnel-row",
 )
 
@@ -513,6 +514,11 @@ def walk(value):
     # other scalars hold nothing
 
 
+def observe(key: str, detail: str) -> None:
+    """Information the criterion's clauses are judged from, never a check of its own."""
+    print(f"observation {key}: {detail}", flush=True)
+
+
 def judge(project: Project, run_id: str, path: str) -> None:
     context = state.get("context")
     if context is None:
@@ -542,25 +548,23 @@ def judge(project: Project, run_id: str, path: str) -> None:
     )
     searches = searches if ok else []
     first = searches[0] if searches else None
-    record(
-        "search-row",
-        bool(first),
-        (
-            f"{len(searches)} search row(s); first query {first['query']!r}"
-            if first
-            else "the author did not search the vault: no vault_searches row for the run"
-        ),
-    )
+    if first:
+        observe("search", f"{len(searches)} search row(s); first query {first['query']!r}")
+    else:
+        observe("search", "the author did not search the vault: no vault_searches row for the run")
 
     shown = json_of(first.get("shown_ids")) if first else []
-    shown = shown if isinstance(shown, list) else []
-    lead = [str(i) for i in shown]
+    lead = [str(i) for i in shown] if isinstance(shown, list) else []
     kinds = [i.startswith("fct-") for i in lead]
     ordered = bool(lead) and kinds[0] and kinds == sorted(kinds, reverse=True)
     record(
         "facts-first",
         ordered,
-        f"shown_ids {lead}" if first else "no search to judge: the author did not search",
+        (
+            f"first search shown_ids {lead}"
+            if first
+            else "the author did not search, so no vault_searches row has facts first"
+        ),
     )
 
     answers = tool_answers(project, run_id, "vault_search")
@@ -569,7 +573,7 @@ def judge(project: Project, run_id: str, path: str) -> None:
         h
         for h in fact_hits
         if any(
-            isinstance(c, dict) and c.get("source") and "offset" in c
+            isinstance(c, dict) and c.get("source") and "offset" in c and "line_start" in c
             for c in h.get("citations") or []
         )
     ]
@@ -577,7 +581,8 @@ def judge(project: Project, run_id: str, path: str) -> None:
         "passage-pointers",
         bool(fact_hits) and len(pointed) == len(fact_hits),
         (
-            f"{len(pointed)} of {len(fact_hits)} fact hit(s) carry citations with source and offset"
+            f"{len(pointed)} of {len(fact_hits)} fact hit(s) carry citations with source, "
+            "line_start and offset"
             if answers
             else "no vault_search answer in the run's transcript"
             + ("" if first else " (the author did not search)")
@@ -588,16 +593,8 @@ def judge(project: Project, run_id: str, path: str) -> None:
         f"select entry_id, at from vault_reads where run_id = '{run_id}' order by at"
     )
     reads = reads if ok else []
-    after = [r for r in reads if first and str(r["at"]) >= str(first["at"])]
-    record(
-        "read-after-search",
-        bool(after),
-        (
-            f"vault_reads after the search: {[r['entry_id'] for r in after]}"
-            if after
-            else f"{len(reads)} vault_reads row(s) for the run, none after a search"
-        ),
-    )
+    after = [r["entry_id"] for r in reads if first and str(r["at"]) >= str(first["at"])]
+    observe("read-after-search", f"vault_reads after the search: {after}")
 
     ok, reqs = project.query(
         "select q.identifier, q.facts from spec_requirements q join spec_documents d on "
@@ -610,10 +607,33 @@ def judge(project: Project, run_id: str, path: str) -> None:
         code, _ = project.hub.request("GET", f"{project.base}/vault/entries/{fact}")
         if code == 200:
             existing.append(fact)
+    observe(
+        "requirements",
+        (
+            f"{len(reqs)} active requirement(s) saved, citing {cited}; existing: {existing}"
+            if reqs
+            else "the author saved no requirements"
+        ),
+    )
+
+    # The criterion's clause: one of the pointer-carrying fact hits is used, read or cited.
+    pointed_ids = {h["id"] for h in pointed}
+    sources = {
+        c["source"]
+        for h in pointed
+        for c in h.get("citations") or []
+        if isinstance(c, dict) and c.get("source")
+    }
+    used = sorted(pointed_ids & (set(after) | set(existing)) | sources & set(after))
     record(
-        "cited-fact-exists",
-        bool(existing),
-        f"the document's {len(reqs)} requirement(s) cite {cited}; existing: {existing}",
+        "fact-used",
+        bool(used),
+        (
+            f"a pointer-carrying fact hit, or its source, was read or cited: {used}"
+            if used
+            else f"none of the {len(pointed_ids)} pointer-carrying fact hit(s) {sorted(pointed_ids)} "
+            "(or their sources) was read after the search or cited by a requirement"
+        ),
     )
     judge_funnel(project, path)
 
