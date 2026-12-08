@@ -1800,11 +1800,11 @@ async def _pre_mortem_gap(
     except Exception:  # noqa: BLE001 -- a gap, never a gate
         logger.warning("pre-mortem answers could not be read for %s", document.path, exc_info=True)
         return []
+    open_count = sum(len(found.unanswered) for found in current)
+    total = sum(len(found.findings) for found in current)
     current = [found for found in current if found.unanswered]
     if not current:
         return []
-    open_count = sum(len(found.unanswered) for found in current)
-    total = sum(len(found.findings) for found in current)
     lines = [f"{open_count} of {total} pre-mortem findings unanswered:"]
     for found in current:
         lines.append(

@@ -483,9 +483,7 @@ async def _run_recorded(plan: Plan, trigger: str) -> None:
             logger.warning("could not record a failed pre-mortem", exc_info=True)
 
 
-async def request(
-    db: AsyncSession, project_id: str, path: str, pass_: str = REQUIREMENTS
-) -> None:
+async def request(db: AsyncSession, project_id: str, path: str, pass_: str = REQUIREMENTS) -> None:
     """Run the pre-mortem's *pass_* on the document now, or `CannotRunError`. A build pass of a
     document none of whose tasks declares files is refused (409 `no_task_files`, FR-6). The claim
     is taken with no await after the check, so a second press cannot get past it."""
@@ -932,7 +930,9 @@ async def briefing_lines(
     pass's newest written firing's unanswered findings and how to answer them (FR-3, and FR-5 of
     the passes). Empty when the document has no written firing, when every finding is answered,
     and for an *agent* that is not its author."""
-    current = [found for found in await open_findings(db, project_id, document_id) if found.unanswered]
+    current = [
+        found for found in await open_findings(db, project_id, document_id) if found.unanswered
+    ]
     if not current:
         return []
     document = await db.get(SpecDocument, document_id)
