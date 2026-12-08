@@ -148,7 +148,13 @@ async def test_the_button_fires_once_and_the_route_lists_it(
     assert firing["subject"] == {"document": document_id, "path": PATH}
     assert firing["trigger"] == pre_mortem.REQUESTED
     assert firing["findings"] == [
-        {"kind": None, "story": STORY, "requirement": "FR-1", "cites": ["app.py:12"]}
+        {
+            "kind": None,
+            "story": STORY,
+            "requirement": "FR-1",
+            "cites": ["app.py:12"],
+            "from_history": False,
+        }
     ]
     (listed,) = await _listed(app, auth_headers)
     assert listed["id"] == firing["id"] and listed["outcome"] == "written"
@@ -420,8 +426,12 @@ def test_a_finding_keeps_its_kind_one_to_seven_and_anything_else_is_none():
 
     assert [f["kind"] for f in kept] == [3, 7, None, None, None]
     assert set(pre_mortem.PROMPT_VERSIONS.values()).isdisjoint({"pre-mortem-1", "pre-mortem-2"})
+    # Each pass's prompt names its own failure kinds (FR-2, FR-3).
+    requirements = pre_mortem.prompt_for("requirements", {})
+    build = pre_mortem.prompt_for("build", {})
     for number in range(1, 8):
-        assert f"\n{number}. " in pre_mortem._READING
+        mine, other = (build, requirements) if number in (4, 7) else (requirements, build)
+        assert f"\n{number}. " in mine and f"\n{number}. " not in other
 
 
 @pytest.mark.asyncio
@@ -757,7 +767,7 @@ async def test_a_firing_of_either_pass_carries_every_field_a_firing_records(
         assert firing["prompt_version"] == pre_mortem.PROMPT_VERSIONS[firing["pass"]]
     for firing in firings[1:]:
         (finding,) = firing["findings"]
-        assert set(finding) == {"kind", "story", "requirement", "cites"}
+        assert set(finding) == {"kind", "story", "requirement", "cites", "from_history"}
         assert firing["usage"]["cost_usd_micros"] == 900 and firing["duration_ms"] == 5
 
 
