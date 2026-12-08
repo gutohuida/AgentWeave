@@ -51,6 +51,7 @@ from . import (
 from .db.models import (
     Agent,
     EvidenceFootprint,
+    EvidenceProbe,
     EvidenceReview,
     RequirementDrift,
     RequirementEvidence,
@@ -175,6 +176,155 @@ def output_tail(output: Optional[str]) -> Optional[str]:
     return OUTPUT_CUT_MARKER + output[-OUTPUT_TAIL:]
 
 
+# --- The tests a piece names, and its probe ------------------------------------------------------
+# `evidence-is-shown-to-fail-without-the-change-and-test-edits-are-visible`, FR-1, FR-5, FR-6 and
+# the Contract's evidence view. Running the probe is `evidence_probe`'s; what it found is read here.
+
+#: A named test expected to fail on the old code, and one expected to pass there too (FR-1). An id
+#: recorded with no mark is `fails_first`.
+FAILS_FIRST = "fails_first"
+GUARD = "guard"
+TEST_EXPECTS = (FAILS_FIRST, GUARD)
+#: The most test ids one piece may name (the Contract), and the longest id (`test_history`'s).
+MAX_TESTS = 50
+TEST_ID_MAX = 1024
+
+#: A probed test's outcome on the old code (FR-4): failed at its assertion, errored before it,
+#: passed, or not named by the report.
+OUTCOME_FAILED = "failed"
+OUTCOME_ERRORED = "errored"
+OUTCOME_PASSED = "passed"
+OUTCOME_NOT_RUN = "not_run"
+PROBE_OUTCOMES = (OUTCOME_FAILED, OUTCOME_ERRORED, OUTCOME_PASSED, OUTCOME_NOT_RUN)
+
+#: An `evidence_probes` row's state, and why a piece was not probed (FR-5).
+PROBE_RUNNING = "running"
+PROBE_PROBED = "probed"
+PROBE_NOT_PROBED = "not_probed"
+PROBE_STATES = (PROBE_RUNNING, PROBE_PROBED, PROBE_NOT_PROBED)
+NO_TESTS = "no_tests"
+NO_RERUN_CHECK = "no_rerun_check"
+ID_NOT_PASSABLE = "id_not_passable"
+DID_NOT_FINISH = "did_not_finish"
+PROBE_REASONS = (NO_TESTS, NO_RERUN_CHECK, ID_NOT_PASSABLE, DID_NOT_FINISH)
+
+
+def check_tests(tests: Optional[Sequence[Any]]) -> Optional[List[Dict[str, str]]]:
+    """*tests* as stored: `[{"id", "expect"}]` in the order given, an unmarked id `fails_first`
+    and a repeated id kept once; `None` for none. Each item is a mapping or a model with `id` and
+    `expect`. Refused 422: `invalid_expect` for a mark that is neither `fails_first` nor `guard`,
+    `invalid_test_id` for an empty or overlong id, `too_many_tests` past `MAX_TESTS`."""
+    if not tests:
+        return None
+    stored: List[Dict[str, str]] = []
+    seen: set = set()
+    for item in tests:
+        raw = item if isinstance(item, dict) else {"id": item.id, "expect": item.expect}
+        test_id = str(raw.get("id") or "").strip()
+        if not test_id or len(test_id) > TEST_ID_MAX:
+            raise EvidenceRefusedError(
+                f"a named test needs an id of 1 to {TEST_ID_MAX} characters, as the project's "
+                f"check reports it (`tests.test_x::test_y`); got {test_id[:80]!r}",
+                code="invalid_test_id",
+                http_status=422,
+            )
+        mark = raw.get("expect")
+        expect = str(mark).strip().lower() if mark else FAILS_FIRST
+        if expect not in TEST_EXPECTS:
+            raise EvidenceRefusedError(
+                f"test {test_id!r} is marked {mark!r}, which is not a mark (marks: "
+                f"{', '.join(TEST_EXPECTS)}): `fails_first` for a test that fails on the code "
+                "before the change, `guard` for one that passes there too",
+                code="invalid_expect",
+                http_status=422,
+            )
+        if test_id in seen:
+            continue
+        seen.add(test_id)
+        stored.append({"id": test_id, "expect": expect})
+    if len(stored) > MAX_TESTS:
+        raise EvidenceRefusedError(
+            f"a piece of evidence names at most {MAX_TESTS} tests; this one names {len(stored)}. "
+            "Name the tests that demonstrate the requirement, or split the piece",
+            code="too_many_tests",
+            http_status=422,
+        )
+    return stored
+
+
+def flagged(expect: str, outcome: str) -> bool:
+    """Whether a probed test's *outcome* contradicts its mark (FR-6): a fails-first test is
+    expected only to fail at its assertion, and a guard not to fail or error."""
+    if expect == GUARD:
+        return outcome in (OUTCOME_FAILED, OUTCOME_ERRORED)
+    return outcome != OUTCOME_FAILED
+
+
+def probe_view(evidence: RequirementEvidence, probe: Optional[EvidenceProbe]) -> Dict[str, Any]:
+    """The evidence view's `probe` (the Contract). *probe* is the evidence's newest
+    `evidence_probes` row, or `None`: then evidence naming no tests reads `not_probed: no_tests`,
+    and evidence naming tests that no hand-in has probed yet reads `not_probed` with no reason.
+    Results are flagged first, then in the order recorded."""
+    if probe is None:
+        named = bool(evidence.tests)
+        return {
+            "state": PROBE_NOT_PROBED,
+            "reason": None if named else NO_TESTS,
+            "detail": (
+                "no hand-in has probed it since it was recorded"
+                if named
+                else "the evidence names no tests"
+            ),
+            "check": None,
+            "base_commit": None,
+            "results": [],
+        }
+    results = []
+    for item in probe.results or []:
+        if not isinstance(item, dict):
+            continue
+        expect = str(item.get("expect") or FAILS_FIRST)
+        outcome = str(item.get("outcome") or OUTCOME_NOT_RUN)
+        results.append(
+            {
+                "id": item.get("id"),
+                "expect": expect,
+                "outcome": outcome,
+                "flagged": flagged(expect, outcome),
+            }
+        )
+    # Stable, so each group keeps the recorded order.
+    results.sort(key=lambda result: not result["flagged"])
+    return {
+        "state": probe.state,
+        "reason": probe.reason,
+        "detail": probe.detail,
+        "check": probe.check_name,
+        "base_commit": probe.base_commit,
+        "results": results,
+    }
+
+
+async def newest_probes(
+    session: AsyncSession, evidence_ids: Sequence[str]
+) -> Dict[str, EvidenceProbe]:
+    """Each of *evidence_ids*' newest `evidence_probes` row, by evidence id; absent where none."""
+    if not evidence_ids:
+        return {}
+    rows = (
+        (
+            await session.execute(
+                select(EvidenceProbe)
+                .where(EvidenceProbe.evidence_id.in_(list(evidence_ids)))
+                .order_by(EvidenceProbe.started_at, EvidenceProbe.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {row.evidence_id: row for row in rows}
+
+
 async def record(
     session: AsyncSession,
     requirement: SpecRequirement,
@@ -190,6 +340,7 @@ async def record(
     command: Optional[str] = None,
     output: Optional[str] = None,
     covers: Optional[str] = None,
+    tests: Optional[Sequence[Any]] = None,
     awaiting: bool = False,
 ) -> RequirementEvidence:
     """Store one piece of evidence against the requirement's *current* digest.
@@ -200,6 +351,7 @@ async def record(
 
     *command*, *output* and *covers* are what it takes to judge the piece (vis-D5): the output is
     kept as its tail (`output_tail`), and *covers* is `full`, `partial` or absent (`check_covers`).
+    *tests* are the test ids the piece names, each with its mark (`check_tests`).
 
     *commit* is an operator naming the commit that did the work while the locator names a file
     (F529); it outranks a commit the locator names, and is verified the same way.
@@ -223,6 +375,7 @@ async def record(
             code="requirement_retired",
         )
     covers = check_covers(covers)
+    named_tests = check_tests(tests)
     command = (command or "").strip()[:COMMAND_MAX] or None
     output = output_tail(output)
 
@@ -279,6 +432,7 @@ async def record(
             own.command = command
             own.output = output
             own.covers = covers
+            own.tests = named_tests
             own.produced_at = datetime.now(timezone.utc)
             footprint = (
                 (
@@ -354,6 +508,7 @@ async def record(
         command=command,
         output=output,
         covers=covers,
+        tests=named_tests,
     )
     session.add(evidence)
     await session.flush()
