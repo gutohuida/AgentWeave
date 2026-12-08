@@ -480,3 +480,110 @@ async def test_the_context_names_the_documents_title_and_slice(
 
     line = next(row for row in text.split("\n") if SEARCH in row)
     assert "'Demo'" in line and "'The slice title'" in line
+
+
+# nothing waits on a search (STGVE-2, FR-3)
+TWIN = "spec/changes/twin/spec.json"
+
+
+async def _place_at(path, step, size):
+    from sqlalchemy import update
+
+    from hub.db.engine import async_session_factory
+    from hub.db.models import SpecDocument
+
+    async with async_session_factory() as session:
+        await session.execute(
+            update(SpecDocument).where(SpecDocument.path == path).values(step=step, size=size)
+        )
+        await session.commit()
+
+
+def _alike(body: dict, path: str) -> str:
+    """An answer with what differs by document alone (path, versions, digests) taken out."""
+
+    def strip(value):
+        if isinstance(value, dict):
+            return {
+                k: strip(v)
+                for k, v in value.items()
+                if k
+                not in (
+                    "version",
+                    "content_version",
+                    "content_digest",
+                    "digest",
+                    "id",
+                    "acronym",
+                    "updated_at",
+                )
+            }
+        if isinstance(value, list):
+            return [strip(v) for v in value]
+        return value
+
+    return json.dumps(strip(body), sort_keys=True).replace(path, "<path>")
+
+
+@pytest.mark.asyncio
+async def test_a_document_with_a_logged_search_is_saved_advanced_and_checked_like_its_twin(
+    app, auth_headers, run_headers, tmp_path  # noqa: F811
+):
+    from hub.db.engine import async_session_factory
+    from hub.db.models import VaultSearch
+
+    from .test_spec_documents_api import PATH, _document, _submit
+
+    answers = {}
+    for path in (PATH, TWIN):
+        await _create(app, auth_headers, path)
+        await _place_at(path, "requirements-and-acceptance", "small")
+    async with async_session_factory() as session:
+        session.add(
+            VaultSearch(
+                id="vsr-test0001",
+                project_id="proj-test",
+                agent="claude-1",
+                run_id="run-test0001",
+                query="Demo",
+                filters={},
+                shown_ids=[],
+            )
+        )
+        await session.commit()
+
+    for path in (PATH, TWIN):
+        saved = await _submit(app, run_headers, _document(), path)
+        advanced = await app.post(
+            f"{ACTIONS}/advance", json={"path": path, "to": "tasks"}, headers=run_headers
+        )
+        checked = await app.post(
+            "/api/v1/projects/proj-test/project/documents/check",
+            params={"path": path},
+            headers=auth_headers,
+        )
+        answers[path] = (saved, advanced, checked)
+
+    for index in range(3):
+        logged, bare = answers[PATH][index], answers[TWIN][index]
+        assert logged.status_code == bare.status_code == 200, (index, logged.text, bare.text)
+        body = _alike(logged.json(), PATH)
+        other = _alike(bare.json(), TWIN)
+        assert body == other, index
+    for saved, _advanced, checked in answers.values():
+        for report in (saved.json(), checked.json()):
+            for field in ("blocking", "warnings", "refusals"):
+                assert "vault" not in json.dumps(report.get(field) or []).lower(), field
+    assert "missing" in answers[PATH][1].json()
+    assert "vault" not in json.dumps(answers[PATH][1].json()["missing"]).lower()
+
+
+def test_a_project_file_adding_a_step_before_requirements_leaves_the_search_first(tmp_path):
+    _write(tmp_path, _steps({**THREAT, "sizes": ["small", "large"]}, after="intake"))
+    steps = _load(tmp_path)
+
+    assert steps.order().index("threat-model") < steps.order().index("requirements")
+    for size, step in (("large", "requirements"), ("small", "requirements-and-acceptance")):
+        text = spec_journey.duty(step, steps, size=size)
+        assert SEARCH in text.split("\n")[1]
+    assert SEARCH not in spec_journey.duty("threat-model", steps, size="large")

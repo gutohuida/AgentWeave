@@ -861,7 +861,10 @@ def people_brief(
 
 def vault_search_line(subject: str = "") -> str:
     """The requirements step's first instruction: search the vault for what is being built. Never
-    enforced; a document whose author did not search is saved, advanced and checked the same."""
+    enforced; a document whose author did not search is saved, advanced and checked the same.
+
+    `subject` is the document's title and roadmap slice title, as `agents._vault_search_subject`
+    words them; without one the line names no subject."""
     named = f" for {subject}" if subject else ""
     return (
         f"- **First, search the vault{named}** with `vault_search`: what the business or the project "
