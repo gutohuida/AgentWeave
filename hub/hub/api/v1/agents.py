@@ -2838,6 +2838,14 @@ async def _render_hub_agent_context(
             lines.extend(f"- {line}" for line in findings_lines(reviewed_task))
             if reviewed_task is not None:
                 lines.extend(f"- {line}" for line in await test_duty_lines(db, reviewed_task))
+                # The pre-mortem's findings to name (`the-pre-mortem-is-grounded-in-this-project-s-
+                # past-failures`, FR-7), here as well as in the loop briefing: a review handed out
+                # by naming the checker or by a lead has no loop briefing (drive d1208, 2026-12-08).
+                from ... import pre_mortem
+
+                pre_mortem_lines = await pre_mortem.review_lines(db, reviewed_task)
+                if pre_mortem_lines:
+                    lines.extend(["", *pre_mortem_lines])
             # Work reviewed outside a flow: the lessons its builder was shown, here, because no
             # loop briefing carries them (`each-task-s-briefing-carries-the-few-items-that-matter`,
             # D8). The trigger records them against the run.
