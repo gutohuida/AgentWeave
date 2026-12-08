@@ -859,6 +859,7 @@ def people_brief(
     return "\n".join(lines)
 
 
+# The requirements step is where requirements cite vault facts, so its duty starts with a search.
 def vault_search_line(subject: str = "") -> str:
     """The requirements step's first instruction: search the vault for what is being built. Never
     enforced; a document whose author did not search is saved, advanced and checked the same.
