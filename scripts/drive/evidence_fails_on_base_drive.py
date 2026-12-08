@@ -24,10 +24,14 @@ phase `main` in `test_history`); the drive waits for that run to end before bran
 The task branch changes `f` (negative input gives 0), adds `test_new_behaviour` (fails on the old
 `f`), `test_vacuous` and `test_guard` (both pass on the old `f`), deletes `test_old_a`, adds a skip
 to `test_old_b`, and removes the line `assert f(-1) == 0` from `test_other`. The evidence is recorded
-through the record-evidence route (the Contract names its body's `tests` field), naming
+through the agent's record-evidence route (the Contract names its body's `tests` field), naming
 `test_new_behaviour` and `test_vacuous` as fails_first and `test_guard` as guard; the drive then
 hands the task in (in_progress -> completed). No builder turn is spent: what is under test is the
-probe, not an agent's recording (lesson src-1aaff42ac825). The task's declared checker `reviewer` is
+probe, not an agent's recording (lesson src-1aaff42ac825). The drive mints `builder` a running run
+in the database (as d1012_f551_rejection_reason.py does), records through
+`/agent-actions/spec/evidence` with its credential, and ends that run before the hand-in. The
+operator's route would not do: it accepts what the operator records at once (F218), and the probe
+reads only awaiting evidence (ESFWC-6 found the first runs probing nothing for that reason). The task's declared checker `reviewer` is
 staffed once the checks decide (`review_on_completion`); its turn's briefing is read from the
 context file the Hub writes for it (`<workdir>/.agentweave/context/reviewer*.md`) plus its queue
 entry, and the turn is stopped once read.
@@ -289,6 +293,49 @@ class Db:
             return f"{type(exc).__name__}: {exc}"
         finally:
             con.close()
+
+
+def mint_run(database: pathlib.Path, project_id: str, agent: str, task_id: str) -> tuple[str, str]:
+    """A running run for *agent* on *task_id*, written straight into the Hub's database, and its
+    credential: what lets the drive record evidence as that agent without spending its turn."""
+    sys.path.insert(0, str(REPO / "hub"))
+    os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{database.as_posix()}")
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from hub.agent_auth import hash_run_token
+    from hub.db.models import Run
+
+    run_id, token = f"run-esfwc-{secrets.token_hex(4)}", "aw_run_" + secrets.token_urlsafe(24)
+    engine = create_engine(f"sqlite:///{database.as_posix()}")
+    with Session(engine) as session:
+        session.add(
+            Run(
+                id=run_id,
+                project_id=project_id,
+                agent=agent,
+                task_id=task_id,
+                status="running",
+                turn_depth=0,
+                capability_token_hash=hash_run_token(token),
+            )
+        )
+        session.commit()
+    engine.dispose()
+    return run_id, token
+
+
+def end_run(database: pathlib.Path, run_id: str) -> None:
+    """End the run `mint_run` wrote, so nothing reads the builder as busy at the hand-in."""
+    con = sqlite3.connect(str(database), timeout=30)
+    try:
+        con.execute(
+            "update runs set status='completed', exit_code=0, ended_at=? where id=?",
+            (datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f"), run_id),
+        )
+        con.commit()
+    finally:
+        con.close()
 
 
 def when(value: object) -> datetime | None:
@@ -584,7 +631,6 @@ def drive(hub: Hub, db: Db, keep: list) -> None:
         "document": doc_path,
         "kind": "test_result",
         "task_id": task,
-        "commit": tip,
         "summary": "f returns 0 for -5; the new tests pass on the branch",
         "command": "pytest tests/test_calc.py",
         "output": "4 passed, 1 skipped",
@@ -592,18 +638,22 @@ def drive(hub: Hub, db: Db, keep: list) -> None:
         "tests": tests,
     }
     refused: list[str] = []
-    ev_code, evidence = project.hub.request("POST", f"{project.base}/project/spec/evidence", body)
+    run_id, token = mint_run(db.path, project.id, "builder", task)
+    as_builder = Hub(project.hub.url, token)
+    ev_code, evidence = as_builder.request("POST", "/agent-actions/spec/evidence", body)
     if ev_code >= 300:
         refused.append(
             f"recording the evidence with tests -> {ev_code}: {json.dumps(evidence)[:300]}"
         )
         body.pop("tests")
-        ev_code2, evidence = project.hub.request(
-            "POST", f"{project.base}/project/spec/evidence", body
-        )
+        ev_code2, evidence = as_builder.request("POST", "/agent-actions/spec/evidence", body)
         note(f"recorded without tests instead -> {ev_code2}")
+    end_run(db.path, run_id)
     evidence_id = evidence.get("id") if isinstance(evidence, dict) else None
-    note(f"evidence {evidence_id}")
+    note(
+        f"evidence {evidence_id} "
+        f"({evidence.get('review_state') if isinstance(evidence, dict) else evidence})"
+    )
 
     handed_in_at = datetime.now(timezone.utc)
     for status in ("in_progress", "completed"):
