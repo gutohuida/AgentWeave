@@ -19,7 +19,7 @@ retired, deliberately: the Hub-owned spec flow shipped 2026-08-12/13 and has bee
 | Author specification documents under `spec/` | Work product: track and commit them. |
 | Use the Hub-owned spec flow (documents, requirements, tasks, evidence, coverage) | Via the app and its MCP tools. |
 | Throwaway experiments in `testbed/` | See `testbed/README.md`. |
-| Building this repo's work with AgentWeave agents — flows, tasks, delegation, reviews | Operator, 2026-10-23: dogfooding, and increasingly so. A change document's `delivery` may be a flow. Agents work in their own worktrees and branches; merging to `master` stays the operator's. |
+| Building this repo's work with AgentWeave agents — flows, tasks, delegation, reviews | Operator, 2026-10-23: dogfooding, and increasingly so. A change document's `delivery` may be a flow. Agents work in their own worktrees and branches; a build lands as **one pull request** whose CI is the full gate, and merging it to `master` stays the operator's. |
 
 | Still prohibited | Why |
 |---|---|
@@ -44,9 +44,9 @@ retired, deliberately: the Hub-owned spec flow shipped 2026-08-12/13 and has bee
 
 ## Specifications — `spec/` owns the corpus (since 2026-10-07)
 
-AgentWeave's lifecycle is `exploring → proposed → approved → archived` (`hub/hub/spec_lifecycle.py`)
-plus `current`, reached only through `create_document` (a `capability`-kind document is created
-there). The operator made `spec/` the source of truth on 2026-10-07, after re-importing all 45
+AgentWeave's lifecycle is `exploring → approved → archived` (`hub/hub/spec_lifecycle.py`; the
+`proposed` phase was retired 2026-10-27, and Approve goes straight from `exploring`) plus
+`current`, reached only through `create_document` (a `capability`-kind document is created there). The operator made `spec/` the source of truth on 2026-10-07, after re-importing all 45
 capabilities (requirement counts verified equal to openspec's).
 
 - **Current behaviour** lives in `spec/capabilities/<capability>/spec.json` (the payload plus a
@@ -56,7 +56,7 @@ capabilities (requirement counts verified equal to openspec's).
 - **New changes** are authored in the app as `spec/changes/<name>/` documents, one at a time — prefer
   a self-contained slice with no Hub-restart hazard.
 - **The changes still in `openspec/changes/` are moved across, not finished there** (operator,
-  2026-10-08). When one comes up, re-author it as a short app change (tier rules below), then archive
+  2026-10-08). When one comes up, re-author it as a short app change (sized as below), then archive
   the openspec copy (`openspec archive <name> --skip-specs --yes`) with a note naming its successor.
   Before fixing any finding, grep `openspec/changes/` for it: an F330 fix landed beside its own
   unbuilt openspec change on 2026-10-08. Never carry one change in both.
@@ -65,42 +65,20 @@ capabilities (requirement counts verified equal to openspec's).
 - The spec flow is both the thing you use and the thing you build: **when it frustrates you, record
   a finding** rather than working around it.
 
-### Spec weight follows risk — drive harder, spec lighter (2026-10-04)
+### Spec weight follows risk — the Hub's spec steps carry it
 
-The operator reset this on 2026-10-04: spec stays integral but must not become waterfall; time moves
-from authoring and re-reading specs to **driving the product and finding errors**. Why: this repo's
-dominant failure mode is a fix that passes its tests and cannot fire in production. **Execution finds
-that; re-reading prose mostly doesn't**: same-model review without running anything barely improves
-the result, and our drives have repeatedly found in one request what three reading rounds missed.
+Spec stays integral but light (operator, 2026-10-04): time goes to **driving the product**, because
+this repo's dominant failure is a fix that passes its tests and cannot fire in production. How
+much spec a change gets is its Hub size — `fix`, `small` or `large` (`set_spec_size`; the steps of
+each are in `hub/hub/spec_journey.py`, the rules in `spec/capabilities/spec-document-authority/`
+and `spec/capabilities/spec-chat-session/`). The Hub enforces the acceptance-drive gate; follow
+what its step instructions and refusals say rather than a copy of them here. Two operator rules
+the Hub does not enforce:
 
-Pick the tier **before** writing anything, and state it in the first commit:
-
-| Tier | When | What it gets |
-|---|---|---|
-| **0 — fix** | A finding with a repro, or a diff you can say in one sentence | No openspec change. A test that fails before the fix at the seam the finding names → fix → drive → set the finding's `**Status:**` line in `scripts/drive/FINDINGS.md`. |
-| **1 — change** | Normal feature or multi-file behaviour | A short proposal (requirements + scenarios + **acceptance drive**), **one grounded review round**, build, drive. |
-| **2 — hazard** | Migrations, Hub-restart or live-data hazard, secrets/auth/security, cross-cutting contracts | A short proposal that names the hazard and the migration/rollback, the **acceptance drive written and failing before the build**, build, drive. No separate review rounds (operator, 2026-10-06). |
-
-- **Acceptance drive first.** Every Tier 1/2 change names, before the build, the drive step or e2e
-  test that fails while the behaviour cannot fire end to end, and passes only when it can. It is the
-  "it really fires" check, and it replaces a third reading round. Also ask what each route *returns*
-  when the function it calls raises.
-- **A review round is grounded or it doesn't count:** every claim cites `file:line` or comes from
-  something it ran (a test, a query, a route call). Ungrounded "this might…" findings are dropped.
-- **Spike when the approach is unclear.** Build a throwaway tracer in a worktree or `testbed/`, drive
-  it, then write the spec from what happened, not from guesses.
-- **Keep the documents small.** `design.md` holds short decision records (aim ≤ ~10 KB); round-by-round
-  re-derivations go in commit messages, not appended to the design; evidence lives in tests and
-  commits, while `tasks.md` carries a one-line pointer. A change whose spec outgrows its code is a smell:
-  stop and split, or build.
-- **New problems found during review go to the backlog, not into the change** — but only problems
-  that were there before. A defect the work under review introduces (a lint, test or type failure
-  it causes, a regression, its own feature not working) sends that task back, whatever its
-  criteria say (operator, 2026-10-24, after slice 2 of the red thread shipped three).
-- **No R1/R2/R3 review rounds by default, at any tier** (operator, 2026-10-06: "we don't need more
-  R1-R2-R3"). Run a review round only when the operator asks for one.
-- **Trial until ~2026-10-18:** when a change or fix closes, append a row to `spec-queue/METRICS.md`
-  (tier, spec/build/drive time, and which stage caught each real defect).
+- **A defect the work under review introduces sends that task back** (a lint, test or type failure
+  it causes, a regression, its own feature not working), whatever its criteria say; problems that
+  were there before go to the backlog (operator, 2026-10-24).
+- **No R1/R2/R3 review rounds** unless the operator asks for one (2026-10-06).
 
 ## Project context
 
@@ -139,17 +117,17 @@ cd hub/ui && npm run lint
 
 ### Testing — `py -3.11`, never bare `python`
 
-**Builders and reviewers: run the tests for the files you changed, plus the sweep set, and leave
-the full Hub suite to the Hub's `hub-tests` check** — it runs on every task and every landing, and
-agents' own full runs beside it were a large share of the machine's contention (F1122). If you do
-run the full Hub suite, run it through the entry point, which takes its turn behind any other
-full run on the machine and fits its workers to the load. Rules: `.claude/rules/testing.md`.
+**No heavy test runs on this machine** (operator, 2026-12-08). Builders and reviewers run the
+tests for the files they changed, plus the sweep set, and **never the full Hub suite**: that is
+the pull request's CI, which is the full gate (and the Hub's `hub-tests` check at landing). Full
+local runs beside the Hub's were a large share of the machine's contention (F1122). If the
+operator asks for a full run here, use `scripts/checks/hub_suite.py`, never bare pytest. Rules:
+`.claude/rules/testing.md`; the project's checks: `.claude/reference/checks.md`.
 
 ```bash
 py -3.11 -m pytest tests/ -v                      # CLI (small; run it whole)
 py -3.11 -m pytest hub/tests/test_<what_you_changed>.py   # the Hub tests for your change
 py -3.11 scripts/checks/sweep_check.py            # the sweep set, ~1-2 min
-py -3.11 scripts/checks/hub_suite.py              # full Hub suite, only if you must: waits its turn
 ```
 
 ## Architecture rules
@@ -165,7 +143,7 @@ py -3.11 scripts/checks/hub_suite.py              # full Hub suite, only if you 
   role subsystem — `watchdog.py`, `messaging.py`, `runner.py`, `transport/local.py`,
   `transport/git.py` are deleted and not to be recreated. Runners, agents and charters are separate
   project-scoped concepts (`.claude/reference/architecture.md`).
-- **The CLI does only what cannot be done from the app**: five `cmd_*` functions survive. CLI rules
+- **The CLI does only what cannot be done from the app**: six `cmd_*` functions survive. CLI rules
   load from `.claude/rules/cli.md`.
 - **Operator-in-the-loop has deliberately no backstop.** An agent that needs an answer calls
   `ask_user`; a turn that ends without calling it has ended. The retired "trailing prose reads like a
@@ -185,8 +163,7 @@ py -3.11 scripts/checks/hub_suite.py              # full Hub suite, only if you 
   are to be refused at creation only, by a Hub-only check built 2026-10-10
   (F248; `hub/hub/route_words.py`, spec `a-name-a-caller-chooses-reaches-its-own-resource`). They are not part of the
   shared set. `VALID_MODES = ["hierarchical", "peer", "review"]`.
-- **Stage paths explicitly; `git add -A` sweeps in scratch.** NEVER commit `kimichanges.md`,
-  `kimiwork.md`.
+- **Stage paths explicitly; `git add -A` sweeps in scratch.**
 - A test for code that consumes an API payload uses **the ordering that route actually returns**,
   and some test fails if the route's order is reversed. A fixture in an order the route never emits
   is not evidence (F190: green for a month while the behaviour could not fire). Stated in full in
@@ -206,10 +183,11 @@ pending → assigned → in_progress → completed → under_review → approved
                                              ↘ rejected
 ```
 
+An `in_progress` task can also move to `blocked` while it waits on other work (`hub/hub/task_transitions.py`).
+
 ## When compacting
 
-Keep: the change being implemented and **which system it lives in** (openspec or the trial Hub) with
-its phase/task number; the CLI command, route or component being modified; test status (passed,
+Keep: the change being implemented (its `spec/changes/` document path, step and task ids); the CLI command, route or component being modified; test status (passed,
 failing, not run); decisions not yet written down; uncommitted work; spec-flow friction not yet
 recorded as a finding; trial-Hub state (project ID, document path, task/requirement IDs) when a trial
 change is in flight. Do **not** carry the deleted CLI session vocabulary (session mode, principal
@@ -217,8 +195,9 @@ agent, transport type, pending messages).
 
 ## Session continuity — the handoff chain
 
-- **Commit each completed checkpoint without asking, and push; do not open PRs.** Merging to
-  `master` is the operator's decision, made awake.
+- **Commit each completed checkpoint without asking, and push.** Work reaches `master` mostly
+  through pull requests — the Hub opens one per build, and its CI is the full gate; merging is the
+  operator's decision, made awake. Don't open a PR of your own unless asked.
 - **`.claude/handoffs/` is untracked**, uniformly — do not re-track it (it once carried `aw_live_`
   keys, and a split chain made `/resume` load three-week-old state).
 - **`.claude/handoffs/DEAD-ENDS.md` is the exception and stays tracked**: the durable ledger of what
