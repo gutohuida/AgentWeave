@@ -273,13 +273,13 @@ async def test_a_firing_that_completes_while_a_second_looks_for_one_is_not_fired
     await _drafted(app, auth_headers, run_headers)
     document_id = await _document_id()
     first = asyncio.get_running_loop().create_task(pre_mortem._fire_automatic(P, document_id))
-    while (P, document_id) not in pre_mortem._running:
+    while (P, document_id, pre_mortem.REQUIREMENTS) not in pre_mortem._running:
         await asyncio.sleep(0.01)
 
     looked = pre_mortem.has_completed
 
-    async def looks_then_lets_the_first_finish(db, project_id, doc_id):
-        found = await looked(db, project_id, doc_id)
+    async def looks_then_lets_the_first_finish(db, project_id, doc_id, *rest):
+        found = await looked(db, project_id, doc_id, *rest)
         if asyncio.current_task() is not first and not first.done():
             looked_once.set()
             await first
@@ -419,7 +419,7 @@ def test_a_finding_keeps_its_kind_one_to_seven_and_anything_else_is_none():
     kept = pre_mortem.kept_findings(answer, {})
 
     assert [f["kind"] for f in kept] == [3, 7, None, None, None]
-    assert pre_mortem.PROMPT_VERSION != "pre-mortem-1"
+    assert set(pre_mortem.PROMPT_VERSIONS.values()).isdisjoint({"pre-mortem-1", "pre-mortem-2"})
     for number in range(1, 8):
         assert f"\n{number}. " in pre_mortem._READING
 

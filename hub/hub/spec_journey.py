@@ -452,19 +452,24 @@ def _require_journey(document: SpecDocument) -> None:
 def stage_pre_mortem(
     session: AsyncSession, document: SpecDocument, steps: Optional[ProjectSteps] = None
 ) -> None:
-    """Stage the automatic pre-mortem when *document* stands after its journey's criteria step
-    (D4). Made on every save and step move; whether it holds criteria, has had a completed or
-    three automatic firings, and whether its job is on is judged when it fires, after the commit."""
+    """Stage the automatic pre-mortem's passes for where *document* stands (D4): the requirements
+    pass after its journey's criteria step, the build pass at its tasks step or later
+    (`the-pre-mortem-is-grounded-in-this-project-s-past-failures` FR-1). Made on every save and
+    step move; whether it holds criteria or a task declaring files, has had a completed or three
+    automatic firings of that pass, and whether its job is on is judged when it fires, after the
+    commit."""
     from . import pre_mortem
 
     order = (steps or BUILT_IN).order()
+    step = current_name(document.step)
+    if step not in order:
+        return
     path = journey(document.size, steps)
     criteria = next((s for s in path if s in pre_mortem.CRITERIA_STEPS), None)
-    step = current_name(document.step)
-    if criteria is None or step not in order or criteria not in order:
-        return
-    if order.index(step) > order.index(criteria):
-        pre_mortem.fire_after_commit(session, document)
+    if criteria is not None and criteria in order and order.index(step) > order.index(criteria):
+        pre_mortem.fire_after_commit(session, document, pre_mortem.REQUIREMENTS)
+    if TASKS in path and order.index(step) >= order.index(TASKS):
+        pre_mortem.fire_after_commit(session, document, pre_mortem.BUILD)
 
 
 async def set_step(
