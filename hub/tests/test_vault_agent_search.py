@@ -110,7 +110,7 @@ def test_rank_more_terms_first(tmp_path) -> None:
 
     hits = _search(tmp_path, "generated bundle")["hits"]
     ids = [hit["id"] for hit in hits]
-    assert ids.index(both) < ids.index(body) < ids.index(one), hits
+    assert ids.index(both) < ids.index(one) < ids.index(body), hits  # facts lead
     assert ids[0] == both
 
 
