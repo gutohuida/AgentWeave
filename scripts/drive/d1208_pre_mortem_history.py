@@ -804,3 +804,8 @@ if __name__ == "__main__":
 # task back in 25 s naming that finding; the share query and the saved dashboard count it as came
 # true. The first run after the build failed at `recorded`: a review handed out by naming the
 # checker gets no loop briefing, so its turn context had no findings until agents.py renders them.
+#
+# Observed again on 2074db6 (the build with PMGTP-5, -7 and -8 merged in), 2026-12-08, :8020
+# (artefacts drive8020/20261208-184916): 42 passed, 0 failed. Passes in 15 s and 15 s; the review
+# send-back in 30 s names the from_history build finding; dashboard dash-40ebb6d13067 runs 4 panels
+# with rows, the share panel at requirements 0 of 3 and build 1 of 1 came true.
