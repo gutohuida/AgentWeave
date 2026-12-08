@@ -355,20 +355,30 @@ async def test_no_lesson_reaches_a_briefing_a_pre_mortem_or_the_turn_context(
 
     # The builder and reviewer briefings now carry matching lessons on purpose: that is
     # `each-task-s-briefing-carries-the-few-items-that-matter` FR-4 and FR-7, tested in
-    # `test_context_pack.py`. The pre-mortem still carries none. The turn context's vault section
-    # now lists promoted lessons with their ids (`every-turn-carries-a-small-vault-index` FR-1,
-    # retiring the 2026-10-09 rule that it name no entry; tested in `test_vault_turn_index.py`).
-    texts: dict[str, str] = {}
+    # `test_context_pack.py`. The pre-mortem's passes now carry matching lessons on purpose too
+    # (`the-pre-mortem-is-grounded-in-this-project-s-past-failures` FR-2, FR-3, tested in
+    # `test_pre_mortem_history.py`): the build pass matches this lesson on its task's file, and the
+    # requirements pass, which matches on capability alone, still carries none. The turn context's
+    # vault section now lists promoted lessons with their ids (`every-turn-carries-a-small-vault-
+    # index` FR-1, retiring the 2026-10-09 rule that it name no entry; tested in
+    # `test_vault_turn_index.py`).
+    from hub import pre_mortem_history
+
     payload = {
         "title": "Split handles empty input",
         "tasks": [{"key": "fix-split", "title": "Fix split", "files": ["calc/split.py"]}],
     }
-    texts["pre-mortem prompt"] = pre_mortem._READING + json.dumps(
-        pre_mortem.document_input(payload, {}), indent=2
-    )
-    for where, text in texts.items():
-        assert lesson_id not in text, where
-        assert "Zebra rule" not in text, where
+    prompts: dict[str, str] = {}
+    for pass_ in pre_mortem.PASSES:
+        async with async_session_factory() as db:
+            history = await pre_mortem_history.assemble(
+                db, PROJECT, "doc-split", payload, pass_ == pre_mortem.BUILD
+            )
+        prompts[pass_] = pre_mortem.prompt_for(
+            pass_, pre_mortem.pass_input(pass_, payload, {}, history)
+        )
+    assert lesson_id not in prompts["requirements"] and "Zebra rule" not in prompts["requirements"]
+    assert lesson_id in prompts["build"] and "Zebra rule" in prompts["build"]
 
     await _fixture(app, auth_headers, add_agent)
     turn = (await _render())["context"]
