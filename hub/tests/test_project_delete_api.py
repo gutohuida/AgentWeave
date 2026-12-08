@@ -39,6 +39,7 @@ from hub.db.models import (
     DashboardVersion,
     EventLog,
     EvidenceFootprint,
+    EvidenceProbe,
     EvidenceReview,
     HistoryPolicy,
     InboundQueueEntry,
@@ -202,6 +203,8 @@ PROJECT_SCOPED_TABLE_NAMES = [
     "dashboard_versions",
     # Every test's outcome in every check run (`landing-time-and-test-flakiness-are-measured`).
     "test_history",
+    # A hand-in's fails-on-base probe (`evidence-is-shown-to-fail-without-the-change-...`).
+    "evidence_probes",
     # The operator's Overview visits and the manager's notes (`overview-at-a-glance-...`).
     "overview_visits",
     "overview_notes",
@@ -584,6 +587,15 @@ async def _seed_full_project(session, project_id: str, tag: str) -> None:
             digest="digest",
             kind="test",
             actor_kind="operator",
+        )
+    )
+    session.add(
+        EvidenceProbe(
+            id=f"evprobe-{tag}",
+            project_id=project_id,
+            task_id=f"task-{tag}",
+            evidence_id=f"evidence-{tag}",
+            state="probed",
         )
     )
     session.add(
