@@ -64,7 +64,12 @@ limit 50"""
 #: The pushed-lesson funnel (`each-task-s-briefing-carries-the-few-items-that-matter`, FR-10): per
 #: lesson and role, how many runs it was pushed to, how many of those read it, how many named it,
 #: for one period. The trap quotes it, and the tests run it as quoted.
+#: The send-backs-per-model-by-reason query, too long for its trap (the compact reference carries
+#: every trap and must fit one tool result).
+SEND_BACKS_BY_REASON_SECTION = "Worked query: send-backs per model by reason"
 PUSHED_LESSONS_TRAP = "Pushed lessons: pushed, read and named"
+#: Every turn's vault index (`every-turn-carries-a-small-vault-index`, FR-9).
+VAULT_INDEX_TRAP = "The vault index each run was shown"
 PUSHED_LESSONS_SECTION = "Worked query: pushed lessons, read and named"
 PUSHED_LESSONS_QUERY = """with pushes as (  -- each lesson pushed, with the run that received it
   select p.id as push_id, p.lesson_id, p.role,
@@ -110,7 +115,7 @@ that touched no task of the document (authoring the spec, chat) are not part of 
     ),
     (
         "A send-back's run is the reviewer's, not the builder's",
-        """`task_transitions.run_id` is the run that made the move. A move to `revision_needed` is made by
+        f"""`task_transitions.run_id` is the run that made the move. A move to `revision_needed` is made by
 the reviewer, so joining a send-back's `run_id` to `turn_usage.model` gives the reviewer's model,
 not the model whose work came back. To attribute a task's send-backs (or any outcome of its
 review) to the model that built it, take the model of the run behind the task's latest move to
@@ -130,31 +135,8 @@ from task_transitions s join built b on b.task_id = s.task_id
 where s.to_status = 'revision_needed' group by b.model
 ```
 
-Send-backs per model *by reason* is a `stacked_bar`: keep `group by b.model` and give each reason
-(`task_transitions.reason_class`: `defect`, `regression`, `broken-check`, `merge-needed`,
-`evidence-only`, `flaky`; empty on older moves) its own column, rather than grouping by the reason
-too, which gives long rows that do not stack:
-
-```sql
-with built as (  -- as above
-  select tt.task_id, u.model
-  from task_transitions tt join turn_usage u on u.run_id = tt.run_id
-  where tt.to_status = 'completed'
-    and tt.sequence = (select max(l.sequence) from task_transitions l
-                       where l.task_id = tt.task_id and l.to_status = 'completed'))
-select b.model as "Model",
-       sum(s.reason_class = 'defect') as "Defect",
-       sum(s.reason_class = 'regression') as "Regression",
-       sum(s.reason_class = 'broken-check') as "Broken check",
-       sum(s.reason_class = 'merge-needed') as "Merge needed",
-       sum(s.reason_class = 'evidence-only') as "Evidence only",
-       sum(s.reason_class = 'flaky') as "Flaky",
-       sum(s.reason_class is null) as "No reason"
-from task_transitions s join built b on b.task_id = s.task_id
-where s.to_status = 'revision_needed'
-group by b.model
-order by count(*) desc
-```
+Send-backs per model *by reason* is a `stacked_bar`: the worked query is
+"{SEND_BACKS_BY_REASON_SECTION}" in the data note `{NOTE_ID}`.
 
 A run's model is in `turn_usage.model` (`runs` has none); `task_transitions.sequence` orders a
 task's moves (higher is later).""",
@@ -263,12 +245,47 @@ Named: a `context_push_uses` row, the run having written the id in its task note
 summary, its checkpoint notes or its verdict. Named is a lower bound on use, not proof. Count runs,
 not rows. The worked query, and the detail: "{PUSHED_LESSONS_SECTION}" in the data note `{NOTE_ID}`.""",
     ),
+    (
+        VAULT_INDEX_TRAP,
+        """`vault_index_shows`, per `run_id`: `shown` (`position` 1..N), `left_out` (`reason` `index_full`
+or `held_out`), and run-level rows with no `entry_id`: `none` (`reason` `vault_empty` when the
+turn carried no section) and `failed`. Count lessons with
+`entry_id is not null`; shown then read joins `vault_reads` on `run_id` and `entry_id`.""",
+    ),
 )
 
 #: Worked queries too long for a trap, as (heading, text): the note carries them in full, while the
 #: dashboard reference carries only the traps, which point here (its compact form has to fit one
 #: tool result). A note seeded before one was known gets it appended.
 QUERIES: Tuple[Tuple[str, str], ...] = (
+    (
+        SEND_BACKS_BY_REASON_SECTION,
+        """Send-backs per model *by reason* is a `stacked_bar`: keep `group by b.model` and give each reason
+(`task_transitions.reason_class`: `defect`, `regression`, `broken-check`, `merge-needed`,
+`evidence-only`, `flaky`; empty on older moves) its own column, rather than grouping by the reason
+too, which gives long rows that do not stack:
+
+```sql
+with built as (  -- one row per task: the model of its latest move to completed
+  select tt.task_id, u.model
+  from task_transitions tt join turn_usage u on u.run_id = tt.run_id
+  where tt.to_status = 'completed'
+    and tt.sequence = (select max(l.sequence) from task_transitions l
+                       where l.task_id = tt.task_id and l.to_status = 'completed'))
+select b.model as "Model",
+       sum(s.reason_class = 'defect') as "Defect",
+       sum(s.reason_class = 'regression') as "Regression",
+       sum(s.reason_class = 'broken-check') as "Broken check",
+       sum(s.reason_class = 'merge-needed') as "Merge needed",
+       sum(s.reason_class = 'evidence-only') as "Evidence only",
+       sum(s.reason_class = 'flaky') as "Flaky",
+       sum(s.reason_class is null) as "No reason"
+from task_transitions s join built b on b.task_id = s.task_id
+where s.to_status = 'revision_needed'
+group by b.model
+order by count(*) desc
+```""",
+    ),
     (
         PUSHED_LESSONS_SECTION,
         f"""A lesson the Hub put in a build or review briefing (its "Shown because" or "Lessons the builder

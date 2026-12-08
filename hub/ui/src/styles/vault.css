@@ -366,3 +366,63 @@
   .vault-lesson-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .vault-lesson-facts dd { margin-bottom: 8px; }
 }
+
+/* ── The agents' index (spec every-turn-carries-a-small-vault-index) ── */
+.vault-index { display: flex; flex-direction: column; gap: 14px; max-width: 880px; padding: 2px 4px 0; }
+.vault-index-intro { max-width: 72ch; font-size: 13px; line-height: 1.55; color: var(--text-2); }
+.vault-index-size { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.vault-index-size-label { font-size: 12.5px; font-weight: 500; color: var(--text-2); }
+.vault-index-size .aw-segmented { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
+.vault-index-refusal { max-width: 72ch; }
+.vault-index > button { align-self: flex-start; }
+.vault-index-section { display: flex; flex-direction: column; }
+.vault-index-section .vault-group-head { position: static; padding-inline: 4px; }
+.vault-index-note, .vault-index-none { padding: 0 4px 6px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); max-width: 72ch; }
+.vault-index-rows { display: flex; flex-direction: column; }
+.vault-index-rows > li + li { border-top: 1px solid var(--border); }
+.vault-index-row {
+  display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: start; gap: 4px 10px;
+  padding: 9px 4px; border-radius: var(--radius-md);
+}
+.vault-index-place { padding-top: 1px; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; }
+.vault-index-line { min-width: 0; font-size: 13px; line-height: 1.5; color: var(--text); text-align: left; overflow-wrap: anywhere; border-radius: var(--radius-sm); }
+button.vault-index-line:hover .vault-index-rule { text-decoration: underline; text-decoration-color: var(--border-hi); text-underline-offset: 3px; }
+button.vault-index-line:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.vault-index-when { color: var(--text-2); font-weight: 500; }
+.vault-index-end { display: flex; align-items: center; gap: 8px; }
+.vault-index-row-refusal { grid-column: 2 / -1; }
+.vault-index-section[data-quiet="true"] .vault-index-rule { color: var(--text-2); }
+
+.vault-index-score {
+  position: relative; display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 6px;
+  border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text);
+  font-size: 12px; font-variant-numeric: tabular-nums; cursor: help; white-space: nowrap;
+}
+.vault-index-score-label { color: var(--text-2); font-size: 11px; }
+.vault-index-score:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.vault-index-score-tip {
+  position: absolute; z-index: 20; right: 0; top: calc(100% + 6px); width: 260px; padding: 8px 10px;
+  border: 1px solid var(--border-hi); border-radius: var(--radius-md); background: var(--surface-3); color: var(--text);
+  font-size: 12px; line-height: 1.45; white-space: normal; pointer-events: none;
+  opacity: 0; visibility: hidden; transition: opacity var(--dur-fast) ease;
+}
+.vault-index-score:hover .vault-index-score-tip, .vault-index-score:focus-visible .vault-index-score-tip { opacity: 1; visibility: visible; }
+
+.vault-index-empty { display: flex; flex-direction: column; gap: 6px; max-width: 72ch; padding: 12px 14px; border-radius: var(--radius-md); background: var(--surface-2); font-size: 13px; line-height: 1.55; color: var(--text-2); }
+.vault-index-empty-title { font-size: 14px; font-weight: 600; color: var(--text); }
+
+.vault-index-turn { display: flex; flex-direction: column; gap: 6px; }
+.vault-index-turn-toggle { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; padding: 3px 6px 3px 2px; border-radius: var(--radius-sm); font-size: 12.5px; color: var(--text-2); }
+.vault-index-turn-toggle:hover { color: var(--text); }
+.vault-index-turn-toggle:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.vault-index-turn-text {
+  margin: 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-2); color: var(--text);
+  font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.vault-index-pin { display: flex; flex-direction: column; gap: 8px; }
+.vault-index-pin-label { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.vault-index-pin-room { font-size: 13px; color: var(--text); }
+@media (max-width: 720px) {
+  .vault-index-row { grid-template-columns: 22px minmax(0, 1fr); }
+  .vault-index-end { grid-column: 2; }
+}
