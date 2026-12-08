@@ -426,8 +426,9 @@ async def test_a_review_turn_context_carries_both_sections_after_the_review_line
     sha = _author_commit(repo, filename="tests/test_ledger.py", body="def test_it():\n    pass\n")
     await bind_project_workspace(repo)
     monkeypatch.setattr(worktrees, "ensure_review_checkout", _REAL_ENSURE_REVIEW_CHECKOUT)
-    await _roster(app, auth_headers, bind_runner, "critic")
-    await _reviewable_task(commit=sha)
+    # A peer and a spec binding, so the profile carries its Team and specification subsections.
+    await _roster(app, auth_headers, bind_runner, "critic", "builder")
+    await _reviewable_task(commit=sha, reviewer_declaration="")
     async with async_session_factory() as session:
         (await session.get(Project, "proj-test")).main_branch = "main"
         await session.commit()
@@ -457,3 +458,25 @@ async def test_a_review_turn_context_carries_both_sections_after_the_review_line
     assert "Not compared: no per-test report." in edits
     assert "- lines removed from `tests/test_ledger.py`:" in edits
     assert "-    assert balance() == 0" in edits
+    # ESFWC-9: both are `##` sections of their own, after every `###` subsection of the Project
+    # Operating Profile. Appended inside the workspace list, they took the rest of it and the spec
+    # binding, Team and verdict rules under `## Test edits`.
+    profile_at = lines.index("## Project Operating Profile")
+    profile_subsections = [line for line in lines[profile_at:probe_at] if line.startswith("### ")]
+    for heading in (
+        "### Your workspace",
+        "### The specification this task implements",
+        "### Team",
+        "### Evidence is decided by verdicts",
+    ):
+        assert heading in profile_subsections, heading
+    assert not any(
+        line.startswith("# ") or line.startswith("## ") for line in lines[profile_at + 1 : probe_at]
+    )
+    end = next(
+        (i for i in range(edits_at + 1, len(lines)) if lines[i].startswith(("# ", "## "))),
+        len(lines),
+    )
+    assert not any(line.startswith("### ") for line in lines[probe_at:end])
+    assert lines[end].startswith("## Precedence")
+    assert not any(line.startswith("- Resolve every path") for line in lines[edits_at:])
