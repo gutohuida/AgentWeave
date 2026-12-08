@@ -5974,6 +5974,7 @@ def record_evidence(
     command: str = "",
     output: str = "",
     covers: str = "",
+    tests: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """Record what demonstrates that a requirement is satisfied.
 
@@ -6008,6 +6009,14 @@ def record_evidence(
         covers: `full` when this demonstrates the whole requirement, `partial` when only part of it
             (say which part in the summary). Leave it empty only if you cannot tell. A requirement
             whose accepted evidence is all `partial` reads in progress, not verified.
+        tests: For test evidence, the tests it rests on, so the Hub can run them on the code
+            before your change: `[{"id": "<test id as the project's check reports it>",
+            "expect": "fails_first" | "guard"}]`, at most 50. `fails_first` (also what an id with
+            no `expect` counts as) is a test that fails without your change; `guard` is one that
+            passes on the old code too, such as a refactor's. At hand-in the Hub runs them on the
+            old code with your branch's tests and shows the reviewer each outcome, flagging one
+            that contradicts its mark; nothing is refused for it. Any other `expect` is refused
+            `invalid_expect`. Leave it out for evidence that names no tests.
 
     Recording the same requirement again in the same run, on the same task, **revises** your
     undecided row rather than adding a second: the answer carries the same `id` and
@@ -6032,6 +6041,7 @@ def record_evidence(
             **({"command": command} if command else {}),
             **({"output": output} if output else {}),
             **({"covers": covers} if covers else {}),
+            **({"tests": tests} if tests else {}),
         },
     )
 

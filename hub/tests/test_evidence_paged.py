@@ -51,6 +51,10 @@ AGENT_VIEW_FIELDS = {
     "command",
     "output",
     "covers",
+    # The tests a piece names and its probe (`evidence-is-shown-to-fail-without-the-change-and-
+    # test-edits-are-visible`, FR-1, FR-6): added to every full view.
+    "tests",
+    "probe",
     "requirement",
     "superseded_by",
     "for_current_wording",

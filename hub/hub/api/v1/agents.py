@@ -1442,7 +1442,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
             tool="record_evidence",
             args=(
                 "identifier, summary, kind=test_result, locator, document, task_id, command, "
-                "output, covers"
+                "output, covers, tests"
             ),
             method="POST",
             path="/spec/evidence",
@@ -1456,6 +1456,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "command",
                 "output",
                 "covers",
+                "tests",
             ),
             required=("identifier",),
             text=(
@@ -1465,7 +1466,11 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "until the profile reviewing the task decides it with its verdict. Give that "
                 "reviewer what it needs to judge: `command` (what you ran), `output` (what it "
                 "printed, as it came) and `covers` (`full`, or `partial` with the missing part "
-                "named in the summary)."
+                "named in the summary). For test evidence, `tests` names the tests it rests on, "
+                '`[{"id": <test id as the check reports it>, "expect": "fails_first" | "guard"}]` '
+                "(no `expect` is `fails_first`, at most 50): at hand-in the Hub runs them on the "
+                "code before your change and shows the reviewer any outcome that contradicts its "
+                "mark."
             ),
         ),
         _Operation(
