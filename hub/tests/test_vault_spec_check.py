@@ -254,11 +254,24 @@ async def test_a_requirement_citing_an_unknown_fact_is_refused_and_nothing_is_wr
     assert "'x'" in message and MISSING in message
     assert (tmp_path / PATH).read_text(encoding="utf-8") == before
 
+    # The operator's document route refuses the same payload the same way.
+    operator = await app.put(
+        f"{DOCS}/documents/{PATH}/content",
+        json={"document": _payload(_requirement("x", "It responds", [MISSING]))},
+        headers=auth_headers,
+    )
+    assert operator.status_code == 422, operator.text
+    message = operator.json()["detail"]["message"]
+    assert "'x'" in message and MISSING in message
+    assert (tmp_path / PATH).read_text(encoding="utf-8") == before
+
 
 @pytest.mark.asyncio
 async def test_archived_superseded_and_private_facts_are_accepted(
     app, auth_headers, run_headers, tmp_path  # noqa: F811
 ) -> None:
+    import json
+
     await _create(app, auth_headers)
     live = await _source(app, auth_headers, JANUARY, "2026-01-10")
     old = await _source(app, auth_headers, MARCH, "2026-03-01")
@@ -276,6 +289,8 @@ async def test_archived_superseded_and_private_facts_are_accepted(
     )
     cited = [fact_live, fact_old, "fct-feedfacefeed"]
     await _saved(app, run_headers, _requirement("alpha", "It responds", cited))
+    stored = json.loads((tmp_path / PATH).read_text(encoding="utf-8"))
+    assert stored["requirements"][0]["facts"] == cited
 
 
 def test_the_schema_tells_an_author_to_cite_fact_ids() -> None:
