@@ -23,13 +23,11 @@ const OUTCOME_LABEL: Record<string, string> = {
   empty: 'Found nothing',
 }
 
-/** The pre-mortem's seven failure kinds, as a finding names them (spec
- *  specs-catch-missing-refresh-paths-and-under-specified-drives-before-the-build, FR-5). */
 /** The passes in the order they are written, each with its heading and the button that runs it
  *  (spec the-pre-mortem-is-grounded-in-this-project-s-past-failures, FR-6). */
-const PASSES: { key: PreMortemPass; title: string; button: string; about: string }[] = [
-  { key: 'requirements', title: 'Requirements pass', button: 'Run the requirements pass', about: 'Reads the requirements and acceptance criteria.' },
-  { key: 'build', title: 'Build pass', button: 'Run the build pass', about: 'Reads the tasks and the files each will edit.' },
+const PASSES: { key: PreMortemPass; title: string; button: string }[] = [
+  { key: 'requirements', title: 'Requirements pass', button: 'Run the requirements pass' },
+  { key: 'build', title: 'Build pass', button: 'Run the build pass' },
 ]
 
 /** A firing recorded before the passes carries none and reads as the requirements pass. */
@@ -37,6 +35,8 @@ function passOf(p: PreMortem): PreMortemPass {
   return p.pass === 'build' ? 'build' : 'requirements'
 }
 
+/** The pre-mortem's seven failure kinds, as a finding names them (spec
+ *  specs-catch-missing-refresh-paths-and-under-specified-drives-before-the-build, FR-5). */
 const KIND_LABEL: Record<number, string> = {
   1: 'Surfaces agree with no refresh path',
   2: 'Drive under-specified',
@@ -131,20 +131,18 @@ export function SpecPreMortemSection({
 }) {
   // Each pass is read on its own: its newest firing, its newest written one, and what came before.
   const byPass = PASSES.map((pass) => ({ ...pass, firings: preMortems.filter((p) => passOf(p) === pass.key) }))
-  const counts = byPass.map(({ firings }) => {
-    const written = firings.find((p) => p.outcome === 'written')
-    return written ? answerCount(written.findings) : null
-  })
+  const newestWritten = byPass.map(({ firings }) => firings.find((p) => p.outcome === 'written'))
+  const counts = newestWritten.map((written) => (written ? answerCount(written.findings) : null))
   // A Hub that records answers sends `answer` on every finding, null while unanswered (spec
   // the-spec-process-uses-what-the-hub-already-knows, FR-4); an older one sends none.
   const answers = counts.some(Boolean) ? { answered: sum(counts, 'answered'), total: sum(counts, 'total') } : null
-  const anyWritten = preMortems.some((p) => p.outcome === 'written')
+  const anyWritten = newestWritten.some(Boolean)
   const anyShown = preMortems.length > 0
   return (
     <Section
       id="pre-mortem"
       title="Pre-mortem"
-      count={anyWritten ? (answers ? `${answers.answered} of ${answers.total} answered` : String(preMortems.filter((p) => p.outcome === 'written').length)) : undefined}
+      count={anyWritten ? (answers ? `${answers.answered} of ${answers.total} answered` : String(newestWritten.reduce((total, written) => total + (written?.findings.length ?? 0), 0))) : undefined}
       findings={[]}
       flash={flash}
       onCopyLink={onCopyLink}
@@ -163,7 +161,7 @@ export function SpecPreMortemSection({
     >
       <p className="aw-sp-muted aw-sp-premortem-lede">
         {answers
-          ? 'A fresh reader assumes this change shipped and failed, and writes down how. The author answers each finding with a note of what it did; until every one is answered, the check lists the pre-mortem as a gap. It runs on its own once; Each pass runs on its own once; after that, only its Run button runs it again.'
+          ? 'A fresh reader assumes this change shipped and failed, and writes down how. The author answers each finding with a note of what it did; until every one is answered, the check lists the pre-mortem as a gap. Each pass runs on its own once; after that, only its Run button runs it again.'
           : 'A fresh reader assumes this change shipped and failed, and writes down how. The author reads it in its next turn here, fixes what it can and asks you about the rest.'}
       </p>
       {jobOff ? (
@@ -215,7 +213,7 @@ function PassBlock({
   now,
   onRun,
 }: {
-  pass: { key: PreMortemPass; title: string; about: string }
+  pass: { key: PreMortemPass; title: string }
   firings: PreMortem[]
   jobOff: boolean
   pending: boolean

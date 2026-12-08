@@ -119,6 +119,21 @@ describe('the Pre-mortem section on a spec page (FR-11)', () => {
     await waitFor(() => expect(posted).toEqual([{ path: PATH, pass: 'build' }]))
   })
 
+  it('counts findings across the passes without answers, and the lede reads once', async () => {
+    const two: PreMortem = { ...written, id: 'evt-w2', findings: [written.findings[0], written.findings[0]] }
+    const build: PreMortem = { ...written, id: 'evt-b', pass: 'build', findings: [written.findings[0]] }
+    preMortems = [build, two]
+    show()
+    await screen.findAllByTestId('premortem-pass')
+    expect(screen.getByText('3')).toBeInTheDocument()
+
+    preMortems = [{ ...two, findings: two.findings.map((f) => ({ ...f, answer: null })) }]
+    show()
+    const lede = await screen.findByText(/only its Run button runs it again/)
+    expect(lede.textContent).not.toMatch(/runs on its own once; Each/)
+    expect(lede.textContent).toMatch(/Each pass runs on its own once; after that/)
+  })
+
   it('shows the refusal of a build pass with no task files', async () => {
     const reason = "None of this document's tasks declares files, so a build pass has nothing to read."
     const base = globalThis.fetch as unknown as (url: string, options?: RequestInit) => Promise<Response>
