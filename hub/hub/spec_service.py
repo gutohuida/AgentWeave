@@ -1788,35 +1788,42 @@ async def _vault_warnings(
 async def _pre_mortem_gap(
     session: AsyncSession, document: SpecDocument
 ) -> List[spec_completeness.Finding]:
-    """The `pre_mortem_unanswered` gap while the newest written pre-mortem has unanswered findings
-    (`the-spec-process-uses-what-the-hub-already-knows` FR-5): a gap the operator may approve
-    over, never a refusal, and nothing with no written pre-mortem or every finding answered."""
+    """The `pre_mortem_unanswered` gap while the newest written firing of either pre-mortem pass
+    has unanswered findings (`the-spec-process-uses-what-the-hub-already-knows` FR-5; the passes
+    add up, `the-pre-mortem-is-grounded-in-this-project-s-past-failures` FR-5): a gap the operator
+    may approve over, never a refusal, and nothing with no written pre-mortem or every finding
+    answered."""
     from . import pre_mortem
 
     try:
-        found = await pre_mortem.open_findings(session, document.project_id, document.id)
+        current = await pre_mortem.open_findings(session, document.project_id, document.id)
     except Exception:  # noqa: BLE001 -- a gap, never a gate
         logger.warning("pre-mortem answers could not be read for %s", document.path, exc_info=True)
         return []
-    if found is None or not found.unanswered:
+    open_count = sum(len(found.unanswered) for found in current)
+    total = sum(len(found.findings) for found in current)
+    current = [found for found in current if found.unanswered]
+    if not current:
         return []
-    lines = [
-        f"{len(found.unanswered)} of {len(found.findings)} pre-mortem findings unanswered "
-        f"(firing '{found.firing.id}'):"
-    ]
-    for number in found.unanswered:
-        item = found.findings[number - 1]
-        kind = f", kind {item['kind']}" if item.get("kind") else ""
-        cites = f" (cites: {', '.join(item['cites'])})" if item.get("cites") else ""
+    lines = [f"{open_count} of {total} pre-mortem findings unanswered:"]
+    for found in current:
         lines.append(
-            f"{number}. [{item.get('requirement') or 'no requirement'}{kind}] "
-            f"{item.get('story', '')}{cites}"
+            f"{pre_mortem.PASS_TITLES[found.pass_]} (firing '{found.firing.id}'), "
+            f"{len(found.unanswered)} of {len(found.findings)}:"
         )
-    lines.append(
-        f"The author answers each with a note of what it did: "
-        f'answer_pre_mortem(path="{document.path}", firing="{found.firing.id}", '
-        "note=..., finding=<number>)."
-    )
+        for number in found.unanswered:
+            item = found.findings[number - 1]
+            kind = f", kind {item['kind']}" if item.get("kind") else ""
+            cites = f" (cites: {', '.join(item['cites'])})" if item.get("cites") else ""
+            lines.append(
+                f"{number}. [{item.get('requirement') or 'no requirement'}{kind}] "
+                f"{item.get('story', '')}{cites}"
+            )
+        lines.append(
+            f"The author answers each with a note of what it did: "
+            f'answer_pre_mortem(path="{document.path}", firing="{found.firing.id}", '
+            "note=..., finding=<number>)."
+        )
     return [spec_completeness.Finding("pre_mortem_unanswered", "pre_mortem", "\n".join(lines))]
 
 

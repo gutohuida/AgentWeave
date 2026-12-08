@@ -188,6 +188,11 @@ class TaskUpdate(RequestModel):
     # The builder contesting the side of the task's latest send-back, with a sentence of reasons
     # (FR-7, D5): the classifier settles it. Refused (403 `not_the_builder`) from anyone else.
     contest_side: Optional[str] = Field(default=None, max_length=2000)
+    # The pre-mortem finding a reviewer's send-back matches (`the-pre-mortem-is-grounded-in-this-
+    # project-s-past-failures` FR-8): `{"firing": <evt id>, "finding": <n>}` or `"none"`, checked
+    # by `pre_mortem.resolve_named`. Refused (422) with any move but a send-back; omitted, the
+    # send-back reads as not answered (FR-9).
+    pre_mortem_finding: Optional[Any] = None
     # The operator's reason for approving over failing checks (`approval-runs-the-projects-checks`
     # D7). Refused from any agent; ignored unless the move is to `approved`.
     override_checks_reason: Optional[str] = Field(default=None, max_length=2000)
