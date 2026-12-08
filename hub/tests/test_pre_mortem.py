@@ -273,13 +273,13 @@ async def test_a_firing_that_completes_while_a_second_looks_for_one_is_not_fired
     await _drafted(app, auth_headers, run_headers)
     document_id = await _document_id()
     first = asyncio.get_running_loop().create_task(pre_mortem._fire_automatic(P, document_id))
-    while (P, document_id) not in pre_mortem._running:
+    while (P, document_id, pre_mortem.REQUIREMENTS) not in pre_mortem._running:
         await asyncio.sleep(0.01)
 
     looked = pre_mortem.has_completed
 
-    async def looks_then_lets_the_first_finish(db, project_id, doc_id):
-        found = await looked(db, project_id, doc_id)
+    async def looks_then_lets_the_first_finish(db, project_id, doc_id, *rest):
+        found = await looked(db, project_id, doc_id, *rest)
         if asyncio.current_task() is not first and not first.done():
             looked_once.set()
             await first
@@ -419,7 +419,7 @@ def test_a_finding_keeps_its_kind_one_to_seven_and_anything_else_is_none():
     kept = pre_mortem.kept_findings(answer, {})
 
     assert [f["kind"] for f in kept] == [3, 7, None, None, None]
-    assert pre_mortem.PROMPT_VERSION != "pre-mortem-1"
+    assert set(pre_mortem.PROMPT_VERSIONS.values()).isdisjoint({"pre-mortem-1", "pre-mortem-2"})
     for number in range(1, 8):
         assert f"\n{number}. " in pre_mortem._READING
 
@@ -535,3 +535,233 @@ async def test_two_quick_saves_past_the_criteria_step_fire_once(
     await _stand_at(PATH, "approach")
     await asyncio.gather(_save(app, run_headers), _save(app, run_headers))
     assert len(await _firings()) == 1 and len(fake.calls) == 1
+
+
+# the-pre-mortem-is-grounded-in-this-project-s-past-failures: two passes (FR-1, FR-6, FR-11)
+
+FILES = [{"key": "t1", "description": "Build it", "requirements": ["alpha"], "files": ["app.py"]}]
+NO_FILES = [
+    {"key": "t1", "description": "Build it", "requirements": ["alpha"], "files": []},
+    {"key": "t2", "description": "Test it", "requirements": ["alpha"]},
+]
+#: The fields every firing records today (FR-11).
+FIRING_FIELDS = {
+    "job",
+    "trigger",
+    "subject",
+    "runner_id",
+    "cli",
+    "model",
+    "outcome",
+    "detail",
+    "duration_ms",
+    "usage",
+    "answer",
+    "findings",
+    "prompt_version",
+}
+
+
+async def _save_tasks(app, run_headers, tasks, path=PATH):  # noqa: F811
+    saved = await _submit(app, run_headers, _document(tasks=tasks), path=path)
+    assert saved.status_code in (200, 201), saved.text
+
+
+async def _document_step(path=PATH):
+    async with async_session_factory() as session:
+        return (
+            await session.execute(select(SpecDocument.step).where(SpecDocument.path == path))
+        ).scalar_one()
+
+
+def _passes(firings):
+    """Each firing's (pass, trigger, outcome), oldest first."""
+    return [(f.get("pass"), f["trigger"], f["outcome"]) for f in reversed(firings)]
+
+
+# passes-stage-once
+@pytest.mark.asyncio
+async def test_each_pass_fires_once_after_its_trigger_however_often_it_is_saved(
+    app, auth_headers, run_headers, worker  # noqa: F811
+):
+    fake = worker()
+    await _configure(app, auth_headers, mode="automatic")
+    await _drafted(app, auth_headers, run_headers)
+    await _move(app, auth_headers, size="small", step="requirements-and-acceptance")
+    for _ in range(3):
+        await _save_tasks(app, run_headers, [])
+    assert await _firings() == [], "neither pass fires at the criteria step"
+    assert (await _document_step()) == "requirements-and-acceptance"
+
+    # Saving tasks moves the small document past its criteria step (by content): the requirements
+    # pass, and a build pass staged that finds no task files to read.
+    for _ in range(3):
+        await _save_tasks(app, run_headers, NO_FILES)
+    assert (await _document_step()) in ("tasks", "build")
+    assert _passes(await _firings()) == [("requirements", "criteria_written", "written")]
+
+    for _ in range(3):
+        await _save_tasks(app, run_headers, FILES)
+    await _move(app, auth_headers, step="build")
+    await _save_tasks(app, run_headers, FILES)
+
+    firings = await _firings()
+    assert _passes(firings) == [
+        ("requirements", "criteria_written", "written"),
+        ("build", "tasks_written", "written"),
+    ]
+    build, requirements = firings
+    assert requirements["prompt_version"] == "pre-mortem-requirements-1"
+    assert build["prompt_version"] == "pre-mortem-build-1"
+    assert len(fake.calls) == 2
+    first, second = fake.calls
+    assert first["prompt_version"] == "pre-mortem-requirements-1"
+    assert second["prompt_version"] == "pre-mortem-build-1"
+    # The build pass reads the tasks with their files; the requirements pass does not.
+    assert '"files": [' in second["prompt"] and '"tasks": [' not in first["prompt"]
+    listed = await _listed(app, auth_headers)
+    assert [(f["pass"], f["prompt_version"]) for f in listed] == [
+        ("build", "pre-mortem-build-1"),
+        ("requirements", "pre-mortem-requirements-1"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_document_reaching_tasks_with_files_in_one_move_writes_both_passes_in_order(
+    app, auth_headers, run_headers, worker  # noqa: F811
+):
+    fake = worker()
+    await _configure(app, auth_headers, mode="automatic")
+    await _drafted(app, auth_headers, run_headers)
+    await _save_tasks(app, run_headers, FILES)
+    await _move(app, auth_headers, size="small", step="requirements-and-acceptance")
+    assert await _firings() == []
+
+    await _move(app, auth_headers, step="tasks")
+
+    assert [p for p, _, _ in _passes(await _firings())] == ["requirements", "build"]
+    assert [c["prompt_version"] for c in fake.calls] == [
+        "pre-mortem-requirements-1",
+        "pre-mortem-build-1",
+    ]
+
+
+# passes-cap-separate
+@pytest.mark.asyncio
+async def test_a_requirements_pass_that_hit_its_cap_leaves_the_build_pass_its_own(
+    app, auth_headers, run_headers, worker  # noqa: F811
+):
+    worker(fail=True)
+    await _configure(app, auth_headers, mode="automatic")
+    await _drafted(app, auth_headers, run_headers)
+    await _move(app, auth_headers, size="small", step="tasks")
+    for _ in range(4):
+        await _save_tasks(app, run_headers, NO_FILES)
+        await pre_mortem.settled()
+    assert _passes(await _firings()) == [("requirements", "criteria_written", "failed")] * 3
+
+    worker()
+    await _save_tasks(app, run_headers, FILES)
+
+    passes = _passes(await _firings())
+    assert passes[-1] == ("build", "tasks_written", "written") and len(passes) == 4
+
+    # The build pass has a cap of its own: three failed attempts, then nothing more.
+    other = "spec/changes/other/spec.json"
+    worker(fail=True)
+    await _drafted(app, auth_headers, run_headers, path=other)
+    await _move(app, auth_headers, path=other, size="fix", step="tasks")
+    for _ in range(5):
+        await _save_tasks(app, run_headers, FILES, path=other)
+        await pre_mortem.settled()
+    on_other = [f for f in await _firings() if f["subject"]["path"] == other]
+    assert _passes(on_other) == [("build", "tasks_written", "failed")] * 3
+
+
+# no-files-no-build-pass
+@pytest.mark.asyncio
+async def test_a_document_whose_tasks_declare_no_files_stages_no_build_pass(
+    app, auth_headers, run_headers, worker  # noqa: F811
+):
+    worker()
+    await _configure(app, auth_headers, mode="automatic")
+    await _drafted(app, auth_headers, run_headers)
+    await _move(app, auth_headers, size="small", step="tasks")
+    await _save_tasks(app, run_headers, NO_FILES)
+    await _save_tasks(app, run_headers, [])
+
+    assert [p for p, _, _ in _passes(await _firings())] == ["requirements"]
+    assert not pre_mortem.declares_files({"tasks": NO_FILES})
+    assert not pre_mortem.declares_files({"tasks": [{"key": "t", "files": ["  "]}]})
+    assert pre_mortem.declares_files({"tasks": FILES})
+
+
+# button-refuses-empty-build
+@pytest.mark.asyncio
+async def test_a_build_pass_request_with_no_task_files_is_refused_and_a_requirements_one_runs(
+    app, auth_headers, run_headers, worker  # noqa: F811
+):
+    fake = worker()
+    await _configure(app, auth_headers)
+    await _drafted(app, auth_headers, run_headers)
+    await _save_tasks(app, run_headers, NO_FILES)
+    run = f"{BASE}/manager/jobs/{JOB}/run"
+
+    refused = await app.post(run, json={"path": PATH, "pass": "build"}, headers=auth_headers)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "no_task_files"
+    assert "files" in refused.json()["detail"]["reason"]
+    await pre_mortem.settled()
+    assert await _firings() == [] and fake.calls == []
+
+    started = await app.post(run, json={"path": PATH, "pass": "requirements"}, headers=auth_headers)
+    assert started.status_code == 202, started.text
+    unknown = await app.post(run, json={"path": PATH, "pass": "later"}, headers=auth_headers)
+    assert unknown.status_code == 422
+    await _save_tasks(app, run_headers, FILES)
+    built = await app.post(run, json={"path": PATH, "pass": "build"}, headers=auth_headers)
+    assert built.status_code == 202, built.text
+
+    assert _passes(await _firings()) == [
+        ("requirements", "requested", "written"),
+        ("build", "requested", "written"),
+    ]
+
+
+# firing-fields-kept
+@pytest.mark.asyncio
+async def test_a_firing_of_either_pass_carries_every_field_a_firing_records(
+    app, auth_headers, run_headers, worker  # noqa: F811
+):
+    worker()
+    await _configure(app, auth_headers)
+    await _drafted(app, auth_headers, run_headers)
+    await _save_tasks(app, run_headers, FILES)
+    for pass_ in pre_mortem.PASSES:
+        pressed = await app.post(
+            f"{BASE}/manager/jobs/{JOB}/run",
+            json={"path": PATH, "pass": pass_},
+            headers=auth_headers,
+        )
+        assert pressed.status_code == 202, pressed.text
+        await pre_mortem.settled()
+    worker(fail=True)
+    await app.post(
+        f"{BASE}/manager/jobs/{JOB}/run", json={"path": PATH, "pass": "build"}, headers=auth_headers
+    )
+
+    firings = await _firings()
+    assert [f["pass"] for f in firings] == ["build", "build", "requirements"]
+    for firing in firings:
+        assert set(firing) >= FIRING_FIELDS, FIRING_FIELDS - set(firing)
+        assert firing["prompt_version"] == pre_mortem.PROMPT_VERSIONS[firing["pass"]]
+    for firing in firings[1:]:
+        (finding,) = firing["findings"]
+        assert set(finding) == {"kind", "story", "requirement", "cites"}
+        assert firing["usage"]["cost_usd_micros"] == 900 and firing["duration_ms"] == 5
+
+
+def test_a_firing_recorded_before_the_passes_reads_as_the_requirements_pass():
+    assert pre_mortem.pass_of({"outcome": "written"}) == "requirements"
+    assert pre_mortem.pass_of(None) == "requirements"
+    assert pre_mortem.pass_of({"pass": "build"}) == "build"

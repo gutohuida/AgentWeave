@@ -441,3 +441,82 @@ async def test_findings_follow_a_renamed_document_into_the_save_the_check_and_th
     assert rest.status_code == 201, rest.text
     assert _gaps(await _check(app, auth_headers, path=named)) == []
     assert HEADING not in await _briefing(app, auth_headers, path=named)
+
+
+# the-pre-mortem-is-grounded-in-this-project-s-past-failures FR-5: second-pass-keeps-first
+BUILD_STORIES = (
+    "Task t1 edits app.py but nothing names the fixture its snapshot reads.",
+    "Two tasks rewrite the same briefing line and neither owns it.",
+)
+TWO = pre_mortem.PreMortemAnswer(
+    findings=[pre_mortem.Finding(story=story) for story in BUILD_STORIES]
+)
+WITH_FILES = [
+    {"key": "t1", "description": "Build it", "requirements": ["alpha"], "files": ["app.py"]}
+]
+
+
+async def _press_pass(app, auth_headers, pass_, path=PATH):
+    pressed = await app.post(
+        f"{BASE}/manager/jobs/{JOB}/run", json={"path": path, "pass": pass_}, headers=auth_headers
+    )
+    assert pressed.status_code == 202, pressed.text
+    await pre_mortem.settled()
+
+
+@pytest.mark.asyncio
+async def test_a_build_pass_adds_to_the_requirements_pass_and_each_pass_is_answered_on_its_own(
+    app, auth_headers, run_headers, tmp_path, worker  # noqa: F811
+):
+    requirements = await _written(app, auth_headers, run_headers, worker)
+    saved = await _submit(app, run_headers, _document(tasks=WITH_FILES), path=PATH)
+    assert saved.status_code in (200, 201), saved.text
+    worker(TWO)
+    await _press_pass(app, auth_headers, "build")
+    build, first = await _listed(app, auth_headers)
+    assert (build["pass"], first["pass"]) == ("build", "requirements")
+    assert first["id"] == requirements
+
+    # The gap and the briefing list all five, each pass under its own firing.
+    (gap,) = _gaps(await _check(app, auth_headers))
+    message = gap["message"]
+    assert message.startswith("5 of 5 pre-mortem findings unanswered")
+    assert requirements in message and build["id"] in message
+    for story in STORIES + BUILD_STORIES:
+        assert story in message
+    block = await _briefing(app, auth_headers)
+    assert block.count(HEADING) == 1
+    for story in STORIES + BUILD_STORIES:
+        assert story in block
+    for firing in (requirements, build["id"]):
+        assert f'answer_pre_mortem(path="{PATH}", firing="{firing}", note=...)' in block
+
+    # Each pass's newest written firing is answerable.
+    one = await _answer(app, run_headers, requirements, "Scoped the key by project.", finding=1)
+    assert one.status_code == 201, one.text
+    assert one.json()["unanswered"] == [2, 3] and one.json()["total"] == 3
+    other = await _answer(app, run_headers, build["id"], "Named the fixture in t1's files.")
+    assert other.status_code == 201, other.text
+    assert other.json()["answered"] == [1, 2] and other.json()["unanswered"] == []
+    (gap,) = _gaps(await _check(app, auth_headers))
+    assert gap["message"].startswith("2 of 5 pre-mortem findings unanswered")
+    assert build["id"] not in gap["message"], "an answered pass is not listed"
+
+    # A newer requirements pass makes the first one old; the build pass stays current.
+    worker(THREE)
+    await _press_pass(app, auth_headers, "requirements")
+    newest = next(
+        f
+        for f in await _listed(app, auth_headers)
+        if f["pass"] == "requirements" and f["id"] != requirements
+    )
+    stale = await _answer(app, run_headers, requirements, "Answering the old one.", finding=2)
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "firing_not_newest"
+    assert stale.json()["detail"]["newest"] == newest["id"]
+    (gap,) = _gaps(await _check(app, auth_headers))
+    assert gap["message"].startswith("3 of 5 pre-mortem findings unanswered")
+    assert newest["id"] in gap["message"] and requirements not in gap["message"]
+    assert (await _answer(app, run_headers, newest["id"], "All three handled.")).status_code == 201
+    assert _gaps(await _check(app, auth_headers)) == []
+    assert HEADING not in await _briefing(app, auth_headers)

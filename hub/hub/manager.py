@@ -631,11 +631,18 @@ def firing_spend(firings: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 async def record_no_runner(
-    project_id: str, *, job: str, trigger: str, subject: Dict[str, Any], then: str = ""
+    project_id: str,
+    *,
+    job: str,
+    trigger: str,
+    subject: Dict[str, Any],
+    then: str = "",
+    extra: Optional[Dict[str, Any]] = None,
 ) -> None:
     """A firing for a job that is on but has no runner: it did nothing, said where the operator
     looks (F626). Its background entries used to return silently, leaving the activity empty.
-    `then` says what becomes of the work item meanwhile (F801). Never raises: it runs in a background task.
+    `then` says what becomes of the work item meanwhile (F801); *extra* is what the job keeps on
+    its firings, as `record_firing` takes it. Never raises: it runs in a background task.
     """
     from .db.engine import async_session_factory
 
@@ -659,6 +666,7 @@ async def record_no_runner(
                 ),
                 duration_ms=0,
                 usage=None,
+                extra=extra,
             )
     except Exception:  # noqa: BLE001 -- a background task must not raise
         logger.warning("could not record %s's missing runner", job, exc_info=True)

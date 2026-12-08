@@ -21,6 +21,14 @@ firing's findings, one or every unanswered one at once, each with a note (`answe
 appended `pre_mortem_answered` event naming its firing -- still no table -- so findings are read with
 their answers (`list_for_document`), the briefing lists only the unanswered ones, and the document
 check reports them as the `pre_mortem_unanswered` gap (`unanswered`).
+
+`the-pre-mortem-is-grounded-in-this-project-s-past-failures` (FR-1, FR-5, FR-6, FR-11): two
+passes, each firing recording its `pass`. The requirements pass is staged once the document stands
+past its criteria step, as before; the build pass once it stands at its tasks step or later with a
+task declaring files. Each pass fires on its own until one of its firings completes, at most three
+automatic attempts each, and the button names the pass it runs. The newest written firing *of each
+pass* is the one to answer, so the passes add up in the answers, the gap and the briefing. A firing
+recorded before the passes has no `pass` and reads as the requirements pass.
 """
 
 from __future__ import annotations
@@ -48,7 +56,15 @@ logger = logging.getLogger(__name__)
 JOB = manager.PRE_MORTEM
 REQUESTED = "requested"
 CRITERIA_WRITTEN = "criteria_written"
-PROMPT_VERSION = "pre-mortem-2"
+TASKS_WRITTEN = "tasks_written"
+#: The two passes, in the order they are written and listed (FR-1).
+REQUIREMENTS = "requirements"
+BUILD = "build"
+PASSES = (REQUIREMENTS, BUILD)
+#: The trigger of each pass's automatic firing.
+AUTOMATIC_TRIGGER = {REQUIREMENTS: CRITERIA_WRITTEN, BUILD: TASKS_WRITTEN}
+PROMPT_VERSIONS = {REQUIREMENTS: "pre-mortem-requirements-1", BUILD: "pre-mortem-build-1"}
+PASS_TITLES = {REQUIREMENTS: "Requirements pass", BUILD: "Build pass"}
 TIMEOUT_SECONDS = 15 * 60
 HEADING = "### Pre-mortem findings"
 ANSWER_EVENT = "pre_mortem_answered"
@@ -104,11 +120,34 @@ class AnswerRefusedError(Exception):
 class CannotRunError(Exception):
     """Why no pre-mortem starts now, with the status the run route answers."""
 
-    def __init__(self, reason: str, *, status: int = 409, no_runner: bool = False) -> None:
+    def __init__(
+        self,
+        reason: str,
+        *,
+        status: int = 409,
+        no_runner: bool = False,
+        code: Optional[str] = None,
+    ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.status = status
         self.no_runner = no_runner
+        self.code = code
+
+
+def pass_of(data: Optional[Dict[str, Any]]) -> str:
+    """A firing's pass; one recorded before the passes has none and reads as the requirements pass."""
+    value = (data or {}).get("pass")
+    return value if value in PASSES else REQUIREMENTS
+
+
+def declares_files(payload: Optional[Dict[str, Any]]) -> bool:
+    """Whether one of the document's tasks declares a non-empty files list: what a build pass needs
+    to look at (FR-1, FR-6)."""
+    return any(
+        isinstance(task, dict) and any(str(path).strip() for path in task.get("files") or [])
+        for task in (payload or {}).get("tasks") or []
+    )
 
 
 _READING = (
@@ -142,6 +181,20 @@ _READING = (
     "The document:\n\n"
 )
 
+#: What the build pass reads before the requirements pass's reading: the tasks, with their files.
+_BUILD_READING = (
+    "This is the build pass: the document's tasks are given below it, each with the files it will "
+    "edit. Look first at how the tasks could fail the requirements -- a file a change needs that "
+    "no task names, two tasks editing the same wording with no owner, a task that drops what a "
+    "requirement asks -- so failure kinds 4 and 7 matter most here.\n\n"
+)
+
+
+def prompt_for(pass_: str, given: Dict[str, Any]) -> str:
+    """What each pass's reader is told, then the document it reads."""
+    lead = _READING if pass_ == REQUIREMENTS else _BUILD_READING + _READING
+    return lead + json.dumps(given, indent=2)
+
 
 @dataclass(frozen=True)
 class Plan:
@@ -151,6 +204,7 @@ class Plan:
     runner_id: str
     cli: str
     model: Optional[str]
+    pass_: str = REQUIREMENTS
 
 
 def subject_of(plan: Plan) -> Dict[str, Any]:
@@ -193,7 +247,7 @@ async def gate(db: AsyncSession, project_id: str, trigger: str) -> Tuple[Any, Ru
     return job, runner
 
 
-def _plan(document: SpecDocument, job: Any, runner: Runner) -> Plan:
+def _plan(document: SpecDocument, job: Any, runner: Runner, pass_: str = REQUIREMENTS) -> Plan:
     return Plan(
         project_id=document.project_id,
         document_id=document.id,
@@ -201,6 +255,7 @@ def _plan(document: SpecDocument, job: Any, runner: Runner) -> Plan:
         runner_id=runner.id,
         cli=runner.cli,
         model=job.model or runner.model,
+        pass_=pass_,
     )
 
 
@@ -247,6 +302,23 @@ def document_input(payload: Dict[str, Any], identifiers: Dict[str, str]) -> Dict
             for requirement in payload.get("requirements") or []
         ],
     }
+
+
+def tasks_input(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The document's tasks as the build pass reads them."""
+    return [
+        {name: task.get(name) for name in ("key", "title", "files", "depends_on", "requirements")}
+        for task in payload.get("tasks") or []
+        if isinstance(task, dict)
+    ]
+
+
+def pass_input(pass_: str, payload: Dict[str, Any], identifiers: Dict[str, str]) -> Dict[str, Any]:
+    """What *pass_* is given: the drafted document, and for the build pass its tasks too."""
+    given = document_input(payload, identifiers)
+    if pass_ == BUILD:
+        given["tasks"] = tasks_input(payload)
+    return given
 
 
 def _kind(value: Any) -> Optional[int]:
@@ -297,7 +369,7 @@ async def _ask(plan: Plan, trigger: str, prompt: str, root: Optional[str]) -> Wo
         project_id=plan.project_id,
         kind=JOB,
         prompt=prompt,
-        prompt_version=PROMPT_VERSION,
+        prompt_version=PROMPT_VERSIONS[plan.pass_],
         output_model=PreMortemAnswer,
         cli=plan.cli,
         model=plan.model,
@@ -318,7 +390,7 @@ async def run(plan: Plan, *, trigger: str) -> str:
     if not payload:
         outcome, detail = "failed", "The document's file has no readable payload."
     else:
-        prompt = _READING + json.dumps(document_input(payload, identifiers), indent=2)
+        prompt = prompt_for(plan.pass_, pass_input(plan.pass_, payload, identifiers))
         result = await _ask(plan, trigger, prompt, root)
         if not result.ok or not isinstance(result.parsed, PreMortemAnswer):
             outcome, detail = "failed", str(result.error or result.outcome)
@@ -344,13 +416,19 @@ async def run(plan: Plan, *, trigger: str) -> str:
             duration_ms=(result.duration_ms or 0) if result is not None else 0,
             usage=manager.usage_record(result.usage) if result is not None else None,
             answer=manager.answer_record(result) if result is not None else None,
-            extra={"findings": findings, "prompt_version": PROMPT_VERSION},
+            extra=_extra(plan, findings),
         )
     return outcome
 
 
-#: Documents with a firing under way, by (project, document): one Hub process owns its firings.
-_running: Set[Tuple[str, str]] = set()
+def _extra(plan: Plan, findings: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """What a pre-mortem keeps on its firing beside the standard fields (FR-11): its findings, its
+    prompt's version and its pass."""
+    return {"findings": findings, "prompt_version": PROMPT_VERSIONS[plan.pass_], "pass": plan.pass_}
+
+
+#: Passes with a firing under way, by (project, document, pass): one Hub process owns its firings.
+_running: Set[Tuple[str, str, str]] = set()
 _in_flight: set = set()
 
 
@@ -376,7 +454,7 @@ async def _run_claimed(plan: Plan, trigger: str) -> None:
     except Exception:  # noqa: BLE001 -- a background task must not raise
         logger.warning("pre-mortem run failed for %s", plan.document_id, exc_info=True)
     finally:
-        _running.discard((plan.project_id, plan.document_id))
+        _running.discard((plan.project_id, plan.document_id, plan.pass_))
 
 
 async def _run_recorded(plan: Plan, trigger: str) -> None:
@@ -399,15 +477,16 @@ async def _run_recorded(plan: Plan, trigger: str) -> None:
                     detail=f"The firing failed: {exc}",
                     duration_ms=0,
                     usage=None,
-                    extra={"findings": []},
+                    extra=_extra(plan, []),
                 )
         except Exception:  # noqa: BLE001
             logger.warning("could not record a failed pre-mortem", exc_info=True)
 
 
-async def request(db: AsyncSession, project_id: str, path: str) -> None:
-    """Run a pre-mortem: start a firing for the document now, or `CannotRunError`. The claim is
-    taken with no await after the check, so a second press cannot get past it."""
+async def request(db: AsyncSession, project_id: str, path: str, pass_: str = REQUIREMENTS) -> None:
+    """Run the pre-mortem's *pass_* on the document now, or `CannotRunError`. A build pass of a
+    document none of whose tasks declares files is refused (409 `no_task_files`, FR-6). The claim
+    is taken with no await after the check, so a second press cannot get past it."""
     document = await find_document(db, project_id, path)
     if document is None:
         raise CannotRunError(f"No document '{path}'", status=404)
@@ -416,72 +495,106 @@ async def request(db: AsyncSession, project_id: str, path: str) -> None:
         raise CannotRunError(
             "This document has no requirements yet, so there is nothing to run a pre-mortem on."
         )
-    plan = _plan(document, job, runner)
-    if (project_id, document.id) in _running:
-        raise CannotRunError("A pre-mortem of this document is in progress.")
-    _running.add((project_id, document.id))
+    if pass_ == BUILD:
+        workspace = await project_workspace.resolve_project_workspace(db, project_id)
+        if not declares_files(spec_documents.read_payload(workspace, document.path)):
+            raise CannotRunError(
+                "None of this document's tasks declares files, so a build pass has nothing to "
+                "look at: write the tasks with the files each one edits first.",
+                code="no_task_files",
+            )
+    plan = _plan(document, job, runner, pass_)
+    claim = (project_id, document.id, pass_)
+    if claim in _running:
+        raise CannotRunError(f"A pre-mortem {pass_} pass of this document is in progress.")
+    _running.add(claim)
     _spawn(_run_claimed(plan, REQUESTED))
 
 
-async def _fire_automatic(project_id: str, document_id: str) -> None:
+async def _fire_passes(project_id: str, document_id: str, passes: List[str]) -> None:
+    """The passes one commit staged, one after the other, so a build pass staged with the
+    requirements pass reads after it is written."""
+    for pass_ in passes:
+        await _fire_automatic(project_id, document_id, pass_)
+
+
+async def _fire_automatic(project_id: str, document_id: str, pass_: str = REQUIREMENTS) -> None:
     """The automatic entry: a document not reviewed now is simply not reviewed, and nothing here
     raises into the event loop. The claim is taken before anything awaits, and only then is a
     completed firing looked for: checked the other way round, a firing that completed between the
     look and the claim left both free, and a second leave fired twice."""
     subject = {"document": document_id}
-    if (project_id, document_id) in _running:
+    claim = (project_id, document_id, pass_)
+    if claim in _running:
         return
-    _running.add((project_id, document_id))
+    _running.add(claim)
     try:
-        await _fire_claimed(project_id, document_id, subject)
+        await _fire_claimed(project_id, document_id, subject, pass_)
     finally:
-        _running.discard((project_id, document_id))
+        _running.discard(claim)
 
 
-async def _fire_claimed(project_id: str, document_id: str, subject: Dict[str, Any]) -> None:
+def _ready(pass_: str, payload: Optional[Dict[str, Any]]) -> bool:
+    """Whether the document holds what *pass_* reads: criteria, or a task declaring files."""
+    if pass_ == BUILD:
+        return declares_files(payload)
+    return bool((payload or {}).get("acceptance_criteria"))
+
+
+async def _fire_claimed(
+    project_id: str, document_id: str, subject: Dict[str, Any], pass_: str = REQUIREMENTS
+) -> None:
+    trigger = AUTOMATIC_TRIGGER[pass_]
     try:
         async with async_session_factory() as db:
-            job, runner = await gate(db, project_id, CRITERIA_WRITTEN)
+            job, runner = await gate(db, project_id, trigger)
             document = await db.get(SpecDocument, document_id)
             if document is None:
                 return
-            # Automatic only until one has completed; after that a re-run is the button's (FR-6).
-            if await has_completed(db, project_id, document_id):
+            # Automatic only until one of this pass has completed; after that a re-run is the
+            # button's (FR-6). Each pass has its own three attempts (FR-1).
+            if await has_completed(db, project_id, document_id, pass_):
                 return
-            if await automatic_firings(db, project_id, document_id) >= AUTOMATIC_CAP:
+            if await automatic_firings(db, project_id, document_id, pass_) >= AUTOMATIC_CAP:
                 return
             workspace = await project_workspace.resolve_project_workspace(db, project_id)
             payload = spec_documents.read_payload(workspace, document.path)
-            if not (payload or {}).get("acceptance_criteria"):
+            if not _ready(pass_, payload):
                 return
-            plan = _plan(document, job, runner)
+            plan = _plan(document, job, runner, pass_)
     except CannotRunError as refusal:
         if refusal.no_runner:
             async with manager.manager_run(
                 project_id,
                 job=JOB,
-                trigger=CRITERIA_WRITTEN,
+                trigger=trigger,
                 subject=subject,
                 initiator=manager.AUTONOMOUS,
             ):
                 await manager.record_no_runner(
-                    project_id, job=JOB, trigger=CRITERIA_WRITTEN, subject=subject
+                    project_id,
+                    job=JOB,
+                    trigger=trigger,
+                    subject=subject,
+                    extra={"findings": [], "pass": pass_},
                 )
         return
     except Exception:  # noqa: BLE001 -- a background task must not raise
         logger.warning("pre-mortem could not start for %s", document_id, exc_info=True)
         return
-    await _run_claimed(plan, CRITERIA_WRITTEN)
+    await _run_claimed(plan, trigger)
 
 
 _PENDING_KEY = "pre_mortem_pending"
 
 
-def fire_after_commit(session: AsyncSession, document: SpecDocument) -> None:
-    """Fire for *document* once the session's root transaction commits, and never if it does not.
-    Whether the job is on and automatic is judged when it fires."""
+def fire_after_commit(
+    session: AsyncSession, document: SpecDocument, pass_: str = REQUIREMENTS
+) -> None:
+    """Fire *pass_* for *document* once the session's root transaction commits, and never if it
+    does not. Whether the job is on and automatic is judged when it fires."""
     pending = session.sync_session.info.setdefault(_PENDING_KEY, set())
-    pending.add((document.project_id, document.id))
+    pending.add((document.project_id, document.id, pass_))
 
 
 @event.listens_for(Session, "after_commit")
@@ -496,8 +609,11 @@ def _fire_pending(session: Session) -> None:
     except RuntimeError:
         logger.warning("no event loop to fire the pre-mortem; it will not fire for this move")
         return
-    for project_id, document_id in pending:
-        _spawn(_fire_automatic(project_id, document_id))
+    staged: Dict[Tuple[str, str], Set[str]] = {}
+    for project_id, document_id, pass_ in pending:
+        staged.setdefault((project_id, document_id), set()).add(pass_)
+    for (project_id, document_id), passes in staged.items():
+        _spawn(_fire_passes(project_id, document_id, [p for p in PASSES if p in passes]))
 
 
 @event.listens_for(Session, "after_transaction_end")
@@ -531,33 +647,42 @@ async def _events(db: AsyncSession, project_id: str, document_id: str) -> List[E
     )
 
 
-def _newest_written(rows: List[EventLog]) -> Optional[EventLog]:
-    """The newest firing that wrote findings, of *rows* newest first: the one to answer (FR-6)."""
+def _newest_written(rows: List[EventLog], pass_: str) -> Optional[EventLog]:
+    """The newest firing of *pass_* that wrote findings, of *rows* newest first: the one of that
+    pass to answer (FR-5)."""
     return next(
         (
             row
             for row in rows
-            if (row.data or {}).get("outcome") == "written" and (row.data or {}).get("findings")
+            if pass_of(row.data) == pass_
+            and (row.data or {}).get("outcome") == "written"
+            and (row.data or {}).get("findings")
         ),
         None,
     )
 
 
-async def has_completed(db: AsyncSession, project_id: str, document_id: str) -> bool:
-    """Whether the document has a firing that wrote findings or found none; a failed one does not
-    count, so the automatic firing tries again (FR-6)."""
+async def has_completed(
+    db: AsyncSession, project_id: str, document_id: str, pass_: str = REQUIREMENTS
+) -> bool:
+    """Whether the document has a firing of *pass_* that wrote findings or found none; a failed
+    one does not count, so the automatic firing tries again (FR-6)."""
     return any(
-        (row.data or {}).get("outcome") in COMPLETED
+        (row.data or {}).get("outcome") in COMPLETED and pass_of(row.data) == pass_
         for row in await _events(db, project_id, document_id)
     )
 
 
-async def automatic_firings(db: AsyncSession, project_id: str, document_id: str) -> int:
-    """How many automatic firings the document has had, whatever their outcome (D4)."""
+async def automatic_firings(
+    db: AsyncSession, project_id: str, document_id: str, pass_: str = REQUIREMENTS
+) -> int:
+    """How many automatic firings of *pass_* the document has had, whatever their outcome (D4,
+    counted per pass by FR-1)."""
     return sum(
         1
         for row in await _events(db, project_id, document_id)
-        if (row.data or {}).get("trigger") == CRITERIA_WRITTEN
+        if (row.data or {}).get("trigger") == AUTOMATIC_TRIGGER[pass_]
+        and pass_of(row.data) == pass_
     )
 
 
@@ -613,6 +738,8 @@ async def list_for_document(
                 "id": row.id,
                 "at": row.timestamp.isoformat(),
                 "trigger": data.get("trigger"),
+                "pass": pass_of(data),
+                "prompt_version": data.get("prompt_version"),
                 "model": data.get("model"),
                 "outcome": data.get("outcome"),
                 "detail": data.get("detail"),
@@ -631,33 +758,42 @@ async def list_for_document(
 
 @dataclass(frozen=True)
 class OpenFindings:
-    """The newest written firing of a document and which of its findings are unanswered."""
+    """The newest written firing of one pass of a document and which of its findings are
+    unanswered."""
 
     firing: EventLog
     findings: List[Dict[str, Any]]
     unanswered: List[int]
+    pass_: str = REQUIREMENTS
 
 
-async def open_findings(
-    db: AsyncSession, project_id: str, document_id: str
-) -> Optional[OpenFindings]:
-    """The newest written firing and its unanswered finding numbers, or None with no written one."""
-    latest = _newest_written(await _events(db, project_id, document_id))
-    if latest is None:
-        return None
-    findings = list(latest.data["findings"])
-    given = (await answers_by_firing(db, project_id, document_id)).get(latest.id, {})
-    left = [number for number in range(1, len(findings) + 1) if number not in given]
-    return OpenFindings(latest, findings, left)
+async def open_findings(db: AsyncSession, project_id: str, document_id: str) -> List[OpenFindings]:
+    """The newest written firing of each pass with its unanswered finding numbers, requirements
+    pass first; a pass with no written firing is left out, so a document with none answers []
+    (FR-5: a build-pass firing never hides the requirements pass's findings)."""
+    rows = await _events(db, project_id, document_id)
+    current = [(pass_, _newest_written(rows, pass_)) for pass_ in PASSES]
+    if not any(latest is not None for _, latest in current):
+        return []
+    answers = await answers_by_firing(db, project_id, document_id)
+    found = []
+    for pass_, latest in current:
+        if latest is None:
+            continue
+        findings = list(latest.data["findings"])
+        given = answers.get(latest.id, {})
+        left = [number for number in range(1, len(findings) + 1) if number not in given]
+        found.append(OpenFindings(latest, findings, left, pass_))
+    return found
 
 
 async def unanswered(db: AsyncSession, document: SpecDocument) -> Optional[Tuple[int, int]]:
-    """`(unanswered, total)` of the document's newest written pre-mortem, or None with none
+    """`(unanswered, total)` over each pass's newest written pre-mortem, or None with none
     written: what the check's `pre_mortem_unanswered` gap reports (FR-5)."""
     found = await open_findings(db, document.project_id, document.id)
-    if found is None:
+    if not found:
         return None
-    return len(found.unanswered), len(found.findings)
+    return sum(len(f.unanswered) for f in found), sum(len(f.findings) for f in found)
 
 
 async def answer(
@@ -701,20 +837,26 @@ async def answer(
             code="not_author",
             status=403,
         )
-    found = await open_findings(db, document.project_id, document.id)
-    if found is None:
+    current = await open_findings(db, document.project_id, document.id)
+    if not current:
         raise AnswerRefusedError(
             "this document has no written pre-mortem, so there is nothing to answer",
             code="no_written_pre_mortem",
             status=404,
         )
-    if firing != found.firing.id:
+    found = next((each for each in current if each.firing.id == firing), None)
+    if found is None:
+        newest = await _newest_for(db, document, firing, current)
+        named = " and ".join(
+            f"'{each.firing.id}' ({PASS_TITLES[each.pass_].lower()})" for each in current
+        )
         raise AnswerRefusedError(
-            f"'{firing}' is not this document's newest written pre-mortem: answer "
-            f"'{found.firing.id}', whose findings are the ones still to answer",
+            f"'{firing}' is not the newest written pre-mortem of its pass: answer "
+            f"'{newest.firing.id}', whose findings are the ones still to answer (this document's "
+            f"newest written firings are {named})",
             code="firing_not_newest",
             status=409,
-            newest=found.firing.id,
+            newest=newest.firing.id,
         )
     if finding is not None:
         if finding < 1 or finding > len(found.findings):
@@ -756,14 +898,42 @@ async def answer(
     }
 
 
+async def _newest_for(
+    db: AsyncSession, document: SpecDocument, firing: str, current: List[OpenFindings]
+) -> OpenFindings:
+    """The current firing an answer to *firing* should have named: the newest written one of
+    *firing*'s own pass, or for an id that is no firing of this document, the first with findings
+    still to answer."""
+    row = next(
+        (row for row in await _events(db, document.project_id, document.id) if row.id == firing),
+        None,
+    )
+    if row is not None:
+        same = next((each for each in current if each.pass_ == pass_of(row.data)), None)
+        if same is not None:
+            return same
+    return next((each for each in current if each.unanswered), current[0])
+
+
+def _finding_line(number: int, finding: Dict[str, Any]) -> str:
+    tag = f"{finding['requirement']}: " if finding.get("requirement") else ""
+    if finding.get("kind"):
+        tag = f"[kind {finding['kind']}] {tag}"
+    cites = f" (cites: {', '.join(finding['cites'])})" if finding.get("cites") else ""
+    return f"  {number}. {tag}{finding.get('story', '')}{cites}"
+
+
 async def briefing_lines(
     db: AsyncSession, project_id: str, document_id: str, agent: Optional[str] = None
 ) -> List[str]:
-    """The `### Pre-mortem findings` block of the author's turn with the document open: the newest
-    written firing's unanswered findings and how to answer them (FR-3). Empty when the document has
-    no written firing, when every finding is answered, and for an *agent* that is not its author."""
-    found = await open_findings(db, project_id, document_id)
-    if found is None or not found.unanswered:
+    """The `### Pre-mortem findings` block of the author's turn with the document open: each
+    pass's newest written firing's unanswered findings and how to answer them (FR-3, and FR-5 of
+    the passes). Empty when the document has no written firing, when every finding is answered,
+    and for an *agent* that is not its author."""
+    current = [
+        found for found in await open_findings(db, project_id, document_id) if found.unanswered
+    ]
+    if not current:
         return []
     document = await db.get(SpecDocument, document_id)
     if document is None:
@@ -773,20 +943,17 @@ async def briefing_lines(
 
         if agent not in await spec_amendments.authors(db, document):
             return []
-    latest = found.firing
-    lines = [
-        HEADING,
-        f"- A pre-mortem of this document (`{latest.id}`, "
-        f"{latest.timestamp.date().isoformat()}) assumed the change shipped and failed. "
-        f"{len(found.unanswered)} of its {len(found.findings)} findings are unanswered:",
-    ]
-    for number in found.unanswered:
-        finding = found.findings[number - 1]
-        tag = f"{finding['requirement']}: " if finding.get("requirement") else ""
-        if finding.get("kind"):
-            tag = f"[kind {finding['kind']}] {tag}"
-        cites = f" (cites: {', '.join(finding['cites'])})" if finding.get("cites") else ""
-        lines.append(f"  {number}. {tag}{finding.get('story', '')}{cites}")
+    lines = [HEADING]
+    for found in current:
+        latest = found.firing
+        lines.append(
+            f"- The {PASS_TITLES[found.pass_].lower()} of this document's pre-mortem "
+            f"(`{latest.id}`, {latest.timestamp.date().isoformat()}) assumed the change shipped "
+            f"and failed. {len(found.unanswered)} of its {len(found.findings)} findings are "
+            "unanswered:"
+        )
+        for number in found.unanswered:
+            lines.append(_finding_line(number, found.findings[number - 1]))
     lines.append(
         "- **Fix what you can in the document yourself** -- a missing case, a criterion that would "
         "pass for the wrong reason, a conflict the design does not name -- and say what you "
@@ -795,10 +962,128 @@ async def briefing_lines(
     )
     lines.append(
         "- **Answer each finding once you have dealt with it**, with a note of what you did: "
-        f'`answer_pre_mortem(path="{document.path}", firing="{latest.id}", note=...)` with '
-        "`finding=<number>` for one, or without `finding` for every unanswered one at once. Until "
-        "each is answered, the document's check reports a `pre_mortem_unanswered` gap and it is "
-        "not ready to approve."
+        + " or ".join(
+            f'`answer_pre_mortem(path="{document.path}", firing="{found.firing.id}", note=...)`'
+            for found in current
+        )
+        + " with `finding=<number>` for one, or without `finding` for every unanswered one of "
+        "that firing at once; each pass is answered on its own firing. Until each is answered, "
+        "the document's check reports a `pre_mortem_unanswered` gap and it is not ready to "
+        "approve."
     )
     lines.append("")
     return lines
+
+
+# The reviewer names the finding a send-back matches (`the-pre-mortem-is-grounded-in-this-project-
+# s-past-failures`, FR-7 to FR-9): briefed each pass's newest written firing, the reviewer's answer
+# is one appended `pre_mortem_finding_named` event written with the send-back -- no column, no
+# migration -- and a send-back with no such row reads as not answered, distinct from none.
+NAMED_EVENT = "pre_mortem_finding_named"
+NAMED = "named"
+NONE = "none"
+REVIEW_HEADING = "## Pre-mortem findings to judge"
+
+
+async def _current_written(db: AsyncSession, project_id: str, document_id: str) -> List[EventLog]:
+    """The newest written firing of each pass, requirements pass first."""
+    rows = await _events(db, project_id, document_id)
+    return [latest for pass_ in PASSES if (latest := _newest_written(rows, pass_)) is not None]
+
+
+async def review_lines(db: AsyncSession, task: Any) -> List[str]:
+    """The review briefing's findings section (FR-7): every finding of each pass's newest written
+    firing of *task*'s document, with the firing id, number, pass and story, and how to name the one
+    a send-back matches. Empty for a task of no document, or of one with no written findings."""
+    if not getattr(task, "spec_document_id", None):
+        return []
+    current = await _current_written(db, task.project_id, task.spec_document_id)
+    if not current:
+        return []
+    lines = [
+        REVIEW_HEADING,
+        "",
+        "Before this work was built, the pre-mortem assumed the change shipped and failed, and "
+        "said how. You decide whether one of those stories came true:",
+    ]
+    for firing in current:
+        title = PASS_TITLES[pass_of(firing.data)].lower()
+        lines.append(f"- The {title}, firing `{firing.id}`:")
+        for number, finding in enumerate(firing.data["findings"], start=1):
+            lines.append(_finding_line(number, finding))
+    lines.append(
+        "- **When you send this task back, name the finding your send-back matches**: "
+        'update_task(..., status="revision_needed", pre_mortem_finding={"firing": "<firing id>", '
+        '"finding": <number>}), or pre_mortem_finding="none" when it matches none of them. '
+        "Approving names nothing."
+    )
+    lines.append("")
+    return lines
+
+
+async def resolve_named(db: AsyncSession, task: Any, value: Any) -> Dict[str, Any]:
+    """The reviewer's *value* for `pre_mortem_finding` on a send-back of *task*, checked before any
+    write (FR-8): `"none"`, or `{"firing", "finding"}` naming a finding of a written pre-mortem of
+    the task's document. Refused with `AnswerRefusedError` (422) `pre_mortem_firing_unknown` or
+    `pre_mortem_finding_unknown`; returns the event's data less the transition."""
+    document = getattr(task, "spec_document_id", None)
+    base = {"task_id": task.id, "document": document}
+    if value == NONE:
+        return {**base, "firing": None, "finding": None, "answer": NONE}
+    firing_id = value.get("firing") if isinstance(value, dict) else None
+    number = value.get("finding") if isinstance(value, dict) else None
+    if not isinstance(firing_id, str) or not firing_id.strip():
+        raise AnswerRefusedError(
+            'pre_mortem_finding is {"firing": "<firing id>", "finding": <number>} or "none"; '
+            "nothing was changed",
+            code="pre_mortem_firing_unknown",
+        )
+    current = await _current_written(db, task.project_id, document) if document else []
+    rows = await _events(db, task.project_id, document) if document else []
+    firing = next(
+        (
+            row
+            for row in rows
+            if row.id == firing_id
+            and (row.data or {}).get("outcome") == "written"
+            and (row.data or {}).get("findings")
+        ),
+        None,
+    )
+    if firing is None:
+        named = " and ".join(f"'{row.id}'" for row in current)
+        raise AnswerRefusedError(
+            f"'{firing_id}' is not a written pre-mortem of {task.id}'s spec document"
+            + (f" (its newest written firings are {named})" if named else " (it has none)")
+            + '; name one of its findings, or "none". Nothing was changed.',
+            code="pre_mortem_firing_unknown",
+        )
+    total = len(firing.data["findings"])
+    if isinstance(number, bool) or not isinstance(number, int) or not 1 <= number <= total:
+        raise AnswerRefusedError(
+            f"the pre-mortem '{firing_id}' has findings 1 to {total}, not {number!r}. Nothing was "
+            "changed.",
+            code="pre_mortem_finding_unknown",
+        )
+    return {**base, "firing": firing_id, "finding": number, "answer": NAMED}
+
+
+async def record_named(
+    db: AsyncSession,
+    project_id: str,
+    resolved: Dict[str, Any],
+    *,
+    transition_id: str,
+    agent: Optional[str],
+) -> None:
+    """Stage the `pre_mortem_finding_named` row of one send-back, in the caller's transaction."""
+    from .utils import persist_event
+
+    await persist_event(
+        db,
+        project_id,
+        NAMED_EVENT,
+        {**resolved, "transition_id": transition_id},
+        agent=agent,
+        commit=False,
+    )
