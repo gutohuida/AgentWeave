@@ -401,6 +401,9 @@ export interface BuildRetrospective {
   report: RetrospectiveReport | null
 }
 
+/** The two pre-mortem passes, in the order they are written. */
+export type PreMortemPass = 'requirements' | 'build'
+
 /** One firing of the pre-mortem (`the-spec-journey-spends-the-operator-s-attention-only-on-their-decisions`,
  *  FR-11): a fresh reader assumed the change shipped and failed, and wrote down how. `findings` is
  *  empty on a firing that wrote nothing. */
@@ -410,6 +413,10 @@ export interface PreMortem {
   /** `requested`: the Run a pre-mortem button; `criteria_written`: the document left the step that
    *  writes its acceptance criteria while the job fires automatically. */
   trigger: string
+  /** Which pass this firing was: the requirements read or the build read (spec
+   *  the-pre-mortem-is-grounded-in-this-project-s-past-failures, FR-6). Absent on an older Hub,
+   *  and on a firing from before the passes: both read as the requirements pass. */
+  pass?: PreMortemPass
   model: string | null
   outcome: ManagerFiring['outcome']
   detail: string | null
@@ -596,7 +603,7 @@ export function useRunPreMortem(path: string) {
   const queryClient = useQueryClient()
   const projectId = useConfigStore((state) => state.selectedProjectId)
   return useMutation({
-    mutationFn: () => postJson<unknown>(`/api/v1/projects/${projectId}/manager/jobs/pre-mortem/run`, { path }),
+    mutationFn: (pass: PreMortemPass) => postJson<unknown>(`/api/v1/projects/${projectId}/manager/jobs/pre-mortem/run`, { path, pass }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['project', projectId, 'manager'] })
     },
