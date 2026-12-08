@@ -422,6 +422,11 @@ def written(rows, pass_=None):
     return [r for r in rows if r.get("outcome") == "written" and (pass_ is None or r.get("pass") == pass_)]
 
 
+def finished(rows):
+    """The firings of *rows* that ended, whatever their outcome: the stage is the firing arriving."""
+    return [r for r in rows if r.get("outcome")]
+
+
 def passes(rows):
     return [(r.get("outcome"), r.get("pass", "<no pass field>"), r.get("id")) for r in rows]
 
@@ -501,20 +506,22 @@ def step_req_pass(state):
     # Saved again at the step, as an author would: no second firing of the pass may follow.
     save(base, NEW_DOC, new_payload(with_tasks=False), "req-pass")
     # The stage is the firing arriving; whether it says its pass is the criterion's assertion.
-    reached = stage("req-pass", lambda: written(pre_mortems(base, NEW_DOC)))
+    reached = stage("req-pass", lambda: finished(pre_mortems(base, NEW_DOC)))
     time.sleep(10)
     rows = pre_mortems(base, NEW_DOC)
     save_artefact("pre_mortems_req_pass.json", rows)
     state["req_firings"] = {r["id"] for r in rows}
-    criterion(reached and len(written(rows)) == 1 and len(written(rows, "requirements")) == 1,
-              f"req-pass: exactly one written firing, with pass 'requirements' (listed {passes(rows)})")
+    # Written or empty: an empty requirements pass is a completed one (COMPLETED in pre_mortem.py).
+    done = [r for r in rows if r.get("outcome") in ("written", "empty")]
+    criterion(reached and len(done) == 1 and done[0].get("pass") == "requirements",
+              f"req-pass: exactly one completed firing, with pass 'requirements' (listed {passes(rows)})")
 
 
 def step_build_pass(state):
     base = state["base"]
     save(base, NEW_DOC, new_payload(with_tasks=True), "build-pass")
     save(base, NEW_DOC, new_payload(with_tasks=True), "build-pass")
-    fresh = lambda: [r for r in written(pre_mortems(base, NEW_DOC)) if r["id"] not in state["req_firings"]]  # noqa: E731
+    fresh = lambda: [r for r in finished(pre_mortems(base, NEW_DOC)) if r["id"] not in state["req_firings"]]  # noqa: E731
     reached = stage("build-pass", fresh)
     time.sleep(10)
     rows = pre_mortems(base, NEW_DOC)
@@ -544,7 +551,26 @@ def step_review(state):
     git(worktree, "add", FILE)
     git(worktree, "commit", "-q", "-m", "Raise VALUE to 2")
     _, builder_key = state["held"][BUILDER]
+    # A review is given the commit its evidence names: Builder records it from the task's checkout.
+    code, out = api("POST", "/agent-actions/spec/evidence", {
+        "identifier": "FR-1", "document": NEW_DOC, "task_id": task, "kind": "test_result",
+        "summary": "VALUE in hub/hub/x.py is 2.", "locator": FILE, "covers": "full",
+        "command": "cat hub/hub/x.py", "output": "VALUE = 2"}, key=builder_key)
+    footprint = (out or {}).get("footprint") if isinstance(out, dict) else None
+    check("review: Builder's evidence names the task's commit", code in (200, 201) and bool(footprint),
+          f"{code} {short(out, 400)}", fatal=True)
     walk_to_completed(base, task, "review", key=builder_key)
+    # Finished work goes to its checker when the flow fires, but a flow whose default agent is busy
+    # (Builder is held) refuses to fire. Naming the checker is the operator's remedy for that, and
+    # it hands the finished work to Reviewer for review now.
+    code, out = api("POST", f"{base}/tasks/{task}/checker", {"agent": REVIEWER})
+    next_turn = (out or {}).get("next_turn") if isinstance(out, dict) else None
+    check(f"review: {REVIEWER} is named the checker and its review turn is queued",
+          code == 200 and "queued" in str(next_turn) and "not queued" not in str(next_turn),
+          f"{code} next_turn {next_turn!r} {'' if code == 200 else short(out, 400)}", fatal=True)
+
+    def reviewer_runs():
+        return ro("select id, status from runs where project_id = ? and agent = ?", (pid, REVIEWER))
 
     def sent_back():
         _, history = api("GET", f"{base}/tasks/{task}/transitions")
@@ -554,7 +580,7 @@ def step_review(state):
         return state["review_backs"] or state["review_end"]
 
     stage("review", sent_back)
-    runs = ro("select id, status from runs where project_id = ? and agent = ?", (pid, REVIEWER))
+    runs = reviewer_runs()
     save_artefact("review_transitions.json", api("GET", f"{base}/tasks/{task}/transitions")[1])
     check("review: a real review run by Reviewer started", bool(runs), str(runs))
     check("review: Reviewer sent the task back (it repeats the past failure)",
@@ -609,7 +635,11 @@ def main():
     parser.add_argument("--port", type=int, default=8020)
     parser.add_argument("--reuse", action="store_true",
                         help="reuse a Hub already on the port (AW_DRIVE_KEY, AW_DRIVE_DB name it)")
+    parser.add_argument("--quick", action="store_true",
+                        help="90 s pass budgets, for iterating on the drive itself; not for evidence")
     args = parser.parse_args()
+    if args.quick:
+        STAGES.update({"req-pass": 90, "build-pass": 90})
     proc = start_hub(args.port, args.reuse)
     state = {}
     try:
@@ -649,3 +679,13 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# Observed on 981c8c1 (before the build), 2026-12-08, :8020 (artefacts drive8020/20261208-155453):
+# 34 passed, 6 failed. The seeded past send-back is recorded with fault side work; the requirements
+# pre-mortem fires once in 15 s and is written, but its firing has no `pass` field (the criterion
+# fails first there); no second firing comes once the tasks declare hub/hub/x.py (361 s), so no
+# finding carries from_history; a real Haiku review run sends the task back in about 20 s, naming
+# exactly the seeded failure (y.py left at 1), but no pre_mortem_finding_named row is written, and
+# the share query (which runs) counts nothing as came true. One earlier run's requirements pass came
+# back `empty`, which the stage now counts as finished. The flow's own firing is refused while its
+# default agent (Builder, held) is busy, so the drive names the checker to hand the review out.
