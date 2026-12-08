@@ -89,14 +89,14 @@ export function EvidenceTests({ piece }: { piece: EvidencePiece }) {
           {flaggedCount > 0 ? ` · ${flaggedCount} not as expected` : ''}
         </span>
         <ProbeLine probe={piece.probe} />
-        <ul className="grid gap-1.5" style={{ listStyle: 'none', margin: 0, padding: 0 }} aria-label="Named tests">
+        <ul className="aw-evidence-tests" aria-label="Named tests">
           {list.map((row) => {
             const flagged = Boolean(row.result?.flagged)
             const tone: Tone = !row.result ? 'neutral' : flagged ? 'red' : 'green'
             return (
               <li
                 key={row.id}
-                className={`aw-review-line tone-${flagged ? 'red' : 'neutral'}`}
+                className={`aw-review-line aw-evidence-test tone-${flagged ? 'red' : 'neutral'}`}
                 data-testid="evidence-test"
                 data-test-id={row.id}
                 data-expect={row.expect}
@@ -107,20 +107,19 @@ export function EvidenceTests({ piece }: { piece: EvidencePiece }) {
                   size={12}
                   aria-hidden="true"
                 />
-                <span className="grid gap-0.5" style={{ minWidth: 0 }}>
-                  <code className="font-mono text-[11.5px]" style={{ color: 'var(--text)', overflowWrap: 'anywhere' }}>{row.id}</code>
-                  <span>
-                    {EXPECT_LABEL[row.expect] ?? row.expect}
-                    {row.result ? (
-                      <>
-                        {' · '}
-                        <StatePill tone={tone}>
-                          {flagged ? 'Not as expected: ' : ''}
-                          {OUTCOME_LABEL[row.result.outcome] ?? row.result.outcome}
-                        </StatePill>
-                      </>
-                    ) : null}
-                  </span>
+                {/* Three lines, each free to wrap: the id, the mark, the outcome. A pill on the mark's
+                    line set the section's min-content past a narrow proof box (QA, 960px). */}
+                <span className="aw-evidence-test-body">
+                  <code className="aw-evidence-test-id">{row.id}</code>
+                  <span>{EXPECT_LABEL[row.expect] ?? row.expect}</span>
+                  {row.result ? (
+                    <span>
+                      <StatePill tone={tone}>
+                        {flagged ? 'Not as expected: ' : ''}
+                        {OUTCOME_LABEL[row.result.outcome] ?? row.result.outcome}
+                      </StatePill>
+                    </span>
+                  ) : null}
                 </span>
               </li>
             )
