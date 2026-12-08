@@ -375,6 +375,7 @@ class Project:
             "POST", self.base + "/project/documents", {"title": TITLE, "kind": "change-spec"}
         )
         path = doc["path"]
+        self.doc_id = doc.get("id")
         quoted = urllib.request.quote(path, safe="")
         self.hub.call(
             "POST",
@@ -387,6 +388,16 @@ class Project:
             {"step": "requirements-and-acceptance"},
         )
         say(f"document {path} is small, at requirements-and-acceptance")
+        return path
+
+    def current_path(self, path: str) -> str:
+        """The document's path now: the author may rename it during the turn, as the step asks."""
+        if not self.doc_id:
+            return path
+        ok, rows = self.query(f"select path from spec_documents where id = '{self.doc_id}'")
+        if ok and rows and rows[0].get("path") and rows[0]["path"] != path:
+            say(f"the author renamed the document: {path} -> {rows[0]['path']}")
+            return rows[0]["path"]
         return path
 
     def stop(self, keep: bool) -> None:
@@ -476,6 +487,7 @@ def tool_answers(project: Project, run_id: str, tool: str) -> list:
         f"'{run_id}' order by sequence, timestamp"
     )
     if not ok:
+        observe("transcript", f"the agent_outputs query was refused: {json.dumps(rows)[:300]}")
         return []
     uses, results = [], {}
     for row in rows:
@@ -486,7 +498,7 @@ def tool_answers(project: Project, run_id: str, tool: str) -> list:
             args = json_of(data.get("input"))
             command = str(args.get("command") or "") if isinstance(args, dict) else ""
             named = str(data.get("tool", "")).rsplit("__", 1)[-1] == tool
-            if named or re.search(rf"aw-tool\s+{tool}", command):
+            if named or re.search(rf"aw-tool\s+{tool}\b", command):
                 uses.append(data.get("call_id"))
         elif row.get("kind") == "tool_result":
             results[data.get("call_id")] = data.get("output")
@@ -710,7 +722,7 @@ def main() -> int:
         project.vault()
         path = project.document()
         run_id = turn(project, path)
-        judge(project, run_id, path)
+        judge(project, run_id, project.current_path(path))
     except CannotSatisfy as exc:
         print(f"CANNOT SATISFY: {exc}", flush=True)
         return 3
