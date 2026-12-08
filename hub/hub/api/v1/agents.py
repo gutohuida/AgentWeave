@@ -2788,6 +2788,7 @@ async def _render_hub_agent_context(
     lines.append("")
 
     _part("per_turn")
+    review_test_sections: List[str] = []
     if work_dir:
         lines.append("### Your workspace")
         lines.append(f"- Working directory: `{work_dir}`")
@@ -2936,17 +2937,17 @@ async def _render_hub_agent_context(
                     f"- Earlier evidence for this task named a different commit: {moved}. You have "
                     "the most recent one. If that difference matters to your verdict, ask."
                 )
-            # What the fails-on-base probe found and what the change did to the tests, after the
-            # review's other sections (`evidence-is-shown-to-fail-without-the-change-and-test-
-            # edits-are-visible`, FR-6, FR-9 to FR-11). Here rather than in the loop briefing: every
-            # review turn, a flow's, a lead's or a named checker's, is rendered through this one.
+            # What the fails-on-base probe found and what the change did to the tests
+            # (`evidence-is-shown-to-fail-without-the-change-and-test-edits-are-visible`, FR-6,
+            # FR-9 to FR-11). Here rather than in the loop briefing: every review turn, a flow's,
+            # a lead's or a named checker's, is rendered through this one. Composed here, emitted
+            # after the profile's last subsection (ESFWC-9): appended in place, these `##`
+            # sections swallowed the rest of the workspace list and every `###` after it.
             from ... import briefing_test_edits
 
-            test_sections = await briefing_test_edits.briefing_lines(
+            review_test_sections = await briefing_test_edits.briefing_lines(
                 db, review_task, repo=review.workspace, tip=review.commit_sha
             )
-            if test_sections:
-                lines.extend(["", *test_sections])
         elif isolated:
             # Task 6.5. `workspace_branch` is supplied by the caller from the same dispatch that
             # chose the directory, for the reason `work_dir` is: this used to hardcode
@@ -3358,6 +3359,11 @@ async def _render_hub_agent_context(
     if vault_index.lines:
         lines.extend(vault_index.lines)
         lines.append("")
+
+    # The review's probe and test-edit sections: `##` sections of their own, after every `###`
+    # subsection of the profile (the vault index is its last), and still in the per-turn part.
+    if review_test_sections:
+        lines.extend([*review_test_sections, ""])
 
     _part("stable")
     lines.extend(_precedence_rule_lines(_ask_user_name(runner, access_path)))
