@@ -1,4 +1,5 @@
 import { TraceButton } from '@/components/traces/TraceDrawer'
+import { EvidenceTests } from '@/components/evidence/EvidenceTests'
 import { useState } from 'react'
 import { readableApiError } from '@/api/client'
 import {
@@ -96,6 +97,7 @@ function Piece({
           : ''}
       </div>
       {outside && <div style={{ color: 'var(--amber)' }}>this run also wrote outside this tree</div>}
+      <EvidenceTests piece={piece} />
       {piece.review_state === 'held' && (
         <div data-testid={`evidence-held-at-commit-${piece.id}`} style={{ color: 'var(--text-3)' }}>
           not rejected: its task was sent back without naming this piece as failing, so it counts

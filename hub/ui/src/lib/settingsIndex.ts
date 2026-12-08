@@ -121,6 +121,7 @@ export const SETTINGS_INDEX: ReadonlyArray<SettingEntry> = [
   project('manager', 'Cost so far', 'Everything this manager job has spent in this project.'),
   project('checks', 'Checks', 'Commands run on the main branch plus a task work before approval merges it. Approval is refused until they pass.'),
   project('checks', 'Checks give way to me', 'Every process a check starts runs below normal priority, so your own work on this machine comes first.'),
+  project('checks', 'Test file patterns', 'Which files are tests: globs, one per line. The fails-on-base probe and the test-edit list read them.'),
   project('checks', 'Generated files', 'Files a command rebuilds from other files, such as a lockfile or a bundle. Rebuilt when only these conflict on landing.'),
   project('landing', 'Main branch', 'Approving a task merges its work here. Empty: nothing merges.'),
   project('landing', 'Land builds as pull requests', 'A build may put its approved work on one GitHub pull request instead of merging into the main branch.'),
