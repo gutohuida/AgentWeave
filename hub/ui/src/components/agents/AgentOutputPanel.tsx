@@ -236,6 +236,14 @@ export function AgentOutputPanel({
   /** The `agent:conversation` this pane has already landed on, so it lands once and not again
    *  every time a streaming response re-measures the tail. */
   const landedOnRef = useRef<string | null>(null)
+  /** The newest turn (by its count of turns, not its element: a turn's key moves from its
+   *  position to its run id once the run starts, which remounts it) that has already had its one rest at the top of the viewport, or that the
+   *  operator has since been taken to the end of. A turn rests once; after that following is
+   *  ordinary bottom-following, so scrolling to the bottom yourself still resumes it. */
+  const restedTurnRef = useRef<number | null>(null)
+  /** The `scrollTop` the view was put at to rest, while it is still there. The scroll event that
+   *  assignment raises is not the operator's, and must not read "at the bottom" as following. */
+  const restScrollTopRef = useRef<number | null>(null)
 
   const { apiKey, selectedProjectId: projectId } = useConfigStore()
   const [isSending, setIsSending] = useState(false)
@@ -369,6 +377,10 @@ export function AgentOutputPanel({
     const el = containerRef.current
     if (!el) return
     if (preserveFollowingResizeRef.current) return
+    if (restScrollTopRef.current !== null) {
+      if (Math.abs(el.scrollTop - restScrollTopRef.current) <= 1) return
+      restScrollTopRef.current = null
+    }
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40
     setAutoscroll(atBottom)
   }
@@ -395,10 +407,15 @@ export function AgentOutputPanel({
    * very bottom once it does not. Operator, 2026-08-18: "the message that I just sent to look like
    * the first message" — a sent message rises to the top of the viewport with the response
    * streaming into the space below it, instead of the whole conversation lurching upward line by
-   * line. Once the turn grows taller than the viewport the spacer is 0, this returns to plain
-   * bottom-following, and the two behaviours never fight because both read the same spacer.
+   * line.
+   *
+   * With `rest`, which only following passes, a newest turn taller than the viewport does not
+   * hand over to bottom-following: it stays with its top (the operator's message) at the top, and
+   * following turns off so Jump to newest is offered. Operator, 2026-12-08: following a long answer
+   * to its last line meant scrolling back up to read it on every turn. It rests once per turn;
+   * landing, Jump to newest and the operator scrolling to the bottom all take it to the end.
    */
-  const scrollToNewest = useCallback(() => {
+  const scrollToNewest = useCallback((options?: { rest?: boolean }) => {
     const el = containerRef.current
     if (!el) return
     const turns = el.querySelectorAll<HTMLElement>('[data-turn-boundary]')
@@ -408,6 +425,27 @@ export function AgentOutputPanel({
       el.scrollTop += delta - TAIL_TOP_PADDING_PX
       return
     }
+    // Whether the newest turn is long is measured here, not read from `tailSpacer`. In the first
+    // layout pass after a turn arrives the spacer is still the previous render's: 0 under a long
+    // turn before it, though the new one is short, and 0 under a new conversation's first entry
+    // before it is measured at all. Trusting it rested a short answer (and stopped following it)
+    // and released a first turn before it grew (QA, CVLSA-1 send-backs). An unlaid-out turn
+    // (offsetHeight 0) is not known to be long.
+    const overflows =
+      !!newest &&
+      newest.offsetHeight > 0 &&
+      el.clientHeight - trayInsetRef.current - tailHeight(newest) - TAIL_BOTTOM_GAP_PX <= 0
+    if (options?.rest && newest && overflows && restedTurnRef.current !== turns.length) {
+      restedTurnRef.current = turns.length
+      const delta = newest.getBoundingClientRect().top - el.getBoundingClientRect().top
+      el.scrollTop += delta - TAIL_TOP_PADDING_PX
+      restScrollTopRef.current = el.scrollTop
+      setAutoscroll(false)
+      return
+    }
+    // Taken to the end of a turn that already overflows, it does not rest afterwards.
+    if (!options?.rest && overflows) restedTurnRef.current = turns.length
+    restScrollTopRef.current = null
     el.scrollTop = el.scrollHeight
   }, [tailSpacer])
 
@@ -767,10 +805,24 @@ export function AgentOutputPanel({
   // the thing telling the operator the agent had started was below the fold at exactly the moment
   // they were looking for it (operator, 2026-08-18: "when I send a message it doesn't scroll down
   // to the working"). It matters on the way out too: the indicator is replaced by a shorter
-  // "Worked for Xs" line, and the view should settle on the newest content either way.
+  // "Worked for Xs" line, and the view should settle on the newest content either way — except
+  // that a long answer resting at its turn's top stays there (see `scrollToNewest`).
   useLayoutEffect(() => {
     const preservingDisclosure = preserveFollowingResizeRef.current
-    if (autoscroll || preservingDisclosure) scrollToNewest()
+    if (!autoscroll && !preservingDisclosure && restScrollTopRef.current !== null) {
+      // Still where a long answer was left resting, and a newer turn has begun: the operator sent
+      // again, so its message rises to the top like any other. Scrolling away from the rest
+      // position clears the ref, and a turn sent from further up does not move the view.
+      const turns = containerRef.current?.querySelectorAll('[data-turn-boundary]')
+      if (turns && turns.length > 0 && turns.length !== restedTurnRef.current) {
+        restScrollTopRef.current = null
+        setAutoscroll(true)
+      }
+    }
+    if (preservingDisclosure) scrollToNewest()
+    // Resting waits for landing: opening a conversation still lands at its very end.
+    else if (autoscroll)
+      scrollToNewest({ rest: landedOnRef.current === `${agent.name}:${currentConversationId ?? ''}` })
     if (preservingDisclosure) preserveFollowingResizeRef.current = false
   }, [
     timelineEntries.length,
@@ -780,6 +832,8 @@ export function AgentOutputPanel({
     trayInset,
     disclosureResizeSignal,
     scrollToNewest,
+    agent.name,
+    currentConversationId,
   ])
 
   // Always the current `scrollToNewest`, reachable without making its identity a dependency.
@@ -794,6 +848,8 @@ export function AgentOutputPanel({
   useLayoutEffect(() => {
     setAutoscroll(true)
     landedOnRef.current = null
+    restedTurnRef.current = null
+    restScrollTopRef.current = null
   }, [agent.name, currentConversationId])
 
   /* Opening or switching a conversation lands on its newest entry. Nothing did this before, so a

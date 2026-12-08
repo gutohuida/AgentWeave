@@ -815,6 +815,217 @@ describe('conversation controls — autoscroll follows scroll position', () => {
     )
   })
 
+  /**
+   * Operator, 2026-12-08: following a long answer to its last line meant scrolling back up to read
+   * it on every turn. A newest turn taller than the viewport rests with its top (the operator's
+   * message) at the top of the view, and stays there until the operator scrolls or jumps.
+   *
+   * Geometry: turn `i` starts at `i * 1000` in the content, each 900 tall against a 600 viewport,
+   * so the tail spacer is 0 and the old code fell through to `scrollTop = scrollHeight`.
+   */
+  describe('a long answer rests at the start of its turn (FR-1)', () => {
+    function runEntry(id: string, runId: string): TimelineEntry {
+      return { ...timelineEntry(id), run_id: runId }
+    }
+
+    function setScrollHeight(el: HTMLElement, scrollHeight: number) {
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, value: scrollHeight })
+    }
+
+    async function withLongTurns(run: () => void | Promise<void>, turnHeight: () => number = () => 900) {
+      const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+      const originalRect = Element.prototype.getBoundingClientRect
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.hasAttribute?.('data-turn-boundary') ? turnHeight() : 0
+        },
+      })
+      Element.prototype.getBoundingClientRect = function (this: Element) {
+        const output = this.closest('[data-testid="conversation-output"]') as HTMLElement | null
+        if (this.hasAttribute('data-turn-boundary') && output) {
+          const index = Array.from(output.querySelectorAll('[data-turn-boundary]')).indexOf(this)
+          return { top: index * 1000 - output.scrollTop } as DOMRect
+        }
+        return { top: 0 } as DOMRect
+      }
+      try {
+        await run()
+      } finally {
+        if (originalHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalHeight)
+        else Reflect.deleteProperty(HTMLElement.prototype, 'offsetHeight')
+        Element.prototype.getBoundingClientRect = originalRect
+      }
+    }
+
+    /** One finished turn the conversation opened on, then the operator sends and a long answer
+     *  starts streaming into turn 1 (top at 1000). Resting puts that top 8px below the view's. */
+    function sendALongAnswer() {
+      recordedEntries = [timelineEntry('1')]
+      const view = render(<AgentOutputPanel agent={idleAgent} conversationId="conv-old" />)
+      const output = screen.getByTestId('conversation-output')
+      // Following, at the bottom of what was there.
+      setScrollGeometry(output, { scrollTop: 2400, scrollHeight: 3000, clientHeight: 600 })
+      recordedEntries = [timelineEntry('1'), runEntry('2', 'run-2'), runEntry('3', 'run-2')]
+      view.rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+      // The browser raises a scroll event for the assignment; it is not the operator's.
+      fireEvent.scroll(output)
+      return { ...view, output }
+    }
+
+    it('long-answer-stays-at-turn-top: keeps the operator’s message at the top while the answer streams', () =>
+      withLongTurns(() => {
+        const { rerender, output } = sendALongAnswer()
+        expect(output.scrollTop).toBe(992)
+
+        for (const id of ['4', '5', '6']) {
+          setScrollHeight(output, output.scrollHeight + 400)
+          recordedEntries = [...recordedEntries, runEntry(id, 'run-2')]
+          rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+          fireEvent.scroll(output)
+          expect(output.scrollTop).toBe(992)
+        }
+      }))
+
+    it('finished-answer-stays-at-turn-top: does not move to the bottom when the agent finishes', () =>
+      withLongTurns(() => {
+        const { rerender, output } = sendALongAnswer()
+        expect(output.scrollTop).toBe(992)
+
+        rerender(<AgentOutputPanel agent={idleAgent} conversationId="conv-old" />)
+        fireEvent.scroll(output)
+
+        expect(output.scrollTop).toBe(992)
+      }))
+
+    it('jump-to-newest-still-reaches-the-end: offers Jump to newest, which goes to the bottom', () =>
+      withLongTurns(async () => {
+        const { rerender, output } = sendALongAnswer()
+
+        const jump = await screen.findByRole('button', { name: 'Jump to newest' })
+        fireEvent.click(jump)
+        expect(output.scrollTop).toBe(3000)
+
+        // Taken to the end, the turn does not rest again: following is ordinary following.
+        setScrollHeight(output, 3400)
+        recordedEntries = [...recordedEntries, runEntry('4', 'run-2')]
+        rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+        expect(output.scrollTop).toBe(3400)
+      }))
+
+    it('scrolling to the bottom yourself resumes following, without resting the turn again', () =>
+      withLongTurns(async () => {
+        const { rerender, output } = sendALongAnswer()
+        await screen.findByRole('button', { name: 'Jump to newest' })
+
+        output.scrollTop = 2400
+        fireEvent.scroll(output)
+        await waitFor(() =>
+          expect(screen.queryByRole('button', { name: 'Jump to newest' })).not.toBeInTheDocument(),
+        )
+
+        setScrollHeight(output, 3400)
+        recordedEntries = [...recordedEntries, runEntry('4', 'run-2')]
+        rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+        expect(output.scrollTop).toBe(3400)
+      }))
+
+    it('a message sent from the rest position rises to the top like any other', () =>
+      withLongTurns(() => {
+        const { rerender, output } = sendALongAnswer()
+        expect(output.scrollTop).toBe(992)
+
+        setScrollHeight(output, 4000)
+        recordedEntries = [...recordedEntries, runEntry('4', 'run-3')]
+        rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+
+        // Turn 2 starts at 2000.
+        expect(output.scrollTop).toBe(1992)
+      }))
+
+    it('a message sent while reading further up does not move the view', () =>
+      withLongTurns(() => {
+        const { rerender, output } = sendALongAnswer()
+        output.scrollTop = 300
+        fireEvent.scroll(output)
+
+        setScrollHeight(output, 4000)
+        recordedEntries = [...recordedEntries, runEntry('4', 'run-3')]
+        rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+
+        expect(output.scrollTop).toBe(300)
+      }))
+
+    it('the first answer in a new conversation rests too', () => {
+      // Landing fires on the first entry, while the turn is still short. That must not count as
+      // having been taken to the end of a long turn (QA's CVLSA-1 send-back).
+      let height = 120
+      return withLongTurns(async () => {
+        recordedEntries = []
+        const { rerender } = render(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+        const output = screen.getByTestId('conversation-output')
+        setScrollGeometry(output, { scrollTop: 0, scrollHeight: 600, clientHeight: 600 })
+
+        recordedEntries = [runEntry('1', 'run-1')]
+        rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+        fireEvent.scroll(output)
+
+        // The answer streams past the viewport; turn 0 starts at 0.
+        for (const [id, scrollHeight] of [['2', 1200], ['3', 1800], ['4', 2400]] as const) {
+          height = 900
+          setScrollHeight(output, scrollHeight)
+          recordedEntries = [...recordedEntries, runEntry(id, 'run-1')]
+          rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+          fireEvent.scroll(output)
+        }
+
+        // Turn 0's top less the 8px padding; a browser clamps this to 0.
+        expect(output.scrollTop).toBe(-8)
+        await screen.findByRole('button', { name: 'Jump to newest' })
+      }, () => height)
+    })
+
+    it('short-answer-unchanged: a short answer after a released long turn is still followed', () => {
+      // The first layout pass for the new turn still reads the long turn's spacer of 0. That must
+      // not rest the short turn or turn following off (QA's second CVLSA-1 send-back).
+      let height = 900
+      return withLongTurns(async () => {
+        recordedEntries = []
+        const { rerender } = render(<AgentOutputPanel agent={idleAgent} conversationId="conv-old" />)
+        const output = screen.getByTestId('conversation-output')
+        setScrollGeometry(output, { scrollTop: 0, scrollHeight: 3000, clientHeight: 600 })
+        recordedEntries = [timelineEntry('1'), runEntry('2', 'run-2')]
+        rerender(<AgentOutputPanel agent={idleAgent} conversationId="conv-old" />)
+        expect(output.scrollTop).toBe(3000)
+
+        // Turn 2 (top 2000) is 100 tall, so its spacer is 600 - 100 - 24 = 476.
+        height = 100
+        setScrollHeight(output, 2576)
+        recordedEntries = [...recordedEntries, runEntry('3', 'run-3')]
+        rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+        fireEvent.scroll(output)
+
+        expect(screen.getByTestId('conversation-tail-spacer')).toHaveStyle({ height: '476px' })
+        expect(output.scrollTop).toBe(1992)
+        expect(screen.queryByRole('button', { name: 'Jump to newest' })).not.toBeInTheDocument()
+      }, () => height)
+    })
+
+    it('opening a conversation whose newest turn is long still lands at its end', () =>
+      withLongTurns(() => {
+        recordedEntries = []
+        const { rerender } = render(<AgentOutputPanel agent={idleAgent} conversationId="conv-old" />)
+        const output = screen.getByTestId('conversation-output')
+        setScrollGeometry(output, { scrollTop: 0, scrollHeight: 3000, clientHeight: 600 })
+
+        recordedEntries = [timelineEntry('1'), runEntry('2', 'run-2')]
+        rerender(<AgentOutputPanel agent={idleAgent} conversationId="conv-old" />)
+
+        expect(output.scrollTop).toBe(3000)
+        expect(screen.queryByRole('button', { name: 'Jump to newest' })).not.toBeInTheDocument()
+      }))
+  })
+
   it('does not reintroduce a pause or resume scroll toggle', () => {
     render(<AgentOutputPanel agent={idleAgent} conversationId="conv-old" />)
     expect(
