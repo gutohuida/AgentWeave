@@ -653,6 +653,15 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001 -- the interruption below still ends it
         logger.warning("could not close check runs of ended batches", exc_info=True)
     await interrupt_leftover_runs()
+    # A fails-on-base probe a previous Hub left running ended with it: recorded `did_not_finish`
+    # ("Hub restarted"), so no review stays held by it (`evidence-is-shown-to-fail-without-the-
+    # change-and-test-edits-are-visible`, D5).
+    from .evidence_probe import end_leftover_probes
+
+    try:
+        await end_leftover_probes()
+    except Exception:  # noqa: BLE001 -- a probe left running still ends at the next start
+        logger.warning("could not end the probes a previous Hub left running", exc_info=True)
     schedule_rerun_after_hub_stop()
     # A landing batch a previous Hub left checking is queued again in order, and one that had moved
     # main is recorded landed from main's history: nothing lost, nothing merged twice

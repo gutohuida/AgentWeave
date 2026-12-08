@@ -934,6 +934,10 @@ class TestReport:
     files: Dict[str, str]
     #: What the report says about each failing testcase: its failure (or error) message and text.
     messages: Dict[str, str] = field(default_factory=dict)
+    #: The failing ids whose every testcase reports an `<error>` and none a `<failure>`: they
+    #: errored before reaching an assertion (`evidence-is-shown-to-fail-without-the-change-...`,
+    #: FR-4, D4). A failure of the same id in another testcase makes it failed.
+    errors: Set[str] = field(default_factory=set)
 
     @property
     def failing(self) -> List[str]:
@@ -1000,8 +1004,14 @@ def parse_report(text: str, cwd: Path) -> Optional[TestReport]:
     outcomes: Dict[str, Optional[bool]] = {}
     files: Dict[str, str] = {}
     messages: Dict[str, str] = {}
+    asserted: Set[str] = set()
+    errored: Set[str] = set()
     for case in root.iter("testcase"):
         test = f"{case.get('classname') or ''}::{case.get('name') or ''}"
+        if case.find("failure") is not None:
+            asserted.add(test)
+        elif case.find("error") is not None:
+            errored.add(test)
         failed_ = case.find("failure") is not None or case.find("error") is not None
         skipped_ = not failed_ and case.find("skipped") is not None
         if failed_ or test not in outcomes:
@@ -1016,7 +1026,7 @@ def parse_report(text: str, cwd: Path) -> Optional[TestReport]:
         if element is not None and test not in messages:
             said = [str(element.get("message") or "").strip(), (element.text or "").strip()]
             messages[test] = "\n".join(part for part in said if part)
-    return TestReport(outcomes=outcomes, files=files, messages=messages)
+    return TestReport(outcomes=outcomes, files=files, messages=messages, errors=errored - asserted)
 
 
 def read_report(check: Dict[str, Any], cwd: Path) -> Tuple[Optional[TestReport], str]:
@@ -2073,6 +2083,14 @@ async def request_run(
     and the gate's refusal rolled the acceptance back, so every retry repeated it. `None` resolves
     them from committed state, which is right for every caller outside a transaction.
     """
+    # The hand-in's fails-on-base probe, beside its checks (`evidence-is-shown-to-fail-without-the-
+    # change-and-test-edits-are-visible`, FR-2, D5): once per piece of evidence per task tip, so a
+    # run requested again for the same work (main moving, a restart, a re-run) probes nothing
+    # again. Before the run's own early returns: evidence recorded while a run executes, or after
+    # one passed on the same work, is still probed. Never raises.
+    from . import evidence_probe
+
+    await evidence_probe.start(project_id, task_id)
     if is_running(task_id):
         return None
     _starting.add(task_id)
@@ -3142,6 +3160,19 @@ def _conflict_wait(run: TaskCheckRun) -> ReviewWait:
 
 
 async def review_wait(session: AsyncSession, task: Task) -> Optional[ReviewWait]:
+    """Whether a review of *task*'s work must wait, and why: for its check run (`_checks_wait`), and
+    once that holds nothing, for its hand-in's fails-on-base probe while one is running
+    (`evidence-is-shown-to-fail-without-the-change-and-test-edits-are-visible`, FR-12, D5). A
+    probe of any ending holds nothing. Reads only; starts nothing."""
+    wait = await _checks_wait(session, task)
+    if wait is not None or task.handover_blocker:
+        return wait
+    from . import evidence_probe
+
+    return await evidence_probe.review_wait(session, task)
+
+
+async def _checks_wait(session: AsyncSession, task: Task) -> Optional[ReviewWait]:
     """Whether a review of *task*'s work must wait for its check run, and why; `None` where it need
     not (no checks apply, or they passed, or decided with no failure of the task's own, or the Hub
     could not produce a result -- the reviewer is told that as today). A run that found the work

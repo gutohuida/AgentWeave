@@ -117,9 +117,6 @@ PROJECT_SCOPED_TABLE_NAMES = [
     "requirement_drift",
     "evidence_reviews",
     "evidence_footprints",
-    # The fails-on-base probe of an evidence's tests (`evidence-is-shown-to-fail-without-the-
-    # change-and-test-edits-are-visible`).
-    "evidence_probes",
     "turn_usage",
     "task_requirement_links",
     "task_dependencies",
@@ -206,6 +203,8 @@ PROJECT_SCOPED_TABLE_NAMES = [
     "dashboard_versions",
     # Every test's outcome in every check run (`landing-time-and-test-flakiness-are-measured`).
     "test_history",
+    # A hand-in's fails-on-base probe (`evidence-is-shown-to-fail-without-the-change-...`).
+    "evidence_probes",
     # The operator's Overview visits and the manager's notes (`overview-at-a-glance-...`).
     "overview_visits",
     "overview_notes",
@@ -591,6 +590,15 @@ async def _seed_full_project(session, project_id: str, tag: str) -> None:
         )
     )
     session.add(
+        EvidenceProbe(
+            id=f"evprobe-{tag}",
+            project_id=project_id,
+            task_id=f"task-{tag}",
+            evidence_id=f"evidence-{tag}",
+            state="probed",
+        )
+    )
+    session.add(
         EvidenceReview(
             id=f"evreview-{tag}",
             project_id=project_id,
@@ -605,15 +613,6 @@ async def _seed_full_project(session, project_id: str, tag: str) -> None:
             project_id=project_id,
             evidence_id=f"evidence-{tag}",
             kind="paths",
-        )
-    )
-    session.add(
-        EvidenceProbe(
-            id=f"evprobe-{tag}",
-            project_id=project_id,
-            task_id=f"task-{tag}",
-            evidence_id=f"evidence-{tag}",
-            state="probed",
         )
     )
     session.add(
