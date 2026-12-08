@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from sqlalchemy import select, update
@@ -154,6 +155,32 @@ async def may_write_capability(
     return bool(switch)
 
 
+async def _require_cited_facts_exist(
+    session: AsyncSession, workspace: ProjectWorkspace, project_id: str, payload: Any
+) -> None:
+    """Refuse a requirement citing a fact id no fact in the vault holds, naming the requirement
+    and the id. A fact that is archived, superseded or private (its stub only) still holds."""
+    cited = [(r.key, f) for r in payload.requirements for f in (r.facts or [])]
+    if not cited:
+        return
+    import asyncio
+
+    from . import vault
+
+    settings = await vault.get_settings(session, project_id)
+    known = await asyncio.to_thread(
+        vault.fact_ids, workspace.root, Path(settings["effective_private_location"])
+    )
+    for key, fact in cited:
+        if fact not in known:
+            raise SaveRefusedError(
+                f"requirement {key!r} cites {fact}, which is no fact in the project's vault; "
+                "find one with vault_search or vault_read",
+                code="fact_unknown",
+                field_path=f"requirements.{key}.facts",
+            )
+
+
 async def save_document(
     session: AsyncSession,
     workspace: ProjectWorkspace,
@@ -253,6 +280,8 @@ async def save_document(
             )
         except spec_capability_links.LinkRefusedError as exc:
             raise SaveRefusedError(str(exc), code=exc.code, field_path=exc.field) from exc
+
+    await _require_cited_facts_exist(session, workspace, document.project_id, payload)
 
     # Identity carries forward from whatever is on disk, so a key that already
     # holds an identifier keeps it. A file that has been replaced by hand simply
