@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { isNoManager, useManagerJobs, usePreMortems, useRunPreMortem, type PreMortem, type PreMortemFinding } from '@/api/manager'
+import { isNoManager, useManagerJobs, usePreMortems, useRunPreMortem, type PreMortem, type PreMortemFinding, type PreMortemPass } from '@/api/manager'
 import { readableApiError } from '@/api/client'
 import { Icon } from '@/components/common/Icon'
 import { useManagerItem } from '@/components/manager/useManagerItem'
@@ -25,6 +25,18 @@ const OUTCOME_LABEL: Record<string, string> = {
 
 /** The pre-mortem's seven failure kinds, as a finding names them (spec
  *  specs-catch-missing-refresh-paths-and-under-specified-drives-before-the-build, FR-5). */
+/** The passes in the order they are written, each with its heading and the button that runs it
+ *  (spec the-pre-mortem-is-grounded-in-this-project-s-past-failures, FR-6). */
+const PASSES: { key: PreMortemPass; title: string; button: string; about: string }[] = [
+  { key: 'requirements', title: 'Requirements pass', button: 'Run the requirements pass', about: 'Reads the requirements and acceptance criteria.' },
+  { key: 'build', title: 'Build pass', button: 'Run the build pass', about: 'Reads the tasks and the files each will edit.' },
+]
+
+/** A firing recorded before the passes carries none and reads as the requirements pass. */
+function passOf(p: PreMortem): PreMortemPass {
+  return p.pass === 'build' ? 'build' : 'requirements'
+}
+
 const KIND_LABEL: Record<number, string> = {
   1: 'Surfaces agree with no refresh path',
   2: 'Drive under-specified',
@@ -79,7 +91,7 @@ export function SpecPreMortem({ path, now, flash, onCopyLink }: { path: string; 
       now={now}
       flash={flash}
       onCopyLink={onCopyLink}
-      onRun={() => run.mutate(undefined, { onSuccess: () => setAskedOver(newest) })}
+      onRun={(pass) => run.mutate(pass, { onSuccess: () => setAskedOver(newest) })}
       onOpenManager={() => {
         if (projectId) goTo(environmentDestination(projectId, 'manager'))
       }}
@@ -114,36 +126,44 @@ export function SpecPreMortemSection({
   now: Date
   flash: string | null
   onCopyLink: (anchor: string) => void
-  onRun: () => void
+  onRun: (pass: PreMortemPass) => void
   onOpenManager: () => void
 }) {
-  const latest = preMortems[0]
-  const unwritten = latest && latest.outcome !== 'written' ? latest : null
-  const written = preMortems.find((p) => p.outcome === 'written') ?? null
-  const earlier = preMortems.filter((p) => p !== unwritten && p !== written)
+  // Each pass is read on its own: its newest firing, its newest written one, and what came before.
+  const byPass = PASSES.map((pass) => ({ ...pass, firings: preMortems.filter((p) => passOf(p) === pass.key) }))
+  const counts = byPass.map(({ firings }) => {
+    const written = firings.find((p) => p.outcome === 'written')
+    return written ? answerCount(written.findings) : null
+  })
   // A Hub that records answers sends `answer` on every finding, null while unanswered (spec
   // the-spec-process-uses-what-the-hub-already-knows, FR-4); an older one sends none.
-  const answers = written ? answerCount(written.findings) : null
+  const answers = counts.some(Boolean) ? { answered: sum(counts, 'answered'), total: sum(counts, 'total') } : null
+  const anyWritten = preMortems.some((p) => p.outcome === 'written')
+  const anyShown = preMortems.length > 0
   return (
     <Section
       id="pre-mortem"
       title="Pre-mortem"
-      count={written ? (answers ? `${answers.answered} of ${answers.total} answered` : String(written.findings.length)) : undefined}
+      count={anyWritten ? (answers ? `${answers.answered} of ${answers.total} answered` : String(preMortems.filter((p) => p.outcome === 'written').length)) : undefined}
       findings={[]}
       flash={flash}
       onCopyLink={onCopyLink}
       actions={
         jobOff ? null : (
-          <Button variant="outline" size="xs" disabled={pending || running} onClick={onRun}>
-            <Icon name="play_arrow" size={13} />
-            Run a pre-mortem
-          </Button>
+          <div className="aw-sp-premortem-run" role="group" aria-label="Run a pre-mortem">
+            {PASSES.map((pass) => (
+              <Button key={pass.key} variant="outline" size="xs" disabled={pending || running} onClick={() => onRun(pass.key)}>
+                <Icon name="play_arrow" size={13} />
+                {pass.button}
+              </Button>
+            ))}
+          </div>
         )
       }
     >
       <p className="aw-sp-muted aw-sp-premortem-lede">
         {answers
-          ? 'A fresh reader assumes this change shipped and failed, and writes down how. The author answers each finding with a note of what it did; until every one is answered, the check lists the pre-mortem as a gap. It runs on its own once; after that, only Run a pre-mortem runs it again.'
+          ? 'A fresh reader assumes this change shipped and failed, and writes down how. The author answers each finding with a note of what it did; until every one is answered, the check lists the pre-mortem as a gap. It runs on its own once; Each pass runs on its own once; after that, only its Run button runs it again.'
           : 'A fresh reader assumes this change shipped and failed, and writes down how. The author reads it in its next turn here, fixes what it can and asks you about the rest.'}
       </p>
       {jobOff ? (
@@ -166,6 +186,53 @@ export function SpecPreMortemSection({
           {refusal}
         </p>
       ) : null}
+      {byPass.map((pass) =>
+        pass.firings.length ? (
+          <PassBlock key={pass.key} pass={pass} firings={pass.firings} jobOff={jobOff} pending={pending} now={now} onRun={() => onRun(pass.key)} />
+        ) : null,
+      )}
+      {!anyShown && !running ? (
+        <div className="aw-sp-empty">
+          <Icon name="history" size={18} />
+          <span>No pre-mortem has run yet.</span>
+        </div>
+      ) : null}
+    </Section>
+  )
+}
+
+function sum(counts: ({ answered: number; total: number } | null)[], key: 'answered' | 'total'): number {
+  return counts.reduce((total, c) => total + (c ? c[key] : 0), 0)
+}
+
+/** One pass under its own heading: its latest failure if its newest firing did not write, its
+ *  newest written firing's findings, and the firings before. */
+function PassBlock({
+  pass,
+  firings,
+  jobOff,
+  pending,
+  now,
+  onRun,
+}: {
+  pass: { key: PreMortemPass; title: string; about: string }
+  firings: PreMortem[]
+  jobOff: boolean
+  pending: boolean
+  now: Date
+  onRun: () => void
+}) {
+  const latest = firings[0]
+  const unwritten = latest && latest.outcome !== 'written' ? latest : null
+  const written = firings.find((p) => p.outcome === 'written') ?? null
+  const earlier = firings.filter((p) => p !== unwritten && p !== written)
+  const answers = written ? answerCount(written.findings) : null
+  return (
+    <section className="aw-sp-premortem-pass" data-testid="premortem-pass" data-pass={pass.key} aria-labelledby={`premortem-pass-${pass.key}`}>
+      <h3 id={`premortem-pass-${pass.key}`} className="aw-sp-retro-title">
+        {pass.title}
+        {written && answers ? <span className="aw-sp-muted"> · {answers.answered} of {answers.total} answered</span> : null}
+      </h3>
       {unwritten ? (
         <div className="aw-sp-retro-failed" data-testid="premortem-failed" data-outcome={unwritten.outcome}>
           <div className="aw-sp-retro-failed-text">
@@ -191,14 +258,9 @@ export function SpecPreMortemSection({
           </dl>
           <Findings rows={written.findings} now={now} answered={Boolean(answers)} />
         </article>
-      ) : !unwritten && !running ? (
-        <div className="aw-sp-empty">
-          <Icon name="history" size={18} />
-          <span>No pre-mortem has run yet.</span>
-        </div>
       ) : null}
       {earlier.length ? <Earlier preMortems={earlier} now={now} /> : null}
-    </Section>
+    </section>
   )
 }
 

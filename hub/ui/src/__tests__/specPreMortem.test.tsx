@@ -94,15 +94,46 @@ describe('the Pre-mortem section on a spec page (FR-11)', () => {
     expect(newest).toHaveTextContent('The acceptance criteria were written')
     expect(screen.getByTestId('premortem-failed')).toHaveTextContent('the CLI is not installed')
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Run a pre-mortem' }))
-    await waitFor(() => expect(posted).toEqual([{ path: PATH }]))
+    await userEvent.click(await screen.findByRole('button', { name: 'Run the requirements pass' }))
+    await waitFor(() => expect(posted).toEqual([{ path: PATH, pass: 'requirements' }]))
+  })
+
+  it('shows each pass under its own heading and the run control offers both passes', async () => {
+    const buildWritten: PreMortem = {
+      ...written,
+      id: 'evt-build',
+      pass: 'build',
+      findings: [{ story: 'The task edited a file no task named.', requirement: 'FR-2', cites: [] }],
+    }
+    preMortems = [buildWritten, written]
+    show()
+    const passes = await screen.findAllByTestId('premortem-pass')
+    expect(passes.map((p) => p.getAttribute('data-pass'))).toEqual(['requirements', 'build'])
+    expect(within(passes[0]).getByRole('heading', { name: /Requirements pass/ })).toBeInTheDocument()
+    expect(within(passes[0]).getByTestId('premortem-finding')).toHaveTextContent('Under load the route took 900ms.')
+    expect(within(passes[1]).getByRole('heading', { name: /Build pass/ })).toBeInTheDocument()
+    expect(within(passes[1]).getByTestId('premortem-finding')).toHaveTextContent('The task edited a file no task named.')
+    expect(within(passes[1]).queryByText('Under load the route took 900ms.')).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Run the build pass' }))
+    await waitFor(() => expect(posted).toEqual([{ path: PATH, pass: 'build' }]))
+  })
+
+  it('shows the refusal of a build pass with no task files', async () => {
+    const reason = "None of this document's tasks declares files, so a build pass has nothing to read."
+    const base = globalThis.fetch as unknown as (url: string, options?: RequestInit) => Promise<Response>
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) =>
+      options.method === 'POST' ? respond(409, { detail: { code: 'no_task_files', reason } }) : base(url, options)))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Run the build pass' }))
+    expect(await screen.findByTestId('premortem-refusal')).toHaveTextContent(reason)
   })
 
   it('withholds the button and says where to switch it on while the job is off', async () => {
     enabled = false
     show()
     expect(await screen.findByTestId('premortem-off')).toHaveTextContent('The Pre-mortem job is off in this project.')
-    expect(screen.queryByRole('button', { name: 'Run a pre-mortem' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Run the build pass' })).toBeNull()
   })
 })
 

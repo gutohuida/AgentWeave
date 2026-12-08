@@ -130,6 +130,9 @@ export function readableApiError(error: unknown, fallback: string): string {
   if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
     const message = (detail as { message?: unknown }).message
     if (typeof message === 'string' && message.trim()) return message
+    // The pre-mortem's no_task_files refusal carries `{code, reason}`.
+    const reason = (detail as { reason?: unknown }).reason
+    if (typeof reason === 'string' && reason.trim()) return reason
   }
   if (Array.isArray(detail)) {
     const messages = detail
