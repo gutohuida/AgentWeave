@@ -1517,6 +1517,7 @@ async def apply_transition(
     reason: Optional[str] = None,
     fault_side: Optional[str] = None,
     fault_decided_by: Optional[str] = None,
+    pre_mortem_finding: Optional[Dict[str, Any]] = None,
 ) -> Optional[TaskTransition]:
     """Move `task` to `to_status` as `actor`, recording it. Returns None when nothing changed.
 
@@ -1560,6 +1561,11 @@ async def apply_transition(
     the actor is (reviewer or operator); otherwise the side the rule gives the Hub's own
     send-back; otherwise `pending`, with the fact that made it pending as its basis.
 
+    *pre_mortem_finding* is a reviewer's answer naming the pre-mortem finding a send-back matches,
+    as `pre_mortem.resolve_named` checked it (`the-pre-mortem-is-grounded-in-this-project-s-past-
+    failures` FR-8): written as one `pre_mortem_finding_named` event naming this transition, in this
+    same transaction. Given with any other move it raises `ValueError`.
+
     `origin` defaults to `actor` because that is what almost every caller is, and because a default
     of `runtime` would let a forgotten argument quietly exempt a real transition from the divergence
     check. Only the run→task binding passes `runtime`, and a source scan in
@@ -1585,6 +1591,8 @@ async def apply_transition(
         raise ValueError(
             f"fault_decided_by must be one of {list(FAULT_DECIDERS)}, got {fault_decided_by!r}"
         )
+    if pre_mortem_finding is not None and to_status != "revision_needed":
+        raise ValueError("pre_mortem_finding is given only with a move to revision_needed")
     from_status = task.status
 
     # D7: restating the current status is a no-op that records nothing. An agent plane retry would
@@ -1864,6 +1872,16 @@ async def apply_transition(
 
             send_back_classifier.fire_after_commit(
                 session, task.project_id, transition.id, send_back_classifier.PENDING
+            )
+        if pre_mortem_finding is not None:
+            from . import pre_mortem
+
+            await pre_mortem.record_named(
+                session,
+                task.project_id,
+                pre_mortem_finding,
+                transition_id=transition.id,
+                agent=actor.agent,
             )
     # A stall saying who holds the task, or that its review cannot be delivered, is stale once it
     # moves (PRBLE-9): ended once this commits, and raised again by a firing that still finds it.

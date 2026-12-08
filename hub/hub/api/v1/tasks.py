@@ -2282,6 +2282,38 @@ def _send_back_side(
     return named
 
 
+async def _pre_mortem_finding_for(
+    session: AsyncSession, task: Task, body: TaskUpdate, actor: Actor, free: bool
+) -> Optional[Dict[str, Any]]:
+    """The send-back's answer to the pre-mortem, resolved before any write (`the-pre-mortem-is-
+    grounded-in-this-project-s-past-failures` FR-8), or None when none is given (FR-9: not
+    answered). Given with any move but a send-back it is refused 422
+    `pre_mortem_finding_not_a_send_back`; a firing or finding the task's document does not hold is
+    refused by `pre_mortem.resolve_named`. A send-back the map will refuse is left to the map."""
+    if body.pre_mortem_finding is None:
+        return None
+    if body.status != "revision_needed" or body.status == task.status:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": (
+                    "pre_mortem_finding names the pre-mortem finding a send-back matches, so it "
+                    f"is given only when sending {task.id} back (status revision_needed). Nothing "
+                    "was changed."
+                ),
+                "code": "pre_mortem_finding_not_a_send_back",
+            },
+        )
+    if not _is_send_back(task, body, actor, free):
+        return None
+    from ... import pre_mortem
+
+    try:
+        return await pre_mortem.resolve_named(session, task, body.pre_mortem_finding)
+    except pre_mortem.AnswerRefusedError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
+
+
 def _send_back_reason(
     task: Task,
     body: TaskUpdate,
@@ -2470,6 +2502,8 @@ async def update_task_for_actor(
     reason_class, send_back_reason = _send_back_reason(task, body, actor, failing_pieces, free)
     # Whose fault it is, required of a reviewer as the class is (FR-3), refused before any write.
     fault_side = _send_back_side(task, body, actor, free)
+    # The pre-mortem finding it matches, or none (FR-8), refused before any write.
+    pre_mortem_finding = await _pre_mortem_finding_for(session, task, body, actor, free)
     # Set only when this call performed a transition — `contract`'s report on approval reads off it
     # below. A no-op restatement of the current status returns `None` from `apply_transition`, which
     # carries no advisories the same way it carries no new transition row.
@@ -2625,6 +2659,7 @@ async def update_task_for_actor(
             reason_class=reason_class,
             reason=send_back_reason,
             fault_side=fault_side,
+            pre_mortem_finding=pre_mortem_finding,
         )
         approval_report = list(getattr(transition, "reported_advisories", None) or [])
         # Every exit from the waiting status drops the text, whichever exit it was — released,

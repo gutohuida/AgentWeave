@@ -308,6 +308,7 @@
     "failing_pieces",
     "fault_side",
     "notes",
+    "pre_mortem_finding",
     "reason_class",
     "requirement_ids",
     "spec_document",
