@@ -388,5 +388,13 @@ async def test_the_served_update_task_names_pre_mortem_finding_with_its_descript
 
     [tool] = [tool for tool in await mcp.list_tools() if tool.name == "update_task"]
     assert "pre_mortem_finding" in tool.parameters["properties"]
-    assert 'pre_mortem_finding: With "revision_needed"' in tool.description
-    assert '"none"' in tool.description
+    # fastmcp >= 3.4 moves a docstring's Args into each parameter's schema description and
+    # drops them from the tool's; older releases keep them in the tool's. Either is served.
+    parameter = tool.parameters["properties"]["pre_mortem_finding"].get("description") or ""
+    if parameter:
+        documented = parameter
+    else:
+        _, marker, documented = tool.description.partition("pre_mortem_finding: ")
+        assert marker, "pre_mortem_finding is not documented on the served update_task"
+    assert documented.startswith('With "revision_needed"')
+    assert '"none"' in documented
