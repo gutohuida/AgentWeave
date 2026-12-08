@@ -39,7 +39,8 @@ printed in the `drive_baseline` shape:
 Printed beside them as `observation <key>:` lines, never checks: whether the author searched, what
 it read after searching, and whether it saved requirements and which facts they cite.
 
-Exit 0 all pass, 1 any failed, 3 no Hub could be had.
+Exit 0 all pass, 1 any failed (or setup stopped), 3 no Hub could be had.
+`--keep` leaves the throwaway project and its scratch directory for inspection.
 
     py -3.11 scripts/drive/spec_turn_vault_search_drive.py          # about 3-12 min
     py -3.11 scripts/drive/spec_turn_vault_search_drive.py --keep   # leave the throwaway project
