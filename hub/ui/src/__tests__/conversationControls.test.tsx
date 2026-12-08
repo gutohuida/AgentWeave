@@ -985,6 +985,32 @@ describe('conversation controls — autoscroll follows scroll position', () => {
       }, () => height)
     })
 
+    it('short-answer-unchanged: a short answer after a released long turn is still followed', () => {
+      // The first layout pass for the new turn still reads the long turn's spacer of 0. That must
+      // not rest the short turn or turn following off (QA's second CVLSA-1 send-back).
+      let height = 900
+      return withLongTurns(async () => {
+        recordedEntries = []
+        const { rerender } = render(<AgentOutputPanel agent={idleAgent} conversationId="conv-old" />)
+        const output = screen.getByTestId('conversation-output')
+        setScrollGeometry(output, { scrollTop: 0, scrollHeight: 3000, clientHeight: 600 })
+        recordedEntries = [timelineEntry('1'), runEntry('2', 'run-2')]
+        rerender(<AgentOutputPanel agent={idleAgent} conversationId="conv-old" />)
+        expect(output.scrollTop).toBe(3000)
+
+        // Turn 2 (top 2000) is 100 tall, so its spacer is 600 - 100 - 24 = 476.
+        height = 100
+        setScrollHeight(output, 2576)
+        recordedEntries = [...recordedEntries, runEntry('3', 'run-3')]
+        rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+        fireEvent.scroll(output)
+
+        expect(screen.getByTestId('conversation-tail-spacer')).toHaveStyle({ height: '476px' })
+        expect(output.scrollTop).toBe(1992)
+        expect(screen.queryByRole('button', { name: 'Jump to newest' })).not.toBeInTheDocument()
+      }, () => height)
+    })
+
     it('opening a conversation whose newest turn is long still lands at its end', () =>
       withLongTurns(() => {
         recordedEntries = []

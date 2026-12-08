@@ -425,8 +425,17 @@ export function AgentOutputPanel({
       el.scrollTop += delta - TAIL_TOP_PADDING_PX
       return
     }
-    // An unlaid-out turn (offsetHeight 0) is not known to be long, so it does not rest.
-    if (options?.rest && newest && newest.offsetHeight > 0 && restedTurnRef.current !== turns.length) {
+    // Whether the newest turn is long is measured here, not read from `tailSpacer`. In the first
+    // layout pass after a turn arrives the spacer is still the previous render's: 0 under a long
+    // turn before it, though the new one is short, and 0 under a new conversation's first entry
+    // before it is measured at all. Trusting it rested a short answer (and stopped following it)
+    // and released a first turn before it grew (QA, CVLSA-1 send-backs). An unlaid-out turn
+    // (offsetHeight 0) is not known to be long.
+    const overflows =
+      !!newest &&
+      newest.offsetHeight > 0 &&
+      el.clientHeight - trayInsetRef.current - tailHeight(newest) - TAIL_BOTTOM_GAP_PX <= 0
+    if (options?.rest && newest && overflows && restedTurnRef.current !== turns.length) {
       restedTurnRef.current = turns.length
       const delta = newest.getBoundingClientRect().top - el.getBoundingClientRect().top
       el.scrollTop += delta - TAIL_TOP_PADDING_PX
@@ -434,18 +443,8 @@ export function AgentOutputPanel({
       setAutoscroll(false)
       return
     }
-    // Taken to the end of a turn that already overflows, it does not rest afterwards. Measured here
-    // rather than read from `tailSpacer`: landing on a new conversation's first entry runs before
-    // the spacer is measured, while it still reads 0, and counting that as long released turn 1
-    // so its answer followed to the bottom (QA, CVLSA-1 send-back).
-    if (
-      !options?.rest &&
-      newest &&
-      newest.offsetHeight > 0 &&
-      el.clientHeight - trayInsetRef.current - tailHeight(newest) - TAIL_BOTTOM_GAP_PX <= 0
-    ) {
-      restedTurnRef.current = turns.length
-    }
+    // Taken to the end of a turn that already overflows, it does not rest afterwards.
+    if (!options?.rest && overflows) restedTurnRef.current = turns.length
     restScrollTopRef.current = null
     el.scrollTop = el.scrollHeight
   }, [tailSpacer])
