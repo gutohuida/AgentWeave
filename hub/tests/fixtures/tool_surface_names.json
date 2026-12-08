@@ -186,7 +186,8 @@
     "locator",
     "output",
     "summary",
-    "task_id"
+    "task_id",
+    "tests"
   ],
   "record_reconcile": [
     "gaps",
