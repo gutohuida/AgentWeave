@@ -318,6 +318,8 @@ async def _after_recorded(
         quarantined = {row.test_id: row for row in await _rows(session, project_id, check_name)}
         marked = {test for _name, test in await _marked(session, project_id, check_name)}
         for test, _file, outcome in rows:
+            if outcome == check_history.SKIPPED:
+                continue  # it did not run: neither a pass toward leaving nor a reset
             row = quarantined.get(test)
             if row is not None:
                 if outcome == check_history.PASSED:

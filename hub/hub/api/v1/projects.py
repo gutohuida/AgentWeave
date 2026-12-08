@@ -50,6 +50,7 @@ from ...project_setup import (
     publish_setup_changed,
     show_again,
 )
+from ...project_test_paths import DEFAULT_TEST_PATHS
 from ...project_workspace import (
     ProjectPathError,
     ProjectWorkspaceError,
@@ -269,6 +270,12 @@ class GeneratedFiles(BaseModel):
 CI_INTERVAL_MINUTES = (1, 60)
 CI_CUTOFF_MINUTES = (5, 1440)
 
+#: One test-file pattern (`evidence-is-shown-to-fail-without-the-change-and-test-edits-are-visible`,
+#: FR-13): a repository-relative glob.
+TestPathPattern = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+]
+
 #: One name in the project's list of the CI checks that count (FR-3), as GitHub names a check.
 CheckName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 
@@ -344,6 +351,14 @@ class ProjectSettings(BaseModel):
     # operator's own work (`checks-know-their-phase-and-give-way-to-the-user`, FR-5). Off by
     # default, for new and existing projects alike (FR-6).
     checks_give_way: bool = False
+    # The path patterns of the project's test files (`evidence-is-shown-to-fail-without-the-change-
+    # and-test-edits-are-visible`, FR-13, D8): globs as a check's `paths` take them, which the
+    # fails-on-base probe and the test-edit list read. Read as `DEFAULT_TEST_PATHS` where the
+    # project stores none, and sent as null to go back to them; stored null while they are the
+    # defaults (`write_project_settings`), so a later change of defaults reaches the project.
+    test_paths: List[TestPathPattern] = Field(
+        default_factory=lambda: list(DEFAULT_TEST_PATHS), min_length=1, max_length=50
+    )
     # Quarantine (`the-slow-checks-run-once-per-landing-not-once-per-task-and-flaky-tests-are-
     # quarantined`, FR-9): a test whose flake rate, counting a flip just recorded, is above the
     # threshold is quarantined; it leaves after this many consecutive passes. Read at each decision,
@@ -424,6 +439,11 @@ class ProjectSettings(BaseModel):
             if len(set(names)) != len(names):
                 raise ValueError("check names must be unique within a project")
         return value
+
+    @field_validator("test_paths", mode="before")
+    @classmethod
+    def default_test_paths(cls, value: Any) -> Any:
+        return list(DEFAULT_TEST_PATHS) if value is None else value
 
     @field_validator("name")
     @classmethod
@@ -1319,6 +1339,8 @@ async def write_project_settings(
     for field, value in settings_now.items():
         if field not in _TITLE_FIELDS:
             setattr(project, field, value)
+    if list(merged.test_paths) == list(DEFAULT_TEST_PATHS):
+        project.test_paths = None  # the defaults, read as whatever they are at the time
     if any(field in changed for field in _TITLE_FIELDS):
         await manager.set_job(
             session,
