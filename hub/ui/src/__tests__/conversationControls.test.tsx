@@ -832,13 +832,13 @@ describe('conversation controls — autoscroll follows scroll position', () => {
       Object.defineProperty(el, 'scrollHeight', { configurable: true, value: scrollHeight })
     }
 
-    async function withLongTurns(run: () => void | Promise<void>) {
+    async function withLongTurns(run: () => void | Promise<void>, turnHeight: () => number = () => 900) {
       const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
       const originalRect = Element.prototype.getBoundingClientRect
       Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
         configurable: true,
         get(this: HTMLElement) {
-          return this.hasAttribute?.('data-turn-boundary') ? 900 : 0
+          return this.hasAttribute?.('data-turn-boundary') ? turnHeight() : 0
         },
       })
       Element.prototype.getBoundingClientRect = function (this: Element) {
@@ -955,6 +955,35 @@ describe('conversation controls — autoscroll follows scroll position', () => {
 
         expect(output.scrollTop).toBe(300)
       }))
+
+    it('the first answer in a new conversation rests too', () => {
+      // Landing fires on the first entry, while the turn is still short. That must not count as
+      // having been taken to the end of a long turn (QA's CVLSA-1 send-back).
+      let height = 120
+      return withLongTurns(async () => {
+        recordedEntries = []
+        const { rerender } = render(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+        const output = screen.getByTestId('conversation-output')
+        setScrollGeometry(output, { scrollTop: 0, scrollHeight: 600, clientHeight: 600 })
+
+        recordedEntries = [runEntry('1', 'run-1')]
+        rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+        fireEvent.scroll(output)
+
+        // The answer streams past the viewport; turn 0 starts at 0.
+        for (const [id, scrollHeight] of [['2', 1200], ['3', 1800], ['4', 2400]] as const) {
+          height = 900
+          setScrollHeight(output, scrollHeight)
+          recordedEntries = [...recordedEntries, runEntry(id, 'run-1')]
+          rerender(<AgentOutputPanel agent={runningAgent} conversationId="conv-old" />)
+          fireEvent.scroll(output)
+        }
+
+        // Turn 0's top less the 8px padding; a browser clamps this to 0.
+        expect(output.scrollTop).toBe(-8)
+        await screen.findByRole('button', { name: 'Jump to newest' })
+      }, () => height)
+    })
 
     it('opening a conversation whose newest turn is long still lands at its end', () =>
       withLongTurns(() => {

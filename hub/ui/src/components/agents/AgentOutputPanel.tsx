@@ -434,7 +434,18 @@ export function AgentOutputPanel({
       setAutoscroll(false)
       return
     }
-    if (!options?.rest && newest) restedTurnRef.current = turns.length
+    // Taken to the end of a turn that already overflows, it does not rest afterwards. Measured here
+    // rather than read from `tailSpacer`: landing on a new conversation's first entry runs before
+    // the spacer is measured, while it still reads 0, and counting that as long released turn 1
+    // so its answer followed to the bottom (QA, CVLSA-1 send-back).
+    if (
+      !options?.rest &&
+      newest &&
+      newest.offsetHeight > 0 &&
+      el.clientHeight - trayInsetRef.current - tailHeight(newest) - TAIL_BOTTOM_GAP_PX <= 0
+    ) {
+      restedTurnRef.current = turns.length
+    }
     restScrollTopRef.current = null
     el.scrollTop = el.scrollHeight
   }, [tailSpacer])
