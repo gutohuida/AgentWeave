@@ -10,6 +10,8 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
+from .common import RequestModel
+
 
 class SpecDocumentCreate(BaseModel):
     """What an agent may say when starting an exploration: a title, and which of its two kinds.
@@ -43,3 +45,14 @@ class SpecDocumentCreateResponse(BaseModel):
 
     path: str
     phase: str
+
+
+class NamedTest(RequestModel):
+    """One test a piece of test evidence names, on both record-evidence routes
+    (`evidence-is-shown-to-fail-without-the-change-and-test-edits-are-visible`, FR-1): its id as
+    the project's check reports it, and `expect`, `fails_first` (also when omitted) or `guard`.
+    `expect` is a plain string so that a wrong mark is refused `invalid_expect` by
+    `requirement_evidence.check_tests`, naming the marks, rather than by a bare validation error."""
+
+    id: str = Field(min_length=1, max_length=1024)
+    expect: Optional[str] = Field(default=None, max_length=32)

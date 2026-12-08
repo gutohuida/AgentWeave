@@ -217,6 +217,11 @@ class Project(Base):
     checks_give_way: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", nullable=False
     )
+    # The path patterns of the project's test files (`evidence-is-shown-to-fail-without-the-change-
+    # and-test-edits-are-visible`, FR-13, D8, migration 0212): a JSON list of globs, which the
+    # fails-on-base probe and the test-edit list read to tell test files from the rest. NULL is
+    # `test_paths.DEFAULT_TEST_PATHS`; set only by the operator.
+    test_paths: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     # Quarantine (`the-slow-checks-run-once-per-landing-not-once-per-task-and-flaky-tests-are-
     # quarantined`, FR-9, migration 0182): a test whose flake rate, counting a flip just recorded,
     # is above `quarantine_threshold` is quarantined; it leaves after `quarantine_exit_passes`
@@ -3739,6 +3744,11 @@ class RequirementEvidence(Base):
     command: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     output: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     covers: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    # The tests the piece names (`evidence-is-shown-to-fail-without-the-change-and-test-edits-are-
+    # visible`, FR-1, migration 0212): `[{"id", "expect"}]`, each id as the project's check reports
+    # it and `expect` `fails_first` or `guard` (`requirement_evidence.check_tests`). Null is none,
+    # and such evidence is not probed.
+    tests: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
 
     __table_args__ = (
         CheckConstraint(
@@ -3753,6 +3763,49 @@ class RequirementEvidence(Base):
         Index("ix_requirement_evidence_project", "project_id"),
         # A firing asks what evidence a candidate task has, and whose (0198).
         Index("ix_requirement_evidence_task", "task_id"),
+    )
+
+
+class EvidenceProbe(Base):
+    """What the fails-on-base probe found for one piece of evidence at one hand-in
+    (`evidence-is-shown-to-fail-without-the-change-and-test-edits-are-visible`, FR-2, FR-4, FR-5,
+    migration 0212): the evidence's named tests run on the code at the line of work's merge base
+    with main, the branch's test files laid over it.
+
+    `state` is `running` while it runs, then `probed` (each test has an outcome in `results`) or
+    `not_probed` with a `reason` (`requirement_evidence.PROBE_REASONS`) and a `detail` in words.
+    `results` is `[{"id", "expect", "outcome", "flagged"}]`. The newest row by `started_at` is the
+    evidence's probe (`requirement_evidence.probe_view`).
+    """
+
+    __tablename__ = "evidence_probes"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id"), nullable=False)
+    task_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("tasks.id"), nullable=True
+    )
+    evidence_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("requirement_evidence.id"), nullable=False
+    )
+    # The task tip handed in, and the merge base with main the probe's tree was built from.
+    tip_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    base_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # The check whose `rerun_command` ran the tests (D6).
+    check_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    results: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+    ended_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('running', 'probed', 'not_probed')", name="ck_evidence_probes_state"
+        ),
+        Index("ix_evidence_probes_evidence", "evidence_id", "started_at"),
+        Index("ix_evidence_probes_task", "task_id", "state"),
     )
 
 
@@ -4470,11 +4523,11 @@ class DashboardVersion(Base):
 
 class CheckTestOutcome(Base):
     """One test's outcome in one check run (`landing-time-and-test-flakiness-are-measured`, FR-5,
-    migration 0180): every test a check run's report names, passed or failed, is a row.
+    migration 0180): every test a check run's report names, passed, failed or skipped, is a row.
 
     `check_name` and `test_id` identify the test: the id exactly as the report gives it
     (`classname::name`). `file` is the file the report names for it, or `""` where it names none
-    (pytest's xunit2). `outcome` is `passed`, `failed`, or `flipped` -- it failed and then passed
+    (pytest's xunit2). `outcome` is `passed`, `failed`, `skipped`, or `flipped` -- it failed and then passed
     on the confirmation re-run of the same tree in the same check run. `check_run_id` is a
     `TaskCheckRun` id, or a `MainCheckRun` id for a run on main's tree; `phase` is `review`,
     `landing` or `main`; `commit_sha` the commit the checks ran on. History starts at deployment:
@@ -4491,7 +4544,8 @@ class CheckTestOutcome(Base):
     test_id: Mapped[str] = mapped_column(String(1024), nullable=False)
     # The file the report names for the test, `""` where it names none (pytest's xunit2).
     file: Mapped[str] = mapped_column(String(1024), nullable=False, default="", server_default="")
-    # `passed`, `failed`, or `flipped` (failed, then passed on the re-run of the same tree).
+    # `passed`, `failed`, `skipped`, or `flipped` (failed, then passed on the re-run of the same
+    # tree).
     outcome: Mapped[str] = mapped_column(String(16), nullable=False)
     # The check run: a `task_check_runs` id, or a `main_check_runs` id for a run on main's tree.
     check_run_id: Mapped[str] = mapped_column(String(64), nullable=False)

@@ -375,6 +375,9 @@ async def test_project_settings_update_is_validated_and_atomic(app, auth_headers
         "main_branch": None,
         "checks": None,
         "checks_give_way": False,
+        # The five default test-file patterns (`evidence-is-shown-to-fail-without-the-change-and-
+        # test-edits-are-visible`, FR-13).
+        "test_paths": ["tests/**", "**/test_*", "**/*_test.*", "**/*.test.*", "**/*.spec.*"],
         # Quarantine's defaults (FR-9 of `the-slow-checks-run-once-per-landing-...-quarantined`).
         "quarantine_threshold": 0.05,
         "quarantine_exit_passes": 20,
