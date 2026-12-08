@@ -80,6 +80,9 @@ TASK_REFERENCES: List[Reference] = [
     ("task_landings", "task_id", DELETE),
     ("task_requirement_links", "task_id", DELETE),
     ("run_divergences", "task_id", CLEAR),
+    # Its fails-on-base probes go with it (`evidence-is-shown-to-fail-without-the-change-and-
+    # test-edits-are-visible`), and with the evidence they probed (below).
+    ("evidence_probes", "task_id", DELETE),
     ("requirement_evidence", "task_id", DELETE),
     ("inbound_queue_entries", "task_id", QUEUED),
     ("inbound_queue_entries", "review_task_id", QUEUED),
@@ -93,6 +96,7 @@ TASK_REFERENCES: List[Reference] = [
 EVIDENCE_REFERENCES: List[Reference] = [
     ("evidence_footprints", "evidence_id", DELETE),
     ("evidence_reviews", "evidence_id", DELETE),
+    ("evidence_probes", "evidence_id", DELETE),
     ("requirement_drift", "evidence_id", DELETE),
 ]
 
