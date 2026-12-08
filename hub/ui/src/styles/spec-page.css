@@ -679,3 +679,7 @@ button.aw-sp-check-pill:focus-visible { outline: none; box-shadow: 0 0 0 2px var
 .aw-sp-possible-facts li::before { content: '?'; flex: none; width: 12px; text-align: center; color: var(--text-3); }
 .aw-sp-possible-facts .aw-sp-possible-source { color: var(--text-3); white-space: nowrap; }
 .aw-sp-possible-facts-note { margin: 4px 0 0; font-size: 11px; }
+
+.aw-sp-premortem-run { display: flex; flex-wrap: wrap; gap: 6px; }
+.aw-sp-premortem-pass { margin-top: 14px; }
+.aw-sp-premortem-pass > .aw-sp-retro-title { margin-bottom: 6px; }
