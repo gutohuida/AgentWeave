@@ -210,7 +210,11 @@ async def test_a_requirement_keeps_the_facts_it_cites_and_refuses_anything_else(
     import json
 
     await _create(app, auth_headers)
-    cited = ["fct-0123456789ab", "fct-ba9876543210"]
+    source = await _source(app, auth_headers, JANUARY, "2026-01-10")
+    cited = [
+        await _fact(app, auth_headers, tmp_path, source, "Responds within 200ms."),
+        await _fact(app, auth_headers, tmp_path, source, "Responds within 300ms."),
+    ]
     await _saved(app, run_headers, _requirement("alpha", "It responds within 200ms", cited))
 
     stored = json.loads((tmp_path / PATH).read_text(encoding="utf-8"))
@@ -236,6 +240,57 @@ async def test_a_requirement_keeps_the_facts_it_cites_and_refuses_anything_else(
     await _saved(app, run_headers, _requirement("alpha", "It responds within 200ms"))
     stored = json.loads((tmp_path / PATH).read_text(encoding="utf-8"))
     assert "facts" not in stored["requirements"][0]
+
+
+@pytest.mark.asyncio
+async def test_a_requirement_citing_an_unknown_fact_is_refused_and_nothing_is_written(
+    app, auth_headers, run_headers, tmp_path  # noqa: F811
+) -> None:
+    await _create(app, auth_headers)
+    before = (tmp_path / PATH).read_text(encoding="utf-8")
+    refused = await _submit(app, run_headers, _payload(_requirement("x", "It responds", [MISSING])))
+    assert refused.status_code == 422, refused.text
+    message = refused.json()["detail"]["message"]
+    assert "'x'" in message and MISSING in message
+    assert (tmp_path / PATH).read_text(encoding="utf-8") == before
+
+    # The operator's document route refuses the same payload the same way.
+    operator = await app.put(
+        f"{DOCS}/documents/{PATH}/content",
+        json={"document": _payload(_requirement("x", "It responds", [MISSING]))},
+        headers=auth_headers,
+    )
+    assert operator.status_code == 422, operator.text
+    message = operator.json()["detail"]["message"]
+    assert "'x'" in message and MISSING in message
+    assert (tmp_path / PATH).read_text(encoding="utf-8") == before
+
+
+@pytest.mark.asyncio
+async def test_archived_superseded_and_private_facts_are_accepted(
+    app, auth_headers, run_headers, tmp_path  # noqa: F811
+) -> None:
+    import json
+
+    await _create(app, auth_headers)
+    live = await _source(app, auth_headers, JANUARY, "2026-01-10")
+    old = await _source(app, auth_headers, MARCH, "2026-03-01")
+    fact_live = await _fact(app, auth_headers, tmp_path, live, "Refunds up to 300 need none.")
+    fact_old = await _fact(app, auth_headers, tmp_path, old, "Refunds up to 500 need none.")
+    await _contradiction(app, auth_headers, tmp_path, [fact_live, fact_old], fact_old)
+    archived = await app.post(f"{PROJECT}/vault/sources/{old['id']}/archive", headers=auth_headers)
+    assert archived.status_code == 200, archived.text
+    # A private fact is known here by its stub alone, its claim held on another machine.
+    stub = tmp_path / "knowledge" / "facts" / "fct-feedfacefeed.json"
+    stub.write_text(
+        '{"id": "fct-feedfacefeed", "visibility": "private", "sources": [], '
+        '"created_at": "2026-01-01T00:00:00+00:00"}',
+        encoding="utf-8",
+    )
+    cited = [fact_live, fact_old, "fct-feedfacefeed"]
+    await _saved(app, run_headers, _requirement("alpha", "It responds", cited))
+    stored = json.loads((tmp_path / PATH).read_text(encoding="utf-8"))
+    assert stored["requirements"][0]["facts"] == cited
 
 
 def test_the_schema_tells_an_author_to_cite_fact_ids() -> None:
@@ -289,6 +344,7 @@ async def test_cited_facts_carry_warnings_derived_from_the_vault(
         reviewed_by={"job": "vault-reports", "model": HAIKU},
     )
     pending = await _contradiction(app, auth_headers, tmp_path, (favoured, against), against)
+    gone = await _fact(app, auth_headers, tmp_path, january, "Refunds need a form.")
 
     await _create(app, auth_headers)
     await _saved(
@@ -297,9 +353,10 @@ async def test_cited_facts_carry_warnings_derived_from_the_vault(
         _requirement("r-disputed", "Refunds up to 300 need no approval.", [disputed]),
         _requirement("r-superseded", "Refunds are paid in cash.", [old]),
         _requirement("r-reported", "Refunds take a day.", [reported]),
-        _requirement("r-missing", "Refunds need a form.", [MISSING]),
+        _requirement("r-missing", "Refunds need a form.", [gone]),
         _requirement("r-favoured", "Refunds are in euros.", [favoured]),
     )
+    vault.delete_fact(tmp_path, private, gone)
 
     warnings = await _warnings(app, auth_headers)
     by_key = {}
@@ -320,7 +377,7 @@ async def test_cited_facts_carry_warnings_derived_from_the_vault(
     assert replacing in superseded and MARCH in superseded and JANUARY in superseded
     assert "REPORT-MSG: it takes a week." in by_key["r-reported"][0]["message"]
     assert JANUARY in by_key["r-reported"][0]["message"]
-    assert MISSING in by_key["r-missing"][0]["message"]
+    assert gone in by_key["r-missing"][0]["message"]
     # Document order: requirement, then its facts.
     assert [w["key"] for w in warnings] == [
         "r-disputed",
@@ -636,11 +693,14 @@ async def test_a_conflict_against_a_fact_since_overruled_or_gone_is_not_shown(
 
 @pytest.mark.asyncio
 async def test_each_warning_is_a_vault_warning_gap_and_approve_anyway_still_approves(
-    app, auth_headers, run_headers  # noqa: F811
+    app, auth_headers, run_headers, tmp_path  # noqa: F811
 ) -> None:
     await _create(app, auth_headers)
     await _place_at_the_end()
-    await _saved(app, run_headers, _requirement("alpha", "It responds within 200ms", [MISSING]))
+    source = await _source(app, auth_headers, JANUARY, "2026-01-10")
+    gone = await _fact(app, auth_headers, tmp_path, source, "Refunds need a form.")
+    await _saved(app, run_headers, _requirement("alpha", "It responds within 200ms", [gone]))
+    vault.delete_fact(tmp_path, await _private_root(app, auth_headers), gone)
 
     checked = await _check(app, auth_headers)
     # A vault warning is a gap Approve lists, so Check does not call the document ready.
@@ -658,7 +718,7 @@ async def test_each_warning_is_a_vault_warning_gap_and_approve_anyway_still_appr
     assert detail["code"] == "approval_warnings"
     gaps = [w for w in detail["warnings"] if w["code"] == "vault_warning"]
     assert [g["where"] for g in gaps] == ["requirements[0]"]
-    assert MISSING in gaps[0]["message"]
+    assert gone in gaps[0]["message"]
 
     approved = await app.post(
         phase,

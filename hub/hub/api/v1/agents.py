@@ -2567,6 +2567,23 @@ ROADMAP_APPROVED_DUTY = (
 )
 
 
+def _vault_search_subject(workspace: Any, payload: Dict[str, Any]) -> str:
+    """What the requirements step's vault search is for: the document's title, and the title of
+    its roadmap slice when it names one. A roadmap that cannot be read costs only the slice."""
+    title = str(payload.get("title") or "").strip()
+    link = payload.get("roadmap")
+    slice_title = ""
+    if isinstance(link, dict) and link.get("document") and link.get("slice"):
+        with contextlib.suppress(Exception):
+            roadmap = spec_documents.read_payload(workspace, str(link["document"])) or {}
+            for entry in roadmap.get("slices") or []:
+                if isinstance(entry, dict) and entry.get("key") == link["slice"]:
+                    slice_title = str(entry.get("title") or "").strip()
+    if title and slice_title:
+        return f"'{title}' (roadmap slice '{slice_title}')"
+    return f"'{title}'" if title else ""
+
+
 def _phase_duty(phase: str, kind: Optional[str]) -> str:
     if kind == "roadmap" and phase == "approved":
         return ROADMAP_APPROVED_DUTY
@@ -3066,12 +3083,11 @@ async def _render_hub_agent_context(
                     # Intake plays the intent back while the problem is unwritten (D1); a payload
                     # that cannot be read is treated as unwritten, which only asks once more.
                     problem_written = False
+                    subject = ""
                     with contextlib.suppress(Exception):
-                        problem_written = bool(
-                            (spec_documents.read_payload(workspace, open_spec_path) or {}).get(
-                                "problem"
-                            )
-                        )
+                        written = spec_documents.read_payload(workspace, open_spec_path) or {}
+                        problem_written = bool(written.get("problem"))
+                        subject = _vault_search_subject(workspace, written)
                     lines.append(
                         spec_journey.duty(
                             row.step,
@@ -3086,6 +3102,7 @@ async def _render_hub_agent_context(
                             ],
                             problem_written=problem_written,
                             pools=await spec_journey.open_pools(db, project_id),
+                            subject=subject,
                         )
                         or spec_journey.removed(row.step, row.size, steps)
                     )

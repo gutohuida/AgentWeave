@@ -859,6 +859,21 @@ def people_brief(
     return "\n".join(lines)
 
 
+# The requirements step is where requirements cite vault facts, so its duty starts with a search.
+def vault_search_line(subject: str = "") -> str:
+    """The requirements step's first instruction: search the vault for what is being built. Never
+    enforced; a document whose author did not search is saved, advanced and checked the same.
+
+    `subject` is the document's title and roadmap slice title, as `agents._vault_search_subject`
+    words them; without one the line names no subject."""
+    named = f" for {subject}" if subject else ""
+    return (
+        f"- **First, search the vault{named}** with `vault_search`: what the business or the project "
+        "decided about what this document is building. Read the entries that fit with `vault_read`, "
+        "and cite in a requirement's `facts` the facts it rests on."
+    )
+
+
 def duty(
     step: Optional[str],
     steps: Optional[ProjectSteps] = None,
@@ -867,6 +882,7 @@ def duty(
     roster: Optional[Roster] = None,
     problem_written: bool = False,
     pools: Optional[Pools] = None,
+    subject: str = "",
 ) -> str:
     """The step's instructions, the project's appended instruction for that step and no other
     (FR-4), and the instruction to advance itself; "" for a step the project does not have.
@@ -885,6 +901,9 @@ def duty(
         if entry.key == INTAKE and not problem_written:
             head, _, rest = text.partition("\n")
             text = head + "\n" + PLAYBACK + "\n" + rest
+        if entry.key in (REQUIREMENTS, REQUIREMENTS_AND_ACCEPTANCE):
+            head, _, rest = text.partition("\n")
+            text = head + "\n" + vault_search_line(subject) + "\n" + rest
         if entry.key == TASKS:
             brief = people_brief(size, roster, pools)
             if brief:

@@ -826,6 +826,12 @@ def _facts(project_root: Path, private_root: Path) -> Dict[str, _Fact]:
     return facts
 
 
+def fact_ids(project_root: Path, private_root: Path) -> set:
+    """The id of every fact the vault holds, whatever became of it: archived, superseded, or a
+    private one known here only by its stub."""
+    return set(_facts(project_root, private_root))
+
+
 def _source_date(meta: Dict[str, Any]) -> str:
     """When a source was said: its `dated`, else the day it was uploaded."""
     dated = meta.get("dated")
@@ -1232,6 +1238,42 @@ def _why(candidate: _Candidate, found: _Found) -> str:
     return f"Matched {said}: {what}."
 
 
+def _passage_pointers(
+    project_root: Path, private_root: Path, citations: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Each citation as `{source, line_start, line_end, offset}`, where `offset` is the character
+    offset into the source's text at which the cited quote begins: what `read_entry` takes. The
+    quote is looked for from its first line on; failing that, the offset is that line's start."""
+    records = _records(project_root, private_root)
+    texts: Dict[str, Optional[str]] = {}
+    pointers = []
+    for c in citations:
+        source = c["source"]
+        if source not in texts:
+            record = records.get(source)
+            texts[source] = record.text() if record is not None else None
+        text = texts[source]
+        offset = 0
+        if text is not None:
+            line_start = 0
+            for _ in range(max(c["line_start"], 1) - 1):
+                newline = text.find("\n", line_start)
+                if newline < 0:
+                    break
+                line_start = newline + 1
+            found = text.find(c["quote"], line_start)
+            offset = found if found >= 0 else line_start
+        pointers.append(
+            {
+                "source": source,
+                "line_start": c["line_start"],
+                "line_end": c["line_end"],
+                "offset": offset,
+            }
+        )
+    return pointers
+
+
 def search_entries(
     project_root: Path,
     private_root: Path,
@@ -1273,6 +1315,9 @@ def search_entries(
         return (len(found), round(weighed, 9), candidate.date, candidate.id)
 
     passed.sort(key=rank, reverse=True)
+    # Facts lead: a stable partition keeps the ranking within facts and within the rest.
+    passed = [i for i in passed if i[0].kind == "fact"] + [i for i in passed if i[0].kind != "fact"]
+    facts = _facts(project_root, private_root)
     hits = []
     for candidate, found in passed[:SEARCH_HITS]:
         hit: Dict[str, Any] = {
@@ -1285,6 +1330,9 @@ def search_entries(
         }
         if candidate.kind == "fact":
             hit["cites"] = list(candidate.sources)
+            hit["citations"] = _passage_pointers(
+                project_root, private_root, facts[candidate.id].meta["citations"]
+            )
         if candidate.state is not None:
             hit["state"] = candidate.state
         hits.append(hit)

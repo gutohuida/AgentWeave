@@ -942,11 +942,12 @@ def vault_search(
     **Search here before guessing at what the business or past builds decided.** `query` is a
     few words (at least two characters); an entry matches when it holds any of them in a source's
     name or text, or a fact's claim or aliases (other words for it). At most 5 hits come back,
-    more words matched first, each with its `id`, `kind` (`source` or `fact`), `text` (a source's
-    name or a fact's claim, up to 300 characters), `lesson` (true for a lesson a past build's
-    retrospective recorded), `matched` (each query word and where: `text`, `alias` or `name`),
-    `why` and, for a fact, `cites` (its sources). `total` is how many entries matched; read a hit
-    in full with `vault_read(id)`.
+    facts first, then more words matched first, each with its `id`, `kind` (`source` or `fact`),
+    `text` (a source's name or a fact's claim, up to 300 characters), `lesson` (true for a lesson a
+    past build's retrospective recorded), `matched` (each query word and where: `text`, `alias`
+    or `name`), `why` and, for a fact, `cites` (its sources) and `citations` (one per citation:
+    `source`, `line_start`, `line_end` and `offset`; `vault_read(source, offset)` begins at that
+    passage). `total` is how many entries matched; read a hit in full with `vault_read(id)`.
 
     Filters narrow it: `kind` (`source` or `fact`), `type` (a source's type, or `fact`), `since`
     (YYYY-MM-DD: dated on or after) and `source` (a `src-` id: that source and the facts citing
@@ -1014,7 +1015,8 @@ def vault_read(entry_id: str, offset: int = 0) -> Dict[str, Any]:
     """One vault entry by its id (`src-…`), with up to 50,000 characters of its text.
 
     `content` is the text from `offset`. When `next_offset` is not null there is more: call again
-    with `offset=next_offset`. If an entry looks wrong or contradicts what you know, change it with
+    with `offset=next_offset`. A search hit's `citations[].offset` opens a source at the cited
+    passage. If an entry looks wrong or contradicts what you know, change it with
     `vault_replace_passage` or `vault_append` (text sources), or report it with
     `vault_report(entry_id, message)` when you are not sure.
     """
