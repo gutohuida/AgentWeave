@@ -10,14 +10,16 @@ agent route `update_task` calls, as the reviewer's run.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
 
-from hub import manager, pre_mortem
+from hub import manager, pre_mortem, review_turn
+from hub.api.v1.agents import _render_hub_agent_context
 from hub.dashboard_query import run_query
 from hub.db.engine import async_session_factory
-from hub.db.models import AIJob, EventLog, Loop, SpecDocument, Task, TaskTransition
+from hub.db.models import Agent, AIJob, EventLog, Loop, SpecDocument, Task, TaskTransition
 from hub.scheduler import _compose_loop_briefing
 
 from . import test_every_send_back_says_why as says_why
@@ -228,6 +230,47 @@ async def test_the_review_briefing_lists_each_passes_newest_findings_and_the_ins
     assert "pre_mortem_finding=" in block and '"none"' in block
 
 
+async def _review_turn_context(task_id: str) -> str:
+    """The turn context of a review run on *task_id* handed out with no loop briefing: by naming
+    its checker, or by a lead."""
+    async with async_session_factory() as db:
+        agent_row = (
+            await db.execute(select(Agent).where(Agent.project_id == P, Agent.name == "reviewer"))
+        ).scalar_one_or_none()
+        rendered = await _render_hub_agent_context(
+            agent="reviewer",
+            project_id=P,
+            db=db,
+            session_data=None,
+            agent_row=agent_row,
+            work_dir="/work",
+            review=review_turn.ReviewContext(
+                task_id=task_id,
+                task_title="the task",
+                reviewer="reviewer",
+                commit_sha="c" * 40,
+                evidence_id="ev-1",
+                workspace=Path("/does/not/matter"),
+            ),
+        )
+    return rendered["context"]
+
+
+async def test_a_review_handed_out_without_a_loop_briefing_is_shown_the_findings(app, auth_headers):
+    # Drive d1208 (2026-12-08): a review the operator handed out by naming the checker was given
+    # no loop briefing, so its reviewer never saw the findings and named none.
+    await _document()
+    build = await _firing(DOC, "build", BUILD_STORIES, firing_id="evt-build")
+    task_id = await _task_of(app, auth_headers)
+
+    text = await _review_turn_context(task_id)
+
+    assert text.count(pre_mortem.REVIEW_HEADING) == 1
+    assert f"The build pass, firing `{build}`" in text
+    assert f"  1. [kind 3] FR-1: {BUILD_STORIES[0]}" in text
+    assert "pre_mortem_finding=" in text
+
+
 async def test_a_briefing_for_a_document_with_no_findings_has_no_findings_section(
     app, auth_headers
 ):
@@ -236,6 +279,7 @@ async def test_a_briefing_for_a_document_with_no_findings_has_no_findings_sectio
     task_id = await _task_of(app, auth_headers)
 
     assert pre_mortem.REVIEW_HEADING not in await _review_briefing(task_id)
+    assert pre_mortem.REVIEW_HEADING not in await _review_turn_context(task_id)
 
 
 # --- finding-recorded ---------------------------------------------------------------------------
