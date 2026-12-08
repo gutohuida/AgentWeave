@@ -35,6 +35,11 @@ describe('searching settings', () => {
     expect(scopes).toEqual([...scopes].sort())
   })
 
+  it('finds the test file patterns setting by its label and by what it is for (FR-13)', () => {
+    expect(labels('test file patterns')).toContain('project/checks/Test file patterns')
+    expect(labels('globs')).toContain('project/checks/Test file patterns')
+  })
+
   it('finds nothing for words no setting has', () => {
     expect(searchSettings('zzqx')).toEqual([])
   })

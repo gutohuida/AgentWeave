@@ -1,5 +1,6 @@
 import * as React from 'react'
 import type { RequirementLink, StoryEvent, Task, TaskCheckRun, TaskStory } from '@/api/tasks'
+import type { EvidencePiece } from '@/api/spec'
 import { BoardColumn } from '@/components/tasks/BoardColumn'
 import { TaskCard } from '@/components/tasks/TaskCard'
 import { useQueryClient } from '@tanstack/react-query'
@@ -181,6 +182,24 @@ const COLUMNS: Array<{ key: string; label: string; statuses: string[]; tone: str
 ]
 
 /** A story long enough to fold: built, sent back for failing checks, rebuilt, now in review. */
+// mock state: the fails-on-base probe of one piece, in `probe_view`'s order (flagged first), so the
+// proof shows a contradiction, an expected failure and a guard.
+const PROBED: Partial<EvidencePiece> = {
+  tests: [
+    { id: 'hub/tests/test_turns.py::test_turn_keeps_model', expect: 'fails_first' },
+    { id: 'hub/tests/test_turns.py::test_model_shown_when_reported', expect: 'fails_first' },
+    { id: 'hub/tests/test_turns.py::test_old_rows_still_read', expect: 'guard' },
+  ],
+  probe: {
+    state: 'probed', reason: null, detail: null, check: 'hub-tests', base_commit: 'e9178e6a3c1d',
+    results: [
+      { id: 'hub/tests/test_turns.py::test_model_shown_when_reported', expect: 'fails_first', outcome: 'passed', flagged: true },
+      { id: 'hub/tests/test_turns.py::test_turn_keeps_model', expect: 'fails_first', outcome: 'failed', flagged: false },
+      { id: 'hub/tests/test_turns.py::test_old_rows_still_read', expect: 'guard', outcome: 'passed', flagged: false },
+    ],
+  },
+}
+
 function storyOf(now: Date, task: Task): TaskStory {
   let minute = 240
   let n = 0
@@ -196,9 +215,9 @@ function storyOf(now: Date, task: Task): TaskStory {
     kind: 'run', id: id(), at: at(seconds / 60 + 1), agent, status, ended_at: status === 'running' ? null : ago(now, minute - seconds / 60), duration_seconds: status === 'running' ? null : seconds,
     model: agent.startsWith('QA') ? 'claude-opus-5-5' : 'claude-sonnet-5-5', runner: 'claude', cost_usd: cost, tokens: 120_000, premium_requests: null, ai_nano_aiu: null, conversation_id: 'conv-e3aba2c5956a', error: null,
   })
-  const evidence = (summary: string, decision?: 'accepted' | 'rejected'): StoryEvent => ({
+  const evidence = (summary: string, decision?: 'accepted' | 'rejected', probed?: Partial<EvidencePiece>): StoryEvent => ({
     kind: 'evidence', id: id(), at: at(2),
-    evidence: { id: `ev-${n}`, summary, kind: 'test_result', locator: null, actor_kind: 'agent', actor: task.builder ?? 'Developer', run_id: null, task_id: task.id, review_state: decision ?? 'awaiting', latest_review: null, produced_at: ago(now, minute), footprint: null } as never,
+    evidence: { id: `ev-${n}`, summary, kind: 'test_result', locator: null, actor_kind: 'agent', actor: task.builder ?? 'Developer', run_id: null, task_id: task.id, review_state: decision ?? 'awaiting', latest_review: null, produced_at: ago(now, minute), footprint: null, ...probed } as never,
     reviews: decision ? [{ decision, actor_kind: 'agent', actor: 'QA2', reason: null, at: ago(now, minute) }] : [],
   })
   const builder = task.builder ?? 'DeveloperSonnet2'
@@ -218,7 +237,7 @@ function storyOf(now: Date, task: Task): TaskStory {
     transition('completed', 'revision_needed', 'QA2'),
     transition('revision_needed', 'in_progress', builder),
     run(builder, 900, 1.12),
-    evidence('Lint and the two failing tests fixed; hub-tests 412 passed'),
+    evidence('Lint and the two failing tests fixed; hub-tests 412 passed', undefined, PROBED),
     transition('in_progress', 'completed', builder),
     { kind: 'check', id: id(), at: at(16), state: 'passed', ended_at: ago(now, minute - 15), results: [{ name: 'hub-tests', passed: true }, { name: 'ui-tests', passed: true }, { name: 'lint', passed: true }, { name: 'types', passed: true }], error: null, merged_sha: null },
     transition('completed', 'under_review', 'QA2'),
