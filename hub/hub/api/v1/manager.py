@@ -274,8 +274,10 @@ async def list_retrospectives(
 
 class PreMortemRun(BaseModel):
     path: str = Field(..., min_length=1)
+    #: Which pass to run (FR-6); a caller that names none runs the requirements pass.
+    pass_: Literal["requirements", "build"] = Field(default="requirements", alias="pass")
 
-    model_config = {"extra": "forbid"}
+    model_config = {"extra": "forbid", "populate_by_name": True}
 
 
 @router.post("/jobs/pre-mortem/run", status_code=status.HTTP_202_ACCEPTED)
@@ -284,13 +286,15 @@ async def run_a_pre_mortem(
     project: Tuple[str, str] = Depends(get_project),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """'Run a pre-mortem' on the document *path* now. Refused (409) while the job is off or has no
-    runner, the document has no requirements, or one of this document is in progress; 404 for an
-    unknown document. The firing runs after the answer and never holds it."""
+    """'Run a pre-mortem' pass on the document *path* now. Refused (409) while the job is off or
+    has no runner, the document has no requirements, or that pass of this document is in progress,
+    and for a build pass when none of its tasks declares files (`{code: no_task_files, reason}`);
+    404 for an unknown document. The firing runs after the answer and never holds it."""
     try:
-        await pre_mortem.request(session, project[0], body.path)
+        await pre_mortem.request(session, project[0], body.path, body.pass_)
     except pre_mortem.CannotRunError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.reason) from exc
+        detail: Any = exc.reason if exc.code is None else {"code": exc.code, "reason": exc.reason}
+        raise HTTPException(status_code=exc.status, detail=detail) from exc
     return {"started": True}
 
 
