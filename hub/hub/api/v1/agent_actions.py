@@ -67,7 +67,7 @@ from ...sse import sse_manager
 from ...task_transitions import ENTRY_STATUSES, run_actor
 from ...utils import persist_event, short_id
 from .agent_trigger import effective_question_wait
-from .agents import AgentRequest, request_agent
+from .agents import AgentRequest, _vault_search_subject, request_agent
 from .jobs import archive_job, create_job, delete_job, run_job, update_job
 from .messages import create_message_for_actor, message_response
 from .questions import (
@@ -2736,6 +2736,19 @@ async def create_spec_document(
     return answer
 
 
+async def _search_subject(session: AsyncSession, project_id: str, payload: Any) -> str:
+    """The subject the requirements step's vault search names; "" when it cannot be read."""
+    if not isinstance(payload, dict):
+        return ""
+    from ... import project_workspace
+
+    try:
+        workspace = await project_workspace.resolve_project_workspace(session, project_id)
+        return _vault_search_subject(workspace, payload)
+    except (project_workspace.ProjectWorkspaceError, OSError, ValueError):
+        return ""
+
+
 @router.post("/spec/documents/rename")
 async def rename_spec_document(
     body: SpecDocumentRename,
@@ -2923,6 +2936,7 @@ async def advance_spec_step(
             roster=await spec_journey.open_roster(session, actor.project_id),
             pools=await spec_journey.open_pools(session, actor.project_id),
             problem_written=bool((payload or {}).get("problem")),
+            subject=await _search_subject(session, actor.project_id, payload),
         ),
         "message": f"moved from {left} to {target}"
         + (f"; {left} left empty: {', '.join(gaps)}" if gaps else ""),
@@ -3529,6 +3543,7 @@ async def _save_moved_step(
             roster=await spec_journey.open_roster(session, project_id),
             pools=await spec_journey.open_pools(session, project_id),
             problem_written=bool(payload.get("problem")) if isinstance(payload, dict) else False,
+            subject=_vault_search_subject(workspace, payload) if isinstance(payload, dict) else "",
         ),
         "message": f"this save moved the document from {move.get('from')} to {target}, because "
         f"it already holds what the steps before {target} produce. Do not call "

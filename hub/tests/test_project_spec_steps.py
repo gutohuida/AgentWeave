@@ -140,7 +140,10 @@ async def test_a_broken_file_never_refuses_a_turn(app, auth_headers, tmp_path):
 
     text = await _briefing(app, auth_headers)
 
-    assert spec_journey.duty("requirements") in text
+    # The turn names its document in the search line, so the duty is compared with that name.
+    subject = "'Demo'"
+    assert f"search the vault for {subject}" in text
+    assert spec_journey.duty("requirements", subject=subject) in text
 
 
 # append-scoped (FR-4)
@@ -433,3 +436,47 @@ def test_the_journey_file_is_not_a_spec_document(tmp_path):
     assert found == ["spec/changes/x/spec.json"]
     with pytest.raises(SpecPathError):
         validate_spec_path("spec/journey.json")
+
+
+# the requirements step's vault search (STGVE-2)
+SEARCH = "search the vault"
+
+
+def test_the_search_opens_only_the_requirements_duty_in_every_journey_of_a_project_file(tmp_path):
+    _write(tmp_path, _steps({**THREAT, "sizes": ["small", "large"]}))
+    steps = _load(tmp_path)
+
+    for size in (*spec_journey.SIZES, None):
+        for step in spec_journey.journey(size, steps):
+            lines = spec_journey.duty(step, steps, size=size).split("\n")
+            has_search = SEARCH in "\n".join(lines)
+            if step in ("requirements", "requirements-and-acceptance"):
+                assert SEARCH in lines[1], (size, step)
+            else:
+                assert not has_search, (size, step)
+
+
+@pytest.mark.asyncio
+async def test_the_context_names_the_documents_title_and_slice(
+    app, auth_headers, monkeypatch, tmp_path
+):
+    from hub.api.v1 import agents
+
+    await _create(app, auth_headers)
+    await _place(step="requirements-and-acceptance", size="small")
+    real = agents.spec_documents.read_payload
+
+    def with_roadmap(workspace, path):
+        if path == "spec/roadmaps/plan/spec.json":
+            return {"slices": [{"key": "s1", "title": "The slice title"}]}
+        return {
+            **(real(workspace, path) or {}),
+            "roadmap": {"document": "spec/roadmaps/plan/spec.json", "slice": "s1"},
+        }
+
+    monkeypatch.setattr(agents.spec_documents, "read_payload", with_roadmap)
+
+    text = await _briefing(app, auth_headers)
+
+    line = next(row for row in text.split("\n") if SEARCH in row)
+    assert "'Demo'" in line and "'The slice title'" in line

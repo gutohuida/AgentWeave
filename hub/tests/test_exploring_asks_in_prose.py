@@ -87,7 +87,8 @@ async def test_an_exploring_context_asks_in_the_reply_at_every_step(
     if step is None:
         duty = SPEC_PHASE_DUTIES["exploring"]
     else:
-        duty = spec_journey.duty(step) or spec_journey.removed(step, "large")
+        subject = "'Demo'" if step in ("requirements", "requirements-and-acceptance") else ""
+        duty = spec_journey.duty(step, subject=subject) or spec_journey.removed(step, "large")
     assert duty in context, "the duty asserted on is the one the turn was given"
     assert "ask_user" not in duty
 
