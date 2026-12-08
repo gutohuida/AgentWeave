@@ -93,6 +93,7 @@ from ...db.models import (
 )
 from ...schemas.common import RequestModel
 from ...schemas.jobs import JobCreate
+from ...schemas.spec import NamedTest
 from ...spec_manifest import (
     Manifest,
     SpecPathError,
@@ -1339,6 +1340,10 @@ class EvidenceRecord(RequestModel):
     command: Optional[str] = Field(default=None, max_length=2000)
     output: Optional[str] = Field(default=None, max_length=200000)
     covers: Optional[str] = Field(default=None, max_length=16)
+    # The tests the piece names, each marked `fails_first` (the default) or `guard` (`evidence-is-
+    # shown-to-fail-without-the-change-and-test-edits-are-visible`, FR-1). At most 50, judged by
+    # `requirement_evidence.check_tests`; the list's own cap only bounds the body.
+    tests: Optional[List[NamedTest]] = Field(default=None, max_length=500)
 
 
 class EvidenceDecision(RequestModel):
@@ -2229,6 +2234,7 @@ async def record_evidence(
             command=body.command,
             output=body.output,
             covers=body.covers,
+            tests=body.tests,
         )
     except requirement_evidence.EvidenceRefusedError as exc:
         raise HTTPException(
@@ -2963,6 +2969,7 @@ def _evidence_view(
     superseded_by=None,
     for_current_wording=None,
     reviewer_review=None,
+    probe=None,
 ) -> dict:
     return {
         # Still being recorded: the run that recorded it is running, so its commit is about to be
@@ -3006,6 +3013,12 @@ def _evidence_view(
         "command": evidence.command,
         "output": evidence.output,
         "covers": evidence.covers,
+        # The tests it names with their marks, as recorded, and what the fails-on-base probe found
+        # of them on the old code (`evidence-is-shown-to-fail-without-the-change-and-test-edits-
+        # are-visible`, FR-1, FR-6). `probe` is `requirement_evidence.probe_view` of its newest
+        # probe row: `not_probed: no_tests` for evidence naming none.
+        "tests": list(evidence.tests or []),
+        "probe": requirement_evidence.probe_view(evidence, probe),
         # What it demonstrates, in the document's own words, and whether a later piece replaced it
         # (`says-what-it-demonstrates`). Built by `_evidence_views`; null where it was not asked.
         "requirement": requirement,
@@ -3077,6 +3090,7 @@ async def _evidence_views(
         latest_reviews if latest_reviews is not None else await _latest_reviews_for(session, ids)
     )
     reproduced = await _reviewer_reviews_for(session, ids)
+    probes = await requirement_evidence.newest_probes(session, ids)
     requirements = {
         row.id: row
         for row in (
@@ -3162,6 +3176,7 @@ async def _evidence_views(
                     row.digest == requirement.digest if requirement is not None else None
                 ),
                 reviewer_review=reproduced.get(row.id),
+                probe=probes.get(row.id),
             )
         )
     return views

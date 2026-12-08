@@ -1048,11 +1048,16 @@ def _judge_by_report(
     result["report"] = how
     if check.get(check_history.RECORD_KEY) and report is not None:
         # Every test the report names, for the run's history (`check_history`); taken off the
-        # result before it is stored. A skipped test did not run, so it has no outcome.
+        # result before it is stored. A skipped test is recorded `skipped`, so a skip a change adds
+        # is visible (`evidence-is-shown-to-fail-without-the-change-and-test-edits-are-visible`,
+        # FR-8).
         result[check_history.OUTCOMES_KEY] = {
-            test: check_history.FAILED if failed_ else check_history.PASSED
+            test: (
+                check_history.SKIPPED
+                if failed_ is None
+                else check_history.FAILED if failed_ else check_history.PASSED
+            )
             for test, failed_ in report.outcomes.items()
-            if failed_ is not None
         }
         result[check_history.FILES_KEY] = dict(report.files)
     asked = list(check.get("rerun_tests") or [])
