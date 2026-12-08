@@ -6,9 +6,9 @@ paths:
 
 # CLI rules (loaded when a file under `src/agentweave/` is read)
 
-The CLI is not a collaboration surface: five `cmd_*` functions survive (status, doctor, stop,
-hub_start, reset). Read `openspec/explorations/2026-08-02-product-direction.md` before adding a
-sixth. Layout: `.claude/reference/architecture.md`.
+The CLI is not a collaboration surface: six `cmd_*` functions survive (status, doctor, stop,
+hub_start, reset, vault). Read `openspec/explorations/2026-08-02-product-direction.md` before adding
+a seventh. Layout: `.claude/reference/architecture.md`.
 
 - The CLI's own code imports nothing outside the stdlib; its one runtime dependency is
   `agentweave-hub`. Do not add a second. `HttpTransport` uses stdlib `urllib.request` only.
