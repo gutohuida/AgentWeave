@@ -826,6 +826,12 @@ def _facts(project_root: Path, private_root: Path) -> Dict[str, _Fact]:
     return facts
 
 
+def fact_ids(project_root: Path, private_root: Path) -> set:
+    """The id of every fact the vault holds, whatever became of it: archived, superseded, or a
+    private one known here only by its stub."""
+    return set(_facts(project_root, private_root))
+
+
 def _source_date(meta: Dict[str, Any]) -> str:
     """When a source was said: its `dated`, else the day it was uploaded."""
     dated = meta.get("dated")
