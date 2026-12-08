@@ -61,6 +61,43 @@ group by sh.entry_id
 order by 2 desc, 1
 limit 50"""
 
+#: The funnel per spec document (`spec-turns-get-the-vault-entries-their-document-needs` FR-7):
+#: searches made in runs of the document's conversations, entries they showed, how many of those
+#: a later read in the same run followed, and facts its active requirements cite. The note quotes
+#: it, and the tests run it as quoted.
+DOCUMENT_FUNNEL_SECTION = "Worked query: the vault funnel per spec document"
+DOCUMENT_FUNNEL_QUERY = """with shown as (  -- one row per entry per search; a search has one run, a run one conversation
+  select s.id as search_id, s.run_id, s.at, j.value as entry_id, c.spec_document_id as document_id
+  from vault_searches s
+  join runs r on r.id = s.run_id
+  join conversations c on c.id = r.conversation_id
+  join json_each(s.shown_ids) j
+  where c.spec_document_id is not null),  -- a conversation naming no document counts for none
+per_doc as (
+  select document_id,
+         count(distinct search_id) as searches,
+         count(*) as shown,
+         sum(exists (select 1 from vault_reads v
+                     where v.run_id = shown.run_id and v.entry_id = shown.entry_id
+                       and v.at > shown.at)) as read_after
+  from shown
+  group by document_id),
+cited as (  -- distinct facts the document's active requirements cite
+  select q.document_id, count(distinct j.value) as n
+  from spec_requirements q, json_each(q.facts) j
+  where q.state = 'active'
+  group by q.document_id)
+select d.path as "Document",
+       coalesce(p.searches, 0) as "Searches",
+       coalesce(p.shown, 0) as "Shown",
+       coalesce(p.read_after, 0) as "Read after search",
+       coalesce(c.n, 0) as "Cited facts"
+from spec_documents d
+left join per_doc p on p.document_id = d.id
+left join cited c on c.document_id = d.id
+order by 2 desc, 1
+limit 50"""
+
 #: The pushed-lesson funnel (`each-task-s-briefing-carries-the-few-items-that-matter`, FR-10): per
 #: lesson and role, how many runs it was pushed to, how many of those read it, how many named it,
 #: for one period. The trap quotes it, and the tests run it as quoted.
@@ -284,6 +321,21 @@ from task_transitions s join built b on b.task_id = s.task_id
 where s.to_status = 'revision_needed'
 group by b.model
 order by count(*) desc
+```""",
+    ),
+    (
+        DOCUMENT_FUNNEL_SECTION,
+        f"""The vault funnel for each specification document: its searches, the entries they showed, how
+many of those were read afterwards in the same run, and the facts its active requirements cite. A
+search belongs to one run (`vault_searches.run_id`) and a run to one conversation
+(`runs.conversation_id`), whose document is `conversations.spec_document_id`, so a document opened
+in several conversations counts each search once. A run whose conversation names no document counts
+against none. "Shown" counts entries per search (the same entry shown by two searches is two);
+"Read after search" counts those shown entries read later in the same run (`vault_reads.at` after
+`vault_searches.at`), so a read before the search is not one. A document with no searches has zeros.
+
+```sql
+{DOCUMENT_FUNNEL_QUERY}
 ```""",
     ),
     (
