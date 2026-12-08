@@ -592,6 +592,41 @@ describe('Project settings → General, applied on change', () => {
     expect(lastPatch()).toEqual({ quarantine_exit_passes: 5 })
   })
 
+  // FR-13 of `evidence-is-shown-to-fail-without-the-change-and-test-edits-are-visible`: the route
+  // reads back the five defaults where the project keeps none, and the row shows them unchanged.
+  const DEFAULT_TEST_PATHS = ['tests/**', '**/test_*', '**/*_test.*', '**/*.test.*', '**/*.spec.*']
+
+  it('shows the five default test file patterns, unchanged, as the route reads them back (FR-13)', () => {
+    settings = Object.assign(makeSettings(), { test_paths: DEFAULT_TEST_PATHS })
+    render(<GeneralSection />)
+    const field = screen.getByRole('textbox', { name: 'Test file patterns' })
+    expect(field).toHaveValue(DEFAULT_TEST_PATHS.join('\n'))
+    expect(screen.queryByRole('button', { name: 'Reset to the five defaults' })).toBeNull()
+  })
+
+  it('saves test file patterns one per line, and an emptied list as null, the defaults (FR-13)', async () => {
+    const user = userEvent.setup()
+    settings = Object.assign(makeSettings(), { test_paths: DEFAULT_TEST_PATHS })
+    render(<GeneralSection />)
+    const field = screen.getByRole('textbox', { name: 'Test file patterns' })
+    await user.clear(field)
+    await user.type(field, 'spec/**')
+    await user.tab()
+    expect(lastPatch()).toEqual({ test_paths: ['spec/**'] })
+    await user.clear(field)
+    await user.tab()
+    expect(lastPatch()).toEqual({ test_paths: null })
+  })
+
+  it('marks changed test file patterns and resets them to the defaults (FR-13)', async () => {
+    const user = userEvent.setup()
+    settings = Object.assign(makeSettings(), { test_paths: ['spec/**'] })
+    render(<GeneralSection />)
+    expect(screen.getByRole('textbox', { name: 'Test file patterns' })).toHaveValue('spec/**')
+    await user.click(screen.getByRole('button', { name: 'Reset to the five defaults' }))
+    expect(lastPatch()).toEqual({ test_paths: null })
+  })
+
   it('says checks marked fast keep normal priority when checks give way', () => {
     render(<GeneralSection />)
     expect(screen.getByText(/Checks marked fast keep normal priority/)).toBeInTheDocument()

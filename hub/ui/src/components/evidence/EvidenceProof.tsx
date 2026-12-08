@@ -4,6 +4,7 @@ import { DiffView } from '@/components/common/DiffView'
 import type { StoryReview } from '@/api/tasks'
 import { useEvidenceDiff, type EvidencePiece } from '@/api/spec'
 import { LoadingThread } from '@/components/common/LoadingThread'
+import { EvidenceTests } from '@/components/evidence/EvidenceTests'
 
 /**
  * What it takes to judge a piece of evidence (slices task-story and evidence-browser): its reviews,
@@ -127,6 +128,7 @@ export function EvidenceProof({ piece, open }: { piece: EvidencePiece; open: boo
           ) : null}
         </section>
       </div>
+      <EvidenceTests piece={piece} />
       <ReviewerRecord piece={piece} />
       {piece.footprint?.commit_sha ? (
         diff.isLoading ? (

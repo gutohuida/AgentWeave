@@ -135,6 +135,11 @@ export interface ProjectSettings {
    *  work on the machine comes first (`checks-know-their-phase-and-give-way-to-the-user`). Off by
    *  default; absent from a Hub older than that change. */
   checks_give_way?: boolean
+  /** The path patterns of the project's test files, which the fails-on-base probe and the
+   *  reviewer's test-edit list read (`evidence-is-shown-to-fail-without-the-change-and-test-edits-
+   *  are-visible`, FR-13). Read as the defaults where the project keeps none; sent as null to go back
+   *  to them. Absent from a Hub before migration 0212. */
+  test_paths?: string[] | null
   /** Whether one profile may run several turns at once on different work
    *  (`one-profile-runs-many-turns-at-once-on-different-tasks`, FR-15). Off by default; absent
    *  from a Hub older than that change. */

@@ -11,6 +11,7 @@ import type { ControlValue } from '@/api/modelCatalog'
 import { describeThreshold } from '@/components/environment/describeThreshold'
 import { CommittedInput, CommittedTextarea } from './CommittedInput'
 import { checkNamesOf } from '@/lib/checkNames'
+import { testPathsChanged } from '@/lib/settingsChanged'
 import { AgentOverrides } from './AgentOverrides'
 import { PROJECT_DEFAULTS, permissionOptions, wholeNumber } from './settingsOptions'
 import { ReachGrantsChips } from './ReachGrantsChips'
@@ -474,6 +475,7 @@ function ChecksRows({
             />
           }
         />
+        <TestPathsRow settings={settings} onChange={onChange} />
         <SettingsRow
           label="Quarantine threshold"
           htmlFor="s-quarantine-threshold"
@@ -518,6 +520,44 @@ function ChecksRows({
         />
     </>
   )
+}
+
+/** The project's test-file patterns (FR-13): one glob per line; emptied, they go back to the
+ *  defaults, which the Hub stores as none so a later change of defaults reaches the project. */
+function TestPathsRow({ settings, onChange }: RowsProps) {
+  const patterns = settings.test_paths?.length ? settings.test_paths : PROJECT_DEFAULTS.test_paths ?? []
+  return (
+        <SettingsRow
+          label="Test file patterns"
+          htmlFor="s-test-paths"
+          description="Which of the project's files are tests, as globs, one per line: ** crosses folders, * and ? do not. The fails-on-base probe lays the branch's test files over the old code by these, and the reviewer's list of test edits reads only these files. Empty the list to go back to the defaults."
+          changed={testPathsChanged(settings.test_paths)}
+          origin={{ kind: 'changed', other: 'the five defaults' }}
+          onReset={() => onChange({ test_paths: null }, 'Test file patterns reset to the defaults')}
+          control={
+            <CommittedTextarea
+              id="s-test-paths"
+              testId="project-test-paths"
+              ariaLabel="Test file patterns"
+              mono
+              minRows={3}
+              placeholder={(PROJECT_DEFAULTS.test_paths ?? []).join('\n')}
+              value={patterns.join('\n')}
+              validate={(draft) =>
+                patternsOf(draft).length > 50 ? 'At most 50 patterns.' : patternsOf(draft).some((p) => p.length > 255) ? 'A pattern is at most 255 characters.' : null
+              }
+              onCommit={(v) => {
+                const next = patternsOf(v)
+                onChange({ test_paths: next.length ? next : null }, next.length ? 'Test file patterns saved' : 'Test file patterns reset to the defaults')
+              }}
+            />
+          }
+        />
+  )
+}
+
+function patternsOf(text: string): string[] {
+  return [...new Set(text.split('\n').map((line) => line.trim()).filter(Boolean))]
 }
 
 function GeneratedFilesRow({ settings, onChange }: RowsProps) {
