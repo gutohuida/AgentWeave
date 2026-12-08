@@ -284,6 +284,37 @@ def _rank(found: List[Tuple[Dict[str, Any], List[str], List[str]]]) -> None:
     found.sort(key=lambda f: (0 if f[0]["lesson"]["state"] == _PROMOTED else 1, -len(f[1])))
 
 
+def matching_lessons(
+    kept: Iterable[Dict[str, Any]],
+    files: Sequence[str],
+    capabilities: Sequence[str],
+    reason_class: Optional[str] = None,
+) -> Tuple[
+    List[Tuple[Dict[str, Any], List[str], List[str]]],
+    List[Tuple[Dict[str, Any], List[str], List[str], str]],
+]:
+    """The lessons of *kept* (`vault.list_lessons`) whose trigger matches *files*, *capabilities*
+    or *reason_class*, archived ones left out: the eligible ones ranked (FR-2, FR-3), each as
+    `(entry, dimensions, values)`, and the ineligible ones with why. The one matcher the briefing
+    and the pre-mortem's history (`pre_mortem_history`) share."""
+    eligible: List[Tuple[Dict[str, Any], List[str], List[str]]] = []
+    ineligible: List[Tuple[Dict[str, Any], List[str], List[str], str]] = []
+    for entry in kept:
+        if entry.get("archived"):
+            continue
+        block = entry["lesson"]
+        dimensions, values = _match(block.get("trigger") or {}, files, capabilities, reason_class)
+        if not dimensions:
+            continue
+        why = _ineligible(block)
+        if why is None:
+            eligible.append((entry, dimensions, values))
+        else:
+            ineligible.append((entry, dimensions, values, why))
+    _rank(eligible)
+    return eligible, ineligible
+
+
 async def build_pack(
     db: AsyncSession, project_id: str, project_root: Path, private_root: Path, task: Task
 ) -> Pack:
@@ -306,24 +337,10 @@ async def _build_pack(
         return Pack(none_reason=NO_TRIGGER_SIGNALS)
 
     kept = await asyncio.to_thread(vault.list_lessons, project_root, private_root)
-    eligible: List[Tuple[Dict[str, Any], List[str], List[str]]] = []
-    ineligible: List[Tuple[Dict[str, Any], List[str], List[str], str]] = []
-    for entry in kept:
-        if entry.get("archived"):
-            continue
-        block = entry["lesson"]
-        dimensions, values = _match(block.get("trigger") or {}, files, capabilities, reason_class)
-        if not dimensions:
-            continue
-        why = _ineligible(block)
-        if why is None:
-            eligible.append((entry, dimensions, values))
-        else:
-            ineligible.append((entry, dimensions, values, why))
+    eligible, ineligible = matching_lessons(kept, files, capabilities, reason_class)
     if not eligible and not ineligible:
         return Pack(none_reason=NOTHING_MATCHED)
 
-    _rank(eligible)
     previous = {
         row.lesson_id
         for row in await _latest_build_rows(db, project_id, task.id)

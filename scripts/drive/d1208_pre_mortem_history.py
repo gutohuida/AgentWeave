@@ -22,6 +22,9 @@ the way). Its stages, each sampled every 5 s:
                 "named" naming a firing and finding of this document (at least 10 s).
   6. came-true  The dashboard share query (`SHARE_QUERY`, the shape FR-10's dashboard reads) counts
                 that named finding as came true.
+  7. dashboard  FR-10's came-true dashboard (`DASHBOARD`) is saved on the drive's project and run:
+                every panel answers rows with no error, and the share panel breaks down by pass,
+                prompt version and from_history (criterion dashboard-panels-run).
 
 The Contract this is written against (design, "Contract"): the firing's `extra` gains `pass`
 ("requirements" | "build"), listed by GET /manager/jobs/pre-mortem/pre-mortems; a finding gains
@@ -47,6 +50,7 @@ drive_baseline evidence shape, lesson src-110beebe3ed4), and exits 1 on any fail
 
     py -3.11 scripts/drive/d1208_pre_mortem_history.py               # :8020
     py -3.11 scripts/drive/d1208_pre_mortem_history.py --port 8021
+    py -3.11 scripts/drive/d1208_pre_mortem_history.py --keep-hub    # leave it up for Dashboards
 """
 
 import argparse
@@ -113,6 +117,79 @@ select f.firing, f.finding, f.pass, f.prompt_version, f.from_history,
 from findings f
 order by f.firing, f.finding
 """
+
+# FR-10's saved dashboard. Each query was first run on the trial project with run_dashboard_query.
+# A send-back counts for a document once that document has a written firing with findings: before
+# it there was nothing for the reviewer to name.
+_FINDINGS = """
+  select e.id as firing, coalesce(json_extract(e.data, '$.pass'), 'requirements') as pass,
+         coalesce(json_extract(e.data, '$.prompt_version'), '(none)') as prompt_version,
+         cast(j.key as integer) + 1 as finding,
+         case when json_extract(j.value, '$.from_history') then 'yes' else 'no' end as from_history
+  from event_logs e, json_each(e.data, '$.findings') j
+  where e.event_type = 'manager_job_fired' and json_extract(e.data, '$.job') = 'pre-mortem'
+    and json_extract(e.data, '$.outcome') = 'written'"""
+_CAME_TRUE = """exists(select 1 from event_logs n where n.event_type = 'pre_mortem_finding_named'
+    and json_extract(n.data, '$.answer') = 'named' and json_extract(n.data, '$.firing') = f.firing
+    and json_extract(n.data, '$.finding') = f.finding)"""
+DASHBOARD = {
+    "name": "Pre-mortem findings that came true",
+    "description": (
+        "Which pre-mortem findings came true: a finding came true when a reviewer's send-back named "
+        "it. The share by pass, prompt version and whether the finding was drawn from this project's "
+        "history, and how often reviewers answered when sending back work on a document with findings."
+    ),
+    "panels": [
+        {"title": "Findings that came true", "kind": "number", "query": f"""
+with findings as ({_FINDINGS})
+select round(100.0 * coalesce(sum({_CAME_TRUE}), 0) / max(count(*), 1), 1)
+       as "Findings that came true (%)"
+from findings f"""},
+        {"title": "Came true by pass, prompt version and history mark", "kind": "table", "query": f"""
+with findings as ({_FINDINGS}),
+scored as (select f.*, {_CAME_TRUE} as came_true from findings f)
+select pass as "Pass", prompt_version as "Prompt version", from_history as "From history",
+       count(*) as "Findings", sum(came_true) as "Came true",
+       round(100.0 * sum(came_true) / count(*), 1) as "Came true (%)"
+from scored group by 1, 2, 3 order by 1 desc, 2, 3"""},
+        {"title": "Send-backs on documents with findings, by the reviewer's answer", "kind": "bar",
+         "query": """
+with answers(answer, label, ord) as (
+  values ('named', 'Named a finding', 1), ('none', 'Named none', 2), ('', 'Not answered', 3)),
+fired as (
+  select json_extract(e.data, '$.subject.document') as document, min(e.timestamp) as first_written
+  from event_logs e
+  where e.event_type = 'manager_job_fired' and json_extract(e.data, '$.job') = 'pre-mortem'
+    and json_extract(e.data, '$.outcome') = 'written' and json_array_length(e.data, '$.findings') > 0
+  group by 1),
+backs as (
+  select s.id, coalesce((select json_extract(n.data, '$.answer') from event_logs n
+                         where n.event_type = 'pre_mortem_finding_named'
+                           and json_extract(n.data, '$.transition_id') = s.id limit 1), '') as answer
+  from task_transitions s join tasks t on t.id = s.task_id
+  join fired f on f.document = t.spec_document_id
+  where s.to_status = 'revision_needed' and s.created_at >= f.first_written)
+select a.label as "Reviewer's answer", count(b.id) as "Send-backs"
+from answers a left join backs b on b.answer = a.answer group by a.label order by a.ord"""},
+        {"title": "The findings that came true", "kind": "table", "query": """
+with named as (
+  select json_extract(n.data, '$.firing') as firing, json_extract(n.data, '$.finding') as finding,
+         count(*) as times
+  from event_logs n
+  where n.event_type = 'pre_mortem_finding_named' and json_extract(n.data, '$.answer') = 'named'
+  group by 1, 2)
+select coalesce(d.title, json_extract(e.data, '$.subject.document')) as "Document",
+       coalesce(json_extract(e.data, '$.pass'), 'requirements') as "Pass",
+       named.finding as "Finding",
+       case when json_extract(e.data, '$.findings[' || (named.finding - 1) || '].from_history')
+            then 'yes' else 'no' end as "From history",
+       json_extract(e.data, '$.findings[' || (named.finding - 1) || '].story') as "Story",
+       named.times as "Send-backs naming it"
+from named join event_logs e on e.id = named.firing
+left join spec_documents d on d.id = json_extract(e.data, '$.subject.document')
+order by e.timestamp desc, named.finding"""},
+    ],
+}
 
 HUB = ""
 KEY = ""
@@ -626,8 +703,32 @@ def step_came_true(state):
               f"(named {sorted(named)}, came true {sorted(true)}, {len(rows)} findings)")
 
 
+def step_dashboard(state):
+    """FR-10: the came-true dashboard is saved on the drive's project and every panel answers rows."""
+    base, key = state["base"], "dashboard-panels-run"
+    code, out = api("POST", f"{base}/dashboards", DASHBOARD)
+    check("dashboard: the came-true dashboard is saved", code == 201, f"{code} {short(out, 400)}", fatal=True)
+    state["dashboard"] = out["id"]
+    code, run = api("GET", f"{base}/dashboards/{out['id']}/run")
+    save_artefact("dashboard_run.json", run)
+    panels = (run or {}).get("panels", []) if code == 200 and isinstance(run, dict) else []
+    bad = [(p.get("title"), p.get("error") or f"{p.get('row_count')} rows") for p in panels
+           if p.get("error") or not p.get("rows")]
+    share = next((p for p in panels if p.get("title", "").startswith("Came true by pass")), {})
+    breakdown = {"Pass", "Prompt version", "From history"} <= set(share.get("columns") or [])
+    ok = code == 200 and len(panels) == len(DASHBOARD["panels"]) and not bad and breakdown
+    for panel in panels:
+        print(f"  panel {panel.get('title')!r}: {panel.get('columns')} {short(panel.get('rows'), 400)}",
+              flush=True)
+    detail = (f"{state['dashboard']} run: {len(panels)} panels, empty or failing {bad}, share panel "
+              f"columns {share.get('columns')}")
+    criteria[key] = {"reached": True, "failed_at_assertion": not ok, "detail": detail}
+    check(f"{key}: {detail}", ok)
+
+
 STEPS = (("seed", step_seed), ("req-pass", step_req_pass), ("build-pass", step_build_pass),
-         ("review", step_review), ("recorded", step_recorded), ("came-true", step_came_true))
+         ("review", step_review), ("recorded", step_recorded), ("came-true", step_came_true),
+         ("dashboard", step_dashboard))
 
 
 def main():
@@ -637,6 +738,8 @@ def main():
                         help="reuse a Hub already on the port (AW_DRIVE_KEY, AW_DRIVE_DB name it)")
     parser.add_argument("--quick", action="store_true",
                         help="90 s pass budgets, for iterating on the drive itself; not for evidence")
+    parser.add_argument("--keep-hub", action="store_true",
+                        help="leave the drive's Hub running, so the operator can open the dashboard")
     args = parser.parse_args()
     if args.quick:
         STAGES.update({"req-pass": 90, "build-pass": 90})
@@ -662,7 +765,12 @@ def main():
     finally:
         if state.get("held"):
             release([run_id for run_id, _ in state["held"].values()])
-        stop_hub(proc, args.port)
+        if args.keep_hub and proc is not None:
+            print(f"left the drive's Hub running on :{args.port} (pid {proc.pid}, key {KEY}, "
+                  f"database {DB}); project {state.get('pid')}, dashboard {state.get('dashboard')}",
+                  flush=True)
+        else:
+            stop_hub(proc, args.port)
     bad = [name for name, ok in results if not ok]
     print(f"\n{len(results) - len(bad)} passed, {len(bad)} failed  (artefacts: {ARTEFACTS})")
     for name in bad:
@@ -689,3 +797,10 @@ if __name__ == "__main__":
 # the share query (which runs) counts nothing as came true. One earlier run's requirements pass came
 # back `empty`, which the stage now counts as finished. The flow's own firing is refused while its
 # default agent (Builder, held) is busy, so the drive names the checker to hand the review out.
+#
+# Observed after the build (476f4e6 plus PMGTP-6), 2026-12-08, :8020 (artefacts
+# drive8020/20261208-181316): 42 passed, 0 failed. Both passes fire once (15 s, 10 s); the build
+# pass's one finding is from_history and cites the seeded transition; the Haiku reviewer sends the
+# task back in 25 s naming that finding; the share query and the saved dashboard count it as came
+# true. The first run after the build failed at `recorded`: a review handed out by naming the
+# checker gets no loop briefing, so its turn context had no findings until agents.py renders them.

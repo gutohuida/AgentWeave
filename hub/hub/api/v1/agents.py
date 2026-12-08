@@ -1192,7 +1192,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
             args=(
                 "task_id, status=None, notes=None, requirement_ids=None, spec_document=None, "
                 "failing_pieces=None, reason_class=None, fault_side=None, contest_side=None, "
-                "blocker=None"
+                "blocker=None, pre_mortem_finding=None"
             ),
             method="PATCH",
             path="/tasks/{task_id}",
@@ -1206,6 +1206,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "fault_side",
                 "contest_side",
                 "blocker",
+                "pre_mortem_finding",
             ),
             required=(),
             text=(
@@ -1225,7 +1226,11 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "Who holds a task, its priority and its description are the operator's. A builder "
                 "whose sent-back task cannot proceed without other work completes it with "
                 "blocker naming that work instead of completing it unchanged (refused); it "
-                "reaches its checker with no check run."
+                "reaches its checker with no check run. A reviewer sending back a task whose "
+                "document has pre-mortem findings (its briefing lists them) names the one the "
+                'send-back matches in pre_mortem_finding ({"firing": <id>, "finding": <n>}), or '
+                '"none"; an unknown firing or finding, or the argument on any other move, is '
+                "refused (422) and nothing moves. Omitted, the send-back reads as not answered."
             ),
         ),
         _Operation(
@@ -2833,6 +2838,14 @@ async def _render_hub_agent_context(
             lines.extend(f"- {line}" for line in findings_lines(reviewed_task))
             if reviewed_task is not None:
                 lines.extend(f"- {line}" for line in await test_duty_lines(db, reviewed_task))
+                # The pre-mortem's findings to name (`the-pre-mortem-is-grounded-in-this-project-s-
+                # past-failures`, FR-7), here as well as in the loop briefing: a review handed out
+                # by naming the checker or by a lead has no loop briefing (drive d1208, 2026-12-08).
+                from ... import pre_mortem
+
+                pre_mortem_lines = await pre_mortem.review_lines(db, reviewed_task)
+                if pre_mortem_lines:
+                    lines.extend(["", *pre_mortem_lines])
             # Work reviewed outside a flow: the lessons its builder was shown, here, because no
             # loop briefing carries them (`each-task-s-briefing-carries-the-few-items-that-matter`,
             # D8). The trigger records them against the run.

@@ -4549,6 +4549,11 @@ async def _compose_loop_briefing(
             duty = await review_turn.test_duty_lines(session, claimed_task)
             if duty:
                 lines.extend([*duty, ""])
+            # The pre-mortem's findings, for the reviewer to name the one a send-back matches
+            # (`the-pre-mortem-is-grounded-in-this-project-s-past-failures`, FR-7).
+            from . import pre_mortem
+
+            lines.extend(await pre_mortem.review_lines(session, claimed_task))
             # The lessons the builder was shown, to check they were followed (`each-task-s-
             # briefing-carries-the-few-items-that-matter`, FR-7, D7).
             lines.extend(context_pack.lines_for(pack, is_review=True))

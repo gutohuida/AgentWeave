@@ -483,6 +483,7 @@ def update_task(
     fault_side: Optional[FaultSide] = None,
     contest_side: Optional[str] = None,
     blocker: Optional[str] = None,
+    pre_mortem_finding: Dict[str, Any] | str | None = None,
 ) -> Dict[str, Any]:
     """Update a task's lifecycle status, notes, or the requirements it serves.
 
@@ -532,6 +533,12 @@ def update_task(
             operator); naming a blocker hands it to its checker with no check run, and the checker
             then files that work as a prerequisite of it (`create_task` with `precedes`) or sends
             it back.
+        pre_mortem_finding: With "revision_needed", by the reviewer of a task whose spec document
+            has pre-mortem findings (your briefing lists them): the finding this send-back
+            matches, as {"firing": "<firing id>", "finding": <number>}, or "none" when it matches
+            none of them. A firing that is not a written pre-mortem of the task's document, or a
+            number it does not hold, is refused (422) and nothing moves; so is the argument with
+            any other move. Omitted, the send-back is accepted and reads as not answered.
     """
     body: Dict[str, Any] = {}
     if status is not None:
@@ -552,6 +559,8 @@ def update_task(
         body["contest_side"] = contest_side
     if blocker is not None:
         body["blocker"] = blocker
+    if pre_mortem_finding is not None:
+        body["pre_mortem_finding"] = pre_mortem_finding
     if status == "completed":
         # The Hub waits for the project's fast checks before it records a completion.
         return _hub_request(

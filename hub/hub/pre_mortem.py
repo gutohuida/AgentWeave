@@ -29,6 +29,12 @@ task declaring files. Each pass fires on its own until one of its firings comple
 automatic attempts each, and the button names the pass it runs. The newest written firing *of each
 pass* is the one to answer, so the passes add up in the answers, the gap and the briefing. A firing
 recorded before the passes has no `pass` and reads as the requirements pass.
+
+The same change (FR-2, FR-3, FR-4, FR-13): each pass has its own prompt -- failure kinds 1, 2, 3, 5
+and 6 for the requirements pass, 4 and 7 for the build pass -- and is given the project's matching
+history (`pre_mortem_history`). The build pass is given the requirements pass's findings with their
+answers too, and told not to repeat them. A finding marked `from_history` keeps the mark only when it
+cites a lesson or transition id the firing was given.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -44,7 +51,7 @@ from sqlalchemy import event, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from . import manager, project_workspace, spec_documents
+from . import manager, pre_mortem_history, project_workspace, spec_documents
 from .db.engine import async_session_factory
 from .db.models import EventLog, Runner, SpecDocument, SpecRequirement
 from .event_log_lookups import answer_document, fired_document, fired_job, is_event
@@ -90,6 +97,10 @@ class Finding(BaseModel):
     cites: List[str] = Field(
         default_factory=list,
         description="What the story rests on: file:line, a criterion key, a requirement.",
+    )
+    from_history: bool = Field(
+        default=False,
+        description="Whether it rests on a given lesson or send-back, whose id it cites.",
     )
 
 
@@ -150,7 +161,8 @@ def declares_files(payload: Optional[Dict[str, Any]]) -> bool:
     )
 
 
-_READING = (
+#: What both passes are told first: the pre-mortem's frame.
+_FRAME = (
     "You are running a pre-mortem on a drafted change specification. Assume the change was built "
     "exactly as the requirements and acceptance criteria below say, shipped, and failed: it did "
     "not do what the operator needed, broke existing behaviour, or passed its checks while the "
@@ -162,38 +174,62 @@ _READING = (
     "checks. Name the requirement it breaks by its FR identifier where there is one, and cite "
     "what the story rests on (file:line, a criterion key). Prefer the three to six most likely "
     "failures to a long list; leave findings empty if you honestly find none.\n\n"
-    "Check the document against these known failure kinds, and name on each finding the kind it "
-    "is (a number from 1 to 7) or null when it is none of them:\n"
+)
+
+#: How both passes read the project's history and mark a finding drawn from it (FR-4).
+_HISTORY = (
+    "Below the document, `history` holds what has gone wrong in this project before: `lessons` "
+    "(each with its id, the rule and why it was learned) and, in the build pass, `send_backs` "
+    "(work a reviewer sent back, each with its transition id, task, reason class, fault side, "
+    "reason, and what it matched here). Read them first: a failure this project has already had "
+    "is more likely than one imagined. A finding that rests on one of them sets `from_history` "
+    "true and names its id -- the lesson id (`src-...`) or the transition id -- in `cites`; a "
+    "finding that rests on none sets `from_history` false. Never cite an id not given below.\n\n"
+)
+
+#: The requirements pass: the tasks are not written yet, so the kinds about tasks are left out.
+_REQUIREMENTS_KINDS = (
+    "This is the requirements pass: the tasks are not written yet, so look at the requirements "
+    "and their criteria. Check the document against these known failure kinds, and name on each "
+    "finding the kind it is (its number) or null when it is none of them:\n"
     "1. A requirement that several surfaces or views must agree on, with no statement of how "
     "each learns of a change.\n"
     "2. A drive or end-to-end check that does not say where it runs, what happens when it "
     "cannot run, any stage it must observe, or the minimum duration it can be sampled at.\n"
     "3. A new argument, field or name that agents or callers use, which the document does not "
     "name.\n"
-    "4. The files that must change with a new argument or tool (its description, fixtures, "
-    "snapshots), not named.\n"
     "5. Existing behaviour the change replaces or overrides, not named, with the tests and "
     "guidance that depend on it.\n"
-    "6. A check run before the build and one run after it, not told apart.\n"
-    "7. Two tasks that change the same wording, with no task named as its owner.\n\n"
-    'Reply with one JSON object only: {"findings": [{"kind": 1-7 or null, "story": str, '
-    '"requirement": "FR-n" or null, "cites": [str]}]}.\n\n'
-    "The document:\n\n"
+    "6. A check run before the build and one run after it, not told apart.\n\n"
 )
 
-#: What the build pass reads before the requirements pass's reading: the tasks, with their files.
-_BUILD_READING = (
+#: The build pass: the tasks' kinds, and the requirements pass's findings not to repeat (FR-13).
+_BUILD_KINDS = (
     "This is the build pass: the document's tasks are given below it, each with the files it will "
-    "edit. Look first at how the tasks could fail the requirements -- a file a change needs that "
-    "no task names, two tasks editing the same wording with no owner, a task that drops what a "
-    "requirement asks -- so failure kinds 4 and 7 matter most here.\n\n"
+    "edit. Look at how the tasks could fail the requirements -- a file a change needs that no "
+    "task names, two tasks editing the same wording with no owner, a task that drops what a "
+    "requirement asks. Check the tasks against these known failure kinds, and name on each "
+    "finding the kind it is (its number) or null when it is none of them:\n"
+    "4. The files that must change with a new argument or tool (its description, fixtures, "
+    "snapshots), not named.\n"
+    "7. Two tasks that change the same wording, with no task named as its owner.\n\n"
+    "`first_pass` holds the findings of this document's requirements pass, each with its `cite` "
+    "(`<firing id>#<number>`) and, where the author answered it, the `answer` saying what they "
+    "did. Do not repeat them. Raise a finding about one only where the tasks contradict or drop "
+    "what its answer says was done, and then put its `cite` in your finding's `cites`.\n\n"
+)
+
+_REPLY = (
+    'Reply with one JSON object only: {"findings": [{"kind": <number> or null, "story": str, '
+    '"requirement": "FR-n" or null, "cites": [str], "from_history": true or false}]}.\n\n'
+    "The document:\n\n"
 )
 
 
 def prompt_for(pass_: str, given: Dict[str, Any]) -> str:
-    """What each pass's reader is told, then the document it reads."""
-    lead = _READING if pass_ == REQUIREMENTS else _BUILD_READING + _READING
-    return lead + json.dumps(given, indent=2)
+    """What each pass's reader is told, then what it reads (FR-2, FR-3, FR-13)."""
+    kinds = _REQUIREMENTS_KINDS if pass_ == REQUIREMENTS else _BUILD_KINDS
+    return _FRAME + kinds + _HISTORY + _REPLY + json.dumps(given, indent=2)
 
 
 @dataclass(frozen=True)
@@ -313,12 +349,48 @@ def tasks_input(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
     ]
 
 
-def pass_input(pass_: str, payload: Dict[str, Any], identifiers: Dict[str, str]) -> Dict[str, Any]:
-    """What *pass_* is given: the drafted document, and for the build pass its tasks too."""
+def pass_input(
+    pass_: str,
+    payload: Dict[str, Any],
+    identifiers: Dict[str, str],
+    history: Optional[Dict[str, Any]] = None,
+    first_pass: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """What *pass_* is given: the drafted document and the project's matching `history`
+    (`pre_mortem_history.assemble`), and for the build pass its tasks and the requirements pass's
+    findings with their answers (`first_pass`, FR-13)."""
     given = document_input(payload, identifiers)
     if pass_ == BUILD:
         given["tasks"] = tasks_input(payload)
+        given["first_pass"] = first_pass
+    given["history"] = history or {"lessons": []}
     return given
+
+
+async def first_pass_input(
+    db: AsyncSession, project_id: str, document_id: str
+) -> Optional[Dict[str, Any]]:
+    """Every finding of the document's newest written requirements-pass firing, each with its
+    number, its `cite` (`<firing id>#<number>`) and the author's answer note or null; None with no
+    such firing (FR-13)."""
+    latest = _newest_written(await _events(db, project_id, document_id), REQUIREMENTS)
+    if latest is None:
+        return None
+    given = (await answers_by_firing(db, project_id, document_id)).get(latest.id, {})
+    return {
+        "firing": latest.id,
+        "findings": [
+            {
+                "number": number,
+                "cite": f"{latest.id}#{number}",
+                "kind": finding.get("kind"),
+                "requirement": finding.get("requirement"),
+                "story": finding.get("story"),
+                "answer": (given.get(number) or {}).get("note"),
+            }
+            for number, finding in enumerate(latest.data.get("findings") or [], start=1)
+        ],
+    }
 
 
 def _kind(value: Any) -> Optional[int]:
@@ -330,10 +402,22 @@ def _kind(value: Any) -> Optional[int]:
     return value if isinstance(value, int) and value in KINDS else None
 
 
-def kept_findings(answer: PreMortemAnswer, identifiers: Dict[str, str]) -> List[Dict[str, Any]]:
+def _cites_given(cites: List[str], given: Set[str]) -> bool:
+    """Whether one of *cites* names one of the *given* ids, alone or as a word in it."""
+    return any(given.intersection(re.findall(r"[\w-]+", cite)) for cite in cites)
+
+
+def kept_findings(
+    answer: PreMortemAnswer,
+    identifiers: Dict[str, str],
+    given: Optional[Set[str]] = None,
+) -> List[Dict[str, Any]]:
     """The findings with a story, each naming a requirement only by one of the document's
-    identifiers (a key is turned into its identifier; anything else is dropped to null)."""
+    identifiers (a key is turned into its identifier; anything else is dropped to null). A finding
+    keeps `from_history` only when one of its cites names a lesson or transition id in *given*,
+    the ids the firing was given; otherwise it is kept unmarked (FR-4)."""
     known = set(identifiers.values())
+    given = given or set()
     kept = []
     for finding in answer.findings:
         story = finding.story.strip()
@@ -342,24 +426,43 @@ def kept_findings(answer: PreMortemAnswer, identifiers: Dict[str, str]) -> List[
         requirement = finding.requirement
         if requirement not in known:
             requirement = identifiers.get(requirement or "")
+        cites = [cite.strip() for cite in finding.cites if cite and cite.strip()]
         kept.append(
             {
                 "kind": _kind(finding.kind),
                 "story": story,
                 "requirement": requirement,
-                "cites": [cite.strip() for cite in finding.cites if cite and cite.strip()],
+                "cites": cites,
+                "from_history": finding.from_history is True and _cites_given(cites, given),
             }
         )
     return kept
 
 
-async def _read(plan: Plan) -> Tuple[Optional[Dict[str, Any]], Dict[str, str], Optional[str]]:
-    """The document's payload, its identifiers and the project's root, read in one session."""
+@dataclass
+class _Reading:
+    payload: Optional[Dict[str, Any]]
+    identifiers: Dict[str, str]
+    root: Optional[str]
+    history: Optional[Dict[str, Any]] = None
+    first_pass: Optional[Dict[str, Any]] = None
+
+
+async def _read(plan: Plan) -> _Reading:
+    """The document's payload, its identifiers, the project's root and what the pass is given of
+    the project's history, read in one session."""
     async with async_session_factory() as db:
         identifiers = await _identifiers(db, plan.project_id, plan.document_id)
         workspace = await project_workspace.resolve_project_workspace(db, plan.project_id)
-    payload = spec_documents.read_payload(workspace, plan.document_path)
-    return payload, identifiers, str(workspace.root)
+        payload = spec_documents.read_payload(workspace, plan.document_path)
+        reading = _Reading(payload, identifiers, str(workspace.root))
+        if payload:
+            reading.history = await pre_mortem_history.assemble(
+                db, plan.project_id, plan.document_id, payload, plan.pass_ == BUILD
+            )
+            if plan.pass_ == BUILD:
+                reading.first_pass = await first_pass_input(db, plan.project_id, plan.document_id)
+    return reading
 
 
 async def _ask(plan: Plan, trigger: str, prompt: str, root: Optional[str]) -> WorkerResult:
@@ -384,18 +487,26 @@ async def _ask(plan: Plan, trigger: str, prompt: str, root: Optional[str]) -> Wo
 async def run(plan: Plan, *, trigger: str) -> str:
     """One firing: read the document, spawn the model, keep its findings and record the firing.
     Answers the outcome."""
-    payload, identifiers, root = await _read(plan)
+    reading = await _read(plan)
     result: Optional[WorkerResult] = None
     findings: List[Dict[str, Any]] = []
-    if not payload:
+    if not reading.payload:
         outcome, detail = "failed", "The document's file has no readable payload."
     else:
-        prompt = prompt_for(plan.pass_, pass_input(plan.pass_, payload, identifiers))
-        result = await _ask(plan, trigger, prompt, root)
+        given = pass_input(
+            plan.pass_,
+            reading.payload,
+            reading.identifiers,
+            reading.history,
+            reading.first_pass,
+        )
+        result = await _ask(plan, trigger, prompt_for(plan.pass_, given), reading.root)
         if not result.ok or not isinstance(result.parsed, PreMortemAnswer):
             outcome, detail = "failed", str(result.error or result.outcome)
         else:
-            findings = kept_findings(result.parsed, identifiers)
+            findings = kept_findings(
+                result.parsed, reading.identifiers, pre_mortem_history.given_ids(reading.history)
+            )
             if findings:
                 outcome = "written"
                 detail = f"Found {len(findings)} ways the change could fail."
@@ -973,3 +1084,117 @@ async def briefing_lines(
     )
     lines.append("")
     return lines
+
+
+# The reviewer names the finding a send-back matches (`the-pre-mortem-is-grounded-in-this-project-
+# s-past-failures`, FR-7 to FR-9): briefed each pass's newest written firing, the reviewer's answer
+# is one appended `pre_mortem_finding_named` event written with the send-back -- no column, no
+# migration -- and a send-back with no such row reads as not answered, distinct from none.
+NAMED_EVENT = "pre_mortem_finding_named"
+NAMED = "named"
+NONE = "none"
+REVIEW_HEADING = "## Pre-mortem findings to judge"
+
+
+async def _current_written(db: AsyncSession, project_id: str, document_id: str) -> List[EventLog]:
+    """The newest written firing of each pass, requirements pass first."""
+    rows = await _events(db, project_id, document_id)
+    return [latest for pass_ in PASSES if (latest := _newest_written(rows, pass_)) is not None]
+
+
+async def review_lines(db: AsyncSession, task: Any) -> List[str]:
+    """The review briefing's findings section (FR-7): every finding of each pass's newest written
+    firing of *task*'s document, with the firing id, number, pass and story, and how to name the one
+    a send-back matches. Empty for a task of no document, or of one with no written findings."""
+    if not getattr(task, "spec_document_id", None):
+        return []
+    current = await _current_written(db, task.project_id, task.spec_document_id)
+    if not current:
+        return []
+    lines = [
+        REVIEW_HEADING,
+        "",
+        "Before this work was built, the pre-mortem assumed the change shipped and failed, and "
+        "said how. You decide whether one of those stories came true:",
+    ]
+    for firing in current:
+        title = PASS_TITLES[pass_of(firing.data)].lower()
+        lines.append(f"- The {title}, firing `{firing.id}`:")
+        for number, finding in enumerate(firing.data["findings"], start=1):
+            lines.append(_finding_line(number, finding))
+    lines.append(
+        "- **When you send this task back, name the finding your send-back matches**: "
+        'update_task(..., status="revision_needed", pre_mortem_finding={"firing": "<firing id>", '
+        '"finding": <number>}), or pre_mortem_finding="none" when it matches none of them. '
+        "Approving names nothing."
+    )
+    lines.append("")
+    return lines
+
+
+async def resolve_named(db: AsyncSession, task: Any, value: Any) -> Dict[str, Any]:
+    """The reviewer's *value* for `pre_mortem_finding` on a send-back of *task*, checked before any
+    write (FR-8): `"none"`, or `{"firing", "finding"}` naming a finding of a written pre-mortem of
+    the task's document. Refused with `AnswerRefusedError` (422) `pre_mortem_firing_unknown` or
+    `pre_mortem_finding_unknown`; returns the event's data less the transition."""
+    document = getattr(task, "spec_document_id", None)
+    base = {"task_id": task.id, "document": document}
+    if value == NONE:
+        return {**base, "firing": None, "finding": None, "answer": NONE}
+    firing_id = value.get("firing") if isinstance(value, dict) else None
+    number = value.get("finding") if isinstance(value, dict) else None
+    if not isinstance(firing_id, str) or not firing_id.strip():
+        raise AnswerRefusedError(
+            'pre_mortem_finding is {"firing": "<firing id>", "finding": <number>} or "none"; '
+            "nothing was changed",
+            code="pre_mortem_firing_unknown",
+        )
+    current = await _current_written(db, task.project_id, document) if document else []
+    rows = await _events(db, task.project_id, document) if document else []
+    firing = next(
+        (
+            row
+            for row in rows
+            if row.id == firing_id
+            and (row.data or {}).get("outcome") == "written"
+            and (row.data or {}).get("findings")
+        ),
+        None,
+    )
+    if firing is None:
+        named = " and ".join(f"'{row.id}'" for row in current)
+        raise AnswerRefusedError(
+            f"'{firing_id}' is not a written pre-mortem of {task.id}'s spec document"
+            + (f" (its newest written firings are {named})" if named else " (it has none)")
+            + '; name one of its findings, or "none". Nothing was changed.',
+            code="pre_mortem_firing_unknown",
+        )
+    total = len(firing.data["findings"])
+    if isinstance(number, bool) or not isinstance(number, int) or not 1 <= number <= total:
+        raise AnswerRefusedError(
+            f"the pre-mortem '{firing_id}' has findings 1 to {total}, not {number!r}. Nothing was "
+            "changed.",
+            code="pre_mortem_finding_unknown",
+        )
+    return {**base, "firing": firing_id, "finding": number, "answer": NAMED}
+
+
+async def record_named(
+    db: AsyncSession,
+    project_id: str,
+    resolved: Dict[str, Any],
+    *,
+    transition_id: str,
+    agent: Optional[str],
+) -> None:
+    """Stage the `pre_mortem_finding_named` row of one send-back, in the caller's transaction."""
+    from .utils import persist_event
+
+    await persist_event(
+        db,
+        project_id,
+        NAMED_EVENT,
+        {**resolved, "transition_id": transition_id},
+        agent=agent,
+        commit=False,
+    )
