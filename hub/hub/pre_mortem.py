@@ -973,3 +973,117 @@ async def briefing_lines(
     )
     lines.append("")
     return lines
+
+
+# The reviewer names the finding a send-back matches (`the-pre-mortem-is-grounded-in-this-project-
+# s-past-failures`, FR-7 to FR-9): briefed each pass's newest written firing, the reviewer's answer
+# is one appended `pre_mortem_finding_named` event written with the send-back -- no column, no
+# migration -- and a send-back with no such row reads as not answered, distinct from none.
+NAMED_EVENT = "pre_mortem_finding_named"
+NAMED = "named"
+NONE = "none"
+REVIEW_HEADING = "## Pre-mortem findings to judge"
+
+
+async def _current_written(db: AsyncSession, project_id: str, document_id: str) -> List[EventLog]:
+    """The newest written firing of each pass, requirements pass first."""
+    rows = await _events(db, project_id, document_id)
+    return [latest for pass_ in PASSES if (latest := _newest_written(rows, pass_)) is not None]
+
+
+async def review_lines(db: AsyncSession, task: Any) -> List[str]:
+    """The review briefing's findings section (FR-7): every finding of each pass's newest written
+    firing of *task*'s document, with the firing id, number, pass and story, and how to name the one
+    a send-back matches. Empty for a task of no document, or of one with no written findings."""
+    if not getattr(task, "spec_document_id", None):
+        return []
+    current = await _current_written(db, task.project_id, task.spec_document_id)
+    if not current:
+        return []
+    lines = [
+        REVIEW_HEADING,
+        "",
+        "Before this work was built, the pre-mortem assumed the change shipped and failed, and "
+        "said how. You decide whether one of those stories came true:",
+    ]
+    for firing in current:
+        title = PASS_TITLES[pass_of(firing.data)].lower()
+        lines.append(f"- The {title}, firing `{firing.id}`:")
+        for number, finding in enumerate(firing.data["findings"], start=1):
+            lines.append(_finding_line(number, finding))
+    lines.append(
+        "- **When you send this task back, name the finding your send-back matches**: "
+        'update_task(..., status="revision_needed", pre_mortem_finding={"firing": "<firing id>", '
+        '"finding": <number>}), or pre_mortem_finding="none" when it matches none of them. '
+        "Approving names nothing."
+    )
+    lines.append("")
+    return lines
+
+
+async def resolve_named(db: AsyncSession, task: Any, value: Any) -> Dict[str, Any]:
+    """The reviewer's *value* for `pre_mortem_finding` on a send-back of *task*, checked before any
+    write (FR-8): `"none"`, or `{"firing", "finding"}` naming a finding of a written pre-mortem of
+    the task's document. Refused with `AnswerRefusedError` (422) `pre_mortem_firing_unknown` or
+    `pre_mortem_finding_unknown`; returns the event's data less the transition."""
+    document = getattr(task, "spec_document_id", None)
+    base = {"task_id": task.id, "document": document}
+    if value == NONE:
+        return {**base, "firing": None, "finding": None, "answer": NONE}
+    firing_id = value.get("firing") if isinstance(value, dict) else None
+    number = value.get("finding") if isinstance(value, dict) else None
+    if not isinstance(firing_id, str) or not firing_id.strip():
+        raise AnswerRefusedError(
+            'pre_mortem_finding is {"firing": "<firing id>", "finding": <number>} or "none"; '
+            "nothing was changed",
+            code="pre_mortem_firing_unknown",
+        )
+    current = await _current_written(db, task.project_id, document) if document else []
+    rows = await _events(db, task.project_id, document) if document else []
+    firing = next(
+        (
+            row
+            for row in rows
+            if row.id == firing_id
+            and (row.data or {}).get("outcome") == "written"
+            and (row.data or {}).get("findings")
+        ),
+        None,
+    )
+    if firing is None:
+        named = " and ".join(f"'{row.id}'" for row in current)
+        raise AnswerRefusedError(
+            f"'{firing_id}' is not a written pre-mortem of {task.id}'s spec document"
+            + (f" (its newest written firings are {named})" if named else " (it has none)")
+            + '; name one of its findings, or "none". Nothing was changed.',
+            code="pre_mortem_firing_unknown",
+        )
+    total = len(firing.data["findings"])
+    if isinstance(number, bool) or not isinstance(number, int) or not 1 <= number <= total:
+        raise AnswerRefusedError(
+            f"the pre-mortem '{firing_id}' has findings 1 to {total}, not {number!r}. Nothing was "
+            "changed.",
+            code="pre_mortem_finding_unknown",
+        )
+    return {**base, "firing": firing_id, "finding": number, "answer": NAMED}
+
+
+async def record_named(
+    db: AsyncSession,
+    project_id: str,
+    resolved: Dict[str, Any],
+    *,
+    transition_id: str,
+    agent: Optional[str],
+) -> None:
+    """Stage the `pre_mortem_finding_named` row of one send-back, in the caller's transaction."""
+    from .utils import persist_event
+
+    await persist_event(
+        db,
+        project_id,
+        NAMED_EVENT,
+        {**resolved, "transition_id": transition_id},
+        agent=agent,
+        commit=False,
+    )

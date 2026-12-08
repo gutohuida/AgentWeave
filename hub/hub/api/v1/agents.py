@@ -1192,7 +1192,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
             args=(
                 "task_id, status=None, notes=None, requirement_ids=None, spec_document=None, "
                 "failing_pieces=None, reason_class=None, fault_side=None, contest_side=None, "
-                "blocker=None"
+                "blocker=None, pre_mortem_finding=None"
             ),
             method="PATCH",
             path="/tasks/{task_id}",
@@ -1206,6 +1206,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "fault_side",
                 "contest_side",
                 "blocker",
+                "pre_mortem_finding",
             ),
             required=(),
             text=(
@@ -1225,7 +1226,11 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "Who holds a task, its priority and its description are the operator's. A builder "
                 "whose sent-back task cannot proceed without other work completes it with "
                 "blocker naming that work instead of completing it unchanged (refused); it "
-                "reaches its checker with no check run."
+                "reaches its checker with no check run. A reviewer sending back a task whose "
+                "document has pre-mortem findings (its briefing lists them) names the one the "
+                'send-back matches in pre_mortem_finding ({"firing": <id>, "finding": <n>}), or '
+                '"none"; an unknown firing or finding, or the argument on any other move, is '
+                "refused (422) and nothing moves. Omitted, the send-back reads as not answered."
             ),
         ),
         _Operation(
