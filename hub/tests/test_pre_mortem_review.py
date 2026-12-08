@@ -228,7 +228,9 @@ async def test_the_review_briefing_lists_each_passes_newest_findings_and_the_ins
     assert "pre_mortem_finding=" in block and '"none"' in block
 
 
-async def test_a_briefing_for_a_document_with_no_findings_has_no_findings_section(app, auth_headers):
+async def test_a_briefing_for_a_document_with_no_findings_has_no_findings_section(
+    app, auth_headers
+):
     await _document()
     await _firing(DOC, "requirements", (), firing_id="evt-empty", outcome="empty")
     task_id = await _task_of(app, auth_headers)
