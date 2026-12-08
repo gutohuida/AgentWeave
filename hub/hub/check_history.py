@@ -2,7 +2,8 @@
 (`landing-time-and-test-flakiness-are-measured`, FR-5, FR-6).
 
 **What is recorded.** A check run that reads a test report records one `test_history` row per test
-the report names, passed or failed (a skipped test did not run). The id is the report's own
+the report names, passed, failed or skipped (`evidence-is-shown-to-fail-without-the-change-and-
+test-edits-are-visible`, FR-8: a skip a change adds is otherwise invisible). The id is the report's own
 (`classname::name`), and `file` is the report's file for it or `""`: pytest's xunit2 names none,
 and nothing here depends on one (design 3). A test that failed and then passed on the confirmation
 re-run of the same tree in the same check run is `flipped` (`project_checks.confirm_failure` names
@@ -36,7 +37,8 @@ logger = logging.getLogger(__name__)
 
 #: Set on a check (`recording`) to have its run put every test outcome on the result.
 RECORD_KEY = "record_test_outcomes"
-#: On a result, while it is being recorded: test id -> `passed` or `failed`, in report order.
+#: On a result, while it is being recorded: test id -> `passed`, `failed` or `skipped`, in report
+#: order.
 OUTCOMES_KEY = "test_outcomes"
 #: On a result, while it is being recorded: test id -> the file its report names.
 FILES_KEY = "test_report_files"
@@ -46,6 +48,8 @@ FLIPPED_KEY = "flipped_tests"
 PASSED = "passed"
 FAILED = "failed"
 FLIPPED = "flipped"
+#: The report marks the test skipped: it did not run, so it counts toward no flake rate.
+SKIPPED = "skipped"
 
 PHASE_REVIEW = "review"
 PHASE_LANDING = "landing"
@@ -66,6 +70,7 @@ with ranked as (
          row_number() over (partition by check_name, test_id order by id desc) as recent,
          count(*) over (partition by check_name, test_id) as runs
   from {{source}}
+  where outcome != '{SKIPPED}'
 )
 select check_name, test_id,
        max(runs) as runs,

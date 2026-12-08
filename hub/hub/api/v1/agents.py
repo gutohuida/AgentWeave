@@ -1442,7 +1442,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
             tool="record_evidence",
             args=(
                 "identifier, summary, kind=test_result, locator, document, task_id, command, "
-                "output, covers"
+                "output, covers, tests"
             ),
             method="POST",
             path="/spec/evidence",
@@ -1456,6 +1456,7 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "command",
                 "output",
                 "covers",
+                "tests",
             ),
             required=("identifier",),
             text=(
@@ -1465,7 +1466,11 @@ def _operations(*, can_admin_specs: bool = False) -> List[_Operation]:
                 "until the profile reviewing the task decides it with its verdict. Give that "
                 "reviewer what it needs to judge: `command` (what you ran), `output` (what it "
                 "printed, as it came) and `covers` (`full`, or `partial` with the missing part "
-                "named in the summary)."
+                "named in the summary). For test evidence, `tests` names the tests it rests on, "
+                '`[{"id": <test id as the check reports it>, "expect": "fails_first" | "guard"}]` '
+                "(no `expect` is `fails_first`, at most 50): at hand-in the Hub runs them on the "
+                "code before your change and shows the reviewer any outcome that contradicts its "
+                "mark."
             ),
         ),
         _Operation(
@@ -2931,6 +2936,17 @@ async def _render_hub_agent_context(
                     f"- Earlier evidence for this task named a different commit: {moved}. You have "
                     "the most recent one. If that difference matters to your verdict, ask."
                 )
+            # What the fails-on-base probe found and what the change did to the tests, after the
+            # review's other sections (`evidence-is-shown-to-fail-without-the-change-and-test-
+            # edits-are-visible`, FR-6, FR-9 to FR-11). Here rather than in the loop briefing: every
+            # review turn, a flow's, a lead's or a named checker's, is rendered through this one.
+            from ... import briefing_test_edits
+
+            test_sections = await briefing_test_edits.briefing_lines(
+                db, review_task, repo=review.workspace, tip=review.commit_sha
+            )
+            if test_sections:
+                lines.extend(["", *test_sections])
         elif isolated:
             # Task 6.5. `workspace_branch` is supplied by the caller from the same dispatch that
             # chose the directory, for the reason `work_dir` is: this used to hardcode

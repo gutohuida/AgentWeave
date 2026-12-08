@@ -170,6 +170,7 @@ def _project_kind() -> Kind:
             "main_branch": s("Main branch", "text", True, section="Landing"),
             "checks": s("Checks", "structured", True, section="Checks"),
             "checks_give_way": s("Checks give way to me", "boolean", section="Checks"),
+            "test_paths": s("Test file patterns", "list", section="Checks"),
             "quarantine_threshold": s("Quarantine above flake rate", "number", section="Checks"),
             "quarantine_exit_passes": s("Passes to leave quarantine", "number", section="Checks"),
             "profiles_run_in_parallel": s(
