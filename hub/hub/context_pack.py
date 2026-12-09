@@ -16,6 +16,14 @@ composers never write the wording themselves.
 
 Knowledge delivery is an aid: any failure to read or match lessons answers a pack with `failed` set
 and no lessons, so the briefing goes out without the section (FR-11), and `record` never raises.
+
+The pack also carries the vault facts the task's requirements cite
+(`builders-and-reviewers-get-the-facts-their-requirements-cite`): every fact cited by an active
+requirement the task serves, read from its document's payload as it stands (FR-3), with its claim,
+source pointer and the vault's warning (FR-2, FR-4), rendered by `fact_lines` under a budget of its
+own (FR-9) and logged in `context_pushes` as `item_kind` `fact` rows (FR-7). A review is shown the
+facts the latest build was shown (FR-6). Reading them fails open apart from the lessons: the pack's
+`facts_failed` is set, the section left out, and a failed row recorded (FR-10).
 """
 
 from __future__ import annotations
@@ -26,7 +34,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,7 +45,9 @@ from .db.models import (
     ContextPushUse,
     InboundQueueEntry,
     SpecDocument,
+    SpecRequirement,
     Task,
+    TaskRequirementLink,
     TaskTransition,
 )
 
@@ -70,6 +80,15 @@ _PROMOTED, _CANDIDATE, _REJECTED, _RETIRED = "promoted", "candidate", "rejected"
 _VALUE_SEPARATOR = "; "
 _CUT = "…"
 
+#: The cited-facts section (`builders-and-reviewers-get-the-facts-their-requirements-cite`).
+FACTS_HEADING = "## Facts your requirements cite"
+FACTS_REVIEW_HEADING = f"{FACTS_HEADING} — check the work respects them"
+#: The most characters the facts section takes, heading included, apart from the lessons' (FR-9).
+FACTS_LIMIT = 2500
+#: `context_pushes.item_kind` of a fact's row; a lesson's row leaves it null.
+FACT = "fact"
+FACTS_FAILED = "facts_failed"
+
 
 @dataclass
 class PackItem:
@@ -94,11 +113,34 @@ class Skip:
 
 
 @dataclass
+class FactItem:
+    """One cited fact as a briefing lists it: the identifiers of the served requirements citing
+    it, its claim (None when missing or held on another machine), its citations, and the vault's
+    warnings on it, each `{kind, message}`."""
+
+    fact_id: str
+    requirement_ids: List[str]
+    claim: Optional[str] = None
+    citations: List[Dict[str, Any]] = field(default_factory=list)
+    warnings: List[Dict[str, str]] = field(default_factory=list)
+    #: Set when the section is fitted to its budget: False when listed by id and requirement only.
+    shown_in_full: bool = True
+
+    @property
+    def warning_kind(self) -> Optional[str]:
+        return self.warnings[0]["kind"] if self.warnings else None
+
+
+@dataclass
 class Pack:
     lessons: List[PackItem] = field(default_factory=list)
     skips: List[Skip] = field(default_factory=list)
     none_reason: Optional[str] = None
     failed: Optional[str] = None
+    #: The cited facts the briefing lists, in requirement order.
+    facts: List[FactItem] = field(default_factory=list)
+    #: Why reading the cited facts failed, when it did (FR-10).
+    facts_failed: Optional[str] = None
 
 
 # --- matching (D4) -------------------------------------------------------------------------------
@@ -321,10 +363,12 @@ async def build_pack(
     """The lessons a build run on *task* is shown, ranked, with every matching lesson not shown
     and why, or why none is. Never raises: a failure answers `failed` and no lessons (FR-11)."""
     try:
-        return await _build_pack(db, project_id, project_root, private_root, task)
+        pack = await _build_pack(db, project_id, project_root, private_root, task)
     except Exception as exc:  # noqa: BLE001 -- the briefing goes out without the section
         logger.warning("context pack selection failed for %s", task.id, exc_info=True)
-        return Pack(failed=f"{SELECTION_FAILED}: {type(exc).__name__}: {exc}"[:500])
+        pack = Pack(failed=f"{SELECTION_FAILED}: {type(exc).__name__}: {exc}"[:500])
+    await _attach_build_facts(db, (project_root, private_root), task, pack)
+    return pack
 
 
 async def _build_pack(
@@ -387,9 +431,16 @@ async def review(db: AsyncSession, project_id: str, task: Task) -> Pack:
     """What a review run on *task* is shown: the pushed lessons of the task's latest build entry,
     in their rank, with no selection of its own. None when that build was shown none (its reason
     carried over), when its selection failed (`builder_selection_failed`), or when the task has no
-    build entry. Never raises."""
+    build entry. With them, the facts that build was shown, as the vault holds them now (FR-6 of
+    `builders-and-reviewers-get-the-facts-their-requirements-cite`). Never raises."""
+    pack = await _review_lessons(db, project_id, task)
+    await _attach_review_facts(db, project_id, task, pack)
+    return pack
+
+
+async def _review_lessons(db: AsyncSession, project_id: str, task: Task) -> Pack:
     try:
-        rows = await _latest_build_rows(db, project_id, task.id)
+        rows = [r for r in await _latest_build_rows(db, project_id, task.id) if r.item_kind is None]
         if not rows:
             return Pack(none_reason=NO_BUILD_ENTRY)
         if any(row.outcome == FAILED for row in rows):
@@ -447,7 +498,9 @@ async def for_build(db: AsyncSession, project_id: str, task: Task) -> Pack:
         root, private = await _roots(db, project_id)
     except Exception as exc:  # noqa: BLE001 -- the briefing goes out without the section
         logger.warning("context pack could not resolve the vault for %s", task.id, exc_info=True)
-        return Pack(failed=f"{SELECTION_FAILED}: {type(exc).__name__}: {exc}"[:500])
+        pack = Pack(failed=f"{SELECTION_FAILED}: {type(exc).__name__}: {exc}"[:500])
+        await _attach_build_facts(db, exc, task, pack)
+        return pack
     return await build_pack(db, project_id, root, private, task)
 
 
@@ -469,7 +522,8 @@ def lines_for(pack: Optional[Pack], *, is_review: bool) -> List[str]:
     if pack is None:
         return []
     lines = review_lines(pack.lessons) if is_review else briefing_lines(pack)
-    return [*lines, ""] if lines else []
+    facts = fact_lines(pack.facts, is_review=is_review)
+    return [*([*lines, ""] if lines else []), *([*facts, ""] if facts else [])]
 
 
 def role_of(is_review: bool) -> str:
@@ -482,6 +536,214 @@ async def outside_flow_review(db: AsyncSession, task: Optional[Task]) -> Optiona
     if task is None or task.loop_id:
         return None
     return await review(db, task.project_id, task)
+
+
+# --- the cited facts (`builders-and-reviewers-get-the-facts-their-requirements-cite`) ------------
+
+
+def _facts_failure(exc: BaseException) -> str:
+    return f"{FACTS_FAILED}: {type(exc).__name__}: {exc}"[:500]
+
+
+async def _cited(db: AsyncSession, task: Task) -> List[Tuple[str, List[str]]]:
+    """Every fact cited by an active requirement *task* serves, linked by its spec's decomposition
+    or by hand, each once with the identifiers of the requirements citing it, in requirement order
+    (FR-3). Each requirement's `facts` are read from its document's payload as it stands, never
+    from `spec_requirements.facts` (AW-311). Raises what reading raises."""
+    served = (
+        await db.execute(
+            select(SpecRequirement.document_id, SpecRequirement.key, SpecRequirement.identifier)
+            .join(TaskRequirementLink, TaskRequirementLink.requirement_id == SpecRequirement.id)
+            .where(
+                TaskRequirementLink.project_id == task.project_id,
+                TaskRequirementLink.task_id == task.id,
+                SpecRequirement.state == "active",
+            )
+        )
+    ).all()
+    if not served:
+        return []
+    by_document: Dict[str, Dict[str, str]] = {}
+    for document_id, key, identifier in served:
+        by_document.setdefault(document_id, {})[key] = identifier
+    workspace = await project_workspace.resolve_project_workspace(db, task.project_id)
+    # The task's own document first, then the others by id: the same links give the same order.
+    order = sorted(by_document, key=lambda d: (d != task.spec_document_id, d))
+    cited: Dict[str, List[str]] = {}
+    for document_id in order:
+        document = await db.get(SpecDocument, document_id)
+        if document is None:
+            raise LookupError(f"document {document_id} is not in the Hub")
+        payload = await asyncio.to_thread(spec_documents.read_payload, workspace, document.path)
+        if payload is None:
+            raise LookupError(f"{document.path} has no readable payload")
+        keys = by_document[document_id]
+        for requirement in payload.get("requirements") or []:
+            if not isinstance(requirement, dict) or requirement.get("key") not in keys:
+                continue
+            identifier = keys[requirement["key"]]
+            for fact_id in requirement.get("facts") or []:
+                if isinstance(fact_id, str) and fact_id:
+                    named = cited.setdefault(fact_id, [])
+                    if identifier not in named:
+                        named.append(identifier)
+    return list(cited.items())
+
+
+def _fact_items(
+    project_root: Path, private_root: Path, cited: Sequence[Tuple[str, List[str]]]
+) -> List[FactItem]:
+    """*cited* as items, each with its current claim, citations and the vault's warnings (FR-2,
+    FR-4). Raises what reading the vault raises."""
+    warnings = vault.fact_warnings(project_root, private_root, [f for f, _ in cited])
+    items: List[FactItem] = []
+    for fact_id, identifiers in cited:
+        found = warnings.get(fact_id) or []
+        missing = any(w["kind"] == "missing" for w in found)
+        entry = None if missing else vault.read_entry(project_root, private_root, fact_id)
+        items.append(
+            FactItem(
+                fact_id=fact_id,
+                requirement_ids=list(identifiers),
+                claim=(entry or {}).get("claim"),
+                citations=list((entry or {}).get("citations") or []),
+                warnings=[{"kind": w["kind"], "message": w["message"]} for w in found],
+            )
+        )
+    return items
+
+
+async def _attach_build_facts(db: AsyncSession, roots: Any, task: Task, pack: Pack) -> None:
+    """Set *pack*'s facts to those *task*'s requirements cite, fitted to the section's budget, or
+    `facts_failed` when reading them fails (FR-10). *roots* is the project's `(root, private)`,
+    or the exception resolving them raised. Never raises."""
+    try:
+        cited = await _cited(db, task)
+        if not cited:
+            return
+        if isinstance(roots, BaseException):
+            raise roots
+        pack.facts = await asyncio.to_thread(_fact_items, roots[0], roots[1], cited)
+        _fit(pack.facts, is_review=False)
+    except Exception as exc:  # noqa: BLE001 -- the briefing goes out without the section
+        logger.warning("cited facts could not be read for %s", task.id, exc_info=True)
+        pack.facts, pack.facts_failed = [], _facts_failure(exc)
+
+
+async def _attach_review_facts(db: AsyncSession, project_id: str, task: Task, pack: Pack) -> None:
+    """Set *pack*'s facts to those the task's latest build briefing was shown, each with its
+    current claim and warning (FR-6); none when it was shown none. Never raises."""
+    try:
+        shown = [
+            (row.fact_id, list(row.requirement_ids or []))
+            for row in await _latest_build_rows(db, project_id, task.id)
+            if row.item_kind == FACT and row.outcome == PUSHED and row.fact_id
+        ]
+        if not shown:
+            return
+        root, private = await _roots(db, project_id)
+        pack.facts = await asyncio.to_thread(_fact_items, root, private, shown)
+        _fit(pack.facts, is_review=True)
+    except Exception as exc:  # noqa: BLE001 -- the review goes out without the section
+        logger.warning("cited facts could not be read for a review of %s", task.id, exc_info=True)
+        pack.facts, pack.facts_failed = [], _facts_failure(exc)
+
+
+def _span(citation: Dict[str, Any]) -> str:
+    start, end = citation.get("line_start"), citation.get("line_end")
+    return f"line {start}" if start == end else f"lines {start}-{end}"
+
+
+def _pointer(item: FactItem) -> str:
+    """Where the fact is said: each citation's source id and line range (FR-2)."""
+    cited = [
+        f"{c['source']} {_span(c)}"
+        for c in item.citations
+        if isinstance(c, dict) and isinstance(c.get("source"), str)
+    ]
+    return f" (from {'; '.join(cited)})" if cited else ""
+
+
+def _who(item: FactItem) -> str:
+    return ", ".join(item.requirement_ids) or "a served requirement"
+
+
+def _full_fact(item: FactItem) -> str:
+    """A fact in full: its requirements, id, claim and pointer, then each warning (FR-2, FR-4). A
+    missing fact's warning stands in place of its claim."""
+    head = f"- {_who(item)}: **{item.fact_id}**"
+    warnings = [f"Warning ({w['kind']}): {' '.join(w['message'].split())}" for w in item.warnings]
+    if item.claim is None and item.warning_kind == "missing":
+        return f"{head} — {warnings[0]}" + "".join(f"\n  {w}" for w in warnings[1:])
+    claim = " ".join(item.claim.split()) if item.claim else "(its claim is not on this machine)"
+    return f"{head} — {claim}{_pointer(item)}" + "".join(f"\n  {w}" for w in warnings)
+
+
+def _fact_by_id(item: FactItem) -> str:
+    """A fact by its id and requirement only (FR-9), its warning's kind kept."""
+    kind = f" ({item.warning_kind})" if item.warning_kind else ""
+    return f"- {_who(item)}: **{item.fact_id}**{kind} — vault_read it for the claim and source."
+
+
+def _fact_frame(is_review: bool) -> Tuple[List[str], List[str]]:
+    """The section's heading and introduction, and its closing line. Never words a warning as a
+    reason to stop the work (FR-5)."""
+    if is_review:
+        return [
+            FACTS_REVIEW_HEADING,
+            "",
+            "The builder's briefing for this round carried these vault facts, cited by the "
+            "requirements this task serves; each is shown as the vault holds it now. Check the "
+            "work against each requirement as approved, and that it respects these facts. Where "
+            "the work conflicts with a fact, or with a fact's warning, mention the conflict in "
+            "your verdict notes.",
+            "",
+        ], ["", "Where you checked the work against a fact, name its id in your verdict notes."]
+    return [
+        FACTS_HEADING,
+        "",
+        "The approved requirements this task serves cite these vault facts. Build to each "
+        "requirement as approved. Where a fact carries a warning and the work conflicts with it, "
+        "mention the conflict in your task notes. vault_read a fact's id for its card and source.",
+        "",
+    ], ["", "Where a fact shaped your work, name its id in your task notes or evidence."]
+
+
+def _fitted(items: Sequence[FactItem], is_review: bool) -> Tuple[List[str], List[bool]]:
+    """The section and which facts it shows in full: claims in full, in requirement order, until
+    the budget runs out, then every further fact by id and requirement only (FR-9). No id is ever
+    dropped, so ids alone beyond the budget run over it."""
+    head, tail = _fact_frame(is_review)
+    by_id = [_fact_by_id(i) for i in items]
+    used = len("\n".join(head + tail))
+    body: List[str] = []
+    full: List[bool] = []
+    fits = True
+    for index, item in enumerate(items):
+        rest = sum(len(line) + 1 for line in by_id[index + 1 :])
+        whole = _full_fact(item)
+        if fits and used + len(whole) + 1 + rest <= FACTS_LIMIT:
+            line = whole
+        else:
+            fits, line = False, by_id[index]
+        body.append(line)
+        full.append(fits)
+        used += len(line) + 1
+    return head + body + tail, full
+
+
+def _fit(items: Sequence[FactItem], *, is_review: bool) -> None:
+    """Mark each of *items* shown in full or by id, as its section renders them."""
+    for item, full in zip(items, _fitted(items, is_review)[1], strict=True):
+        item.shown_in_full = full
+
+
+def fact_lines(items: Sequence[FactItem], *, is_review: bool) -> List[str]:
+    """The cited-facts section of a build (or review) briefing, or nothing when there is no fact
+    to list (FR-1, FR-6, FR-11)."""
+    if not items:
+        return []
+    return "\n".join(_fitted(items, is_review)[0]).split("\n")
 
 
 # --- rendering ------------------------------------------------------------------------------------
@@ -644,6 +906,18 @@ async def record(
         )
     if not pack.failed and not pack.lessons:
         row(outcome=NONE, reason=pack.none_reason or NOTHING_MATCHED)
+    # The cited facts (FR-7, FR-10): a pushed row per fact listed, or the one failed row.
+    if pack.facts_failed:
+        row(item_kind=FACT, outcome=FAILED, reason=pack.facts_failed)
+    for item in pack.facts:
+        row(
+            item_kind=FACT,
+            fact_id=item.fact_id,
+            outcome=PUSHED,
+            requirement_ids=list(item.requirement_ids),
+            shown_in_full=item.shown_in_full,
+            warning_kind=item.warning_kind,
+        )
     try:
         async with db.begin_nested():
             db.add_all(rows)
@@ -662,6 +936,9 @@ TASK_NOTES, EVIDENCE, CHECKPOINT_NOTES, VERDICT = (
     "verdict",
 )
 NAMED = "named"
+#: The run a fact was pushed to calling vault_read on it, recorded with `where` `vault_read` (FR-8
+#: of `builders-and-reviewers-get-the-facts-their-requirements-cite`).
+READ, VAULT_READ = "read", "vault_read"
 
 
 def _named_in(lesson_id: str, text: str) -> bool:
@@ -670,8 +947,9 @@ def _named_in(lesson_id: str, text: str) -> bool:
 
 
 async def _pushed_to_run(db: AsyncSession, project_id: str, run_id: str) -> List[ContextPush]:
-    """The pushed rows of every briefing delivered to *run_id*: those of the queue entries it
-    received (D2), and those recorded against the run itself where no entry exists (D8)."""
+    """The pushed lesson and fact rows of every briefing delivered to *run_id*: those of the queue
+    entries it received (D2), and those recorded against the run itself where no entry exists
+    (D8)."""
     delivered = select(InboundQueueEntry.id).where(
         InboundQueueEntry.project_id == project_id,
         InboundQueueEntry.delivered_in_run_id == run_id,
@@ -681,7 +959,7 @@ async def _pushed_to_run(db: AsyncSession, project_id: str, run_id: str) -> List
         .where(
             ContextPush.project_id == project_id,
             ContextPush.outcome == PUSHED,
-            ContextPush.lesson_id.is_not(None),
+            ContextPush.lesson_id.is_not(None) | ContextPush.fact_id.is_not(None),
             (ContextPush.entry_id.in_(delivered))
             | (ContextPush.entry_id.is_(None) & (ContextPush.run_id == run_id)),
         )
@@ -693,19 +971,44 @@ async def _pushed_to_run(db: AsyncSession, project_id: str, run_id: str) -> List
 async def note_named(
     db: AsyncSession, project_id: str, run_id: Optional[str], where: str, text: Optional[str]
 ) -> None:
-    """Stage a `named` row in *db*'s transaction for each lesson pushed to *run_id* whose id
-    appears in *text*, which the run wrote at *where* (D3): one row per push per run per place,
-    so naming it again there adds nothing. An id the run was not pushed adds no row. Never
+    """Stage a `named` row in *db*'s transaction for each lesson or cited fact pushed to *run_id*
+    whose id appears in *text*, which the run wrote at *where* (D3): one row per push per run per
+    place, so naming it again there adds nothing. An id the run was not pushed adds no row. Never
     raises: written under a savepoint, so the write it rides on goes through whatever happens."""
     if not run_id or not text:
         return
+    await _note_use(
+        db,
+        project_id,
+        run_id,
+        NAMED,
+        where,
+        lambda push: _named_in(push.lesson_id or push.fact_id or "", text),
+    )
+
+
+async def note_read(
+    db: AsyncSession, project_id: str, run_id: Optional[str], entry_id: str
+) -> None:
+    """Stage a `read` row in *db*'s transaction for each push of the fact *entry_id* to *run_id*:
+    the run it was pushed to called vault_read on it (FR-8). Once per push per run; a read by a
+    run it was not pushed to adds nothing. Never raises."""
+    if not run_id or not entry_id:
+        return
+    await _note_use(db, project_id, run_id, READ, VAULT_READ, lambda p: p.fact_id == entry_id)
+
+
+async def _note_use(
+    db: AsyncSession,
+    project_id: str,
+    run_id: str,
+    kind: str,
+    where: str,
+    matches: Callable[[ContextPush], bool],
+) -> None:
     try:
         async with db.begin_nested():
-            pushes = [
-                p
-                for p in await _pushed_to_run(db, project_id, run_id)
-                if _named_in(p.lesson_id or "", text)
-            ]
+            pushes = [p for p in await _pushed_to_run(db, project_id, run_id) if matches(p)]
             if not pushes:
                 return
             seen = set(
@@ -714,6 +1017,7 @@ async def note_named(
                         select(ContextPushUse.push_id).where(
                             ContextPushUse.project_id == project_id,
                             ContextPushUse.run_id == run_id,
+                            ContextPushUse.kind == kind,
                             ContextPushUse.where == where,
                             ContextPushUse.push_id.in_([p.id for p in pushes]),
                         )
@@ -728,7 +1032,7 @@ async def note_named(
                     project_id=project_id,
                     push_id=push.id,
                     run_id=run_id,
-                    kind=NAMED,
+                    kind=kind,
                     where=where,
                 )
                 for push in pushes
@@ -736,7 +1040,7 @@ async def note_named(
             )
             await db.flush()
     except Exception:  # noqa: BLE001 -- counting is an aid; the agent's write still goes through
-        logger.warning("context pack named log failed for run %s", run_id, exc_info=True)
+        logger.warning("context pack %s log failed for run %s", kind, run_id, exc_info=True)
 
 
 # --- credit on approval (D9) ----------------------------------------------------------------------
