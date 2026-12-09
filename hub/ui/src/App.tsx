@@ -425,6 +425,9 @@ export default function App() {
     // leaves no conversation record (spec: "An abandoned start leaves no record").
     content = (
       <NewConversationSurface
+        // Its remembered choices are the project's (`lib/newThreadChoices.ts`): another project's
+        // new thread is another screen, not this one retargeted.
+        key={destination.projectId}
         projectId={destination.projectId}
         projectName={currentProject?.name ?? destination.projectId}
         agent={destination.agent}

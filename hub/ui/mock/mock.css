@@ -158,3 +158,8 @@
 .mock-oc-bar { position: sticky; top: 0; z-index: 2; padding: 6px 0; background: var(--bg); }
 .mock-oc-section { display: flex; flex-direction: column; gap: 12px; width: 100%; }
 .mock-oc-section > h2 { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
+/* The UI polish mock (2026-12-09): a proposed list at its real column width beside a wide one. */
+.mock-ui-polish-widths { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.mock-ui-polish-widths .mock-frp-note { margin: 0 0 6px; }
+.mock-ui-polish-panel { position: relative; display: flex; flex-direction: column; }
+.mock-ui-polish-panel > * { flex: 1; min-height: 0; }

@@ -80,9 +80,13 @@ vi.mock('@/api/agents', () => ({
     error: null,
     refetch: vi.fn(),
   }),
+  useUpdateAgentGrant: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+  useAgentLaunchability: () => ({ data: undefined, error: null }),
 }))
+vi.mock('@/api/queue', async (importOriginal) => ({ ...(await importOriginal<object>()), useQueueStatuses: () => [] }))
 vi.mock('@/components/overview/AgentPostureChips', () => ({
   AgentPostureChips: ({ agent }: { agent: { name: string } }) => <span data-testid={`posture-${agent.name}`}>evidence</span>,
+  AgentDetails: () => null,
 }))
 vi.mock('@/api/knownFailing', () => ({
   useKnownFailing: () => ({ data: [], error: null, refetch: vi.fn() }),
@@ -465,8 +469,8 @@ describe('ac-rehomed: nothing the previous Overview showed is lost', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Quarantine and known failures' }))
     expect(screen.getByTestId('quarantined-q1')).toHaveTextContent('test_flaky_clock')
     fireEvent.click(screen.getByRole('button', { name: 'Profile status' }))
-    expect(screen.getByTestId('posture-Developer')).toBeInTheDocument()
-    expect(screen.getByTestId('posture-QA')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-grant-Developer-can_accept_evidence')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('agent-grant-QA-can_accept_evidence')).toHaveAttribute('aria-pressed', 'false')
   })
 })
 

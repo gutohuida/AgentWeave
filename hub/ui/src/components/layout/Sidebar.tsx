@@ -29,8 +29,8 @@ interface SidebarProps {
   activeBuild?: string | null
   onOpenProject: (projectId: string) => void
   onOpenConversation?: (projectId: string, agent: string, conversationId: string) => void
-  /** The sidebar's New thread implies no profile (`agent` is null): the surface asks for one
-   *  before the first message can be sent. */
+  /** The sidebar's New thread implies no profile (`agent` is null): the surface opens on the
+   *  profile this project's last new thread had, or asks for one when there is none. */
   onNewConversation?: (projectId: string, agent: string | null) => void
   onOpenBuild?: (projectId: string, buildId: string) => void
   onOpenEnvironment?: (projectId: string, section: EnvironmentSection) => void
