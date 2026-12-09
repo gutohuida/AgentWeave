@@ -6,7 +6,7 @@ selected with explore off. Seeds the agent roster through the API; no real turn 
 start is accepted, nothing more). Env: AW_HUB (the trial Hub, :8010 -- never :8000), AW_KEY. Prints one `check <key>: reached=.. failed_at_assertion=..` line per check.
 """
 
-import os, re, sys
+import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
 
