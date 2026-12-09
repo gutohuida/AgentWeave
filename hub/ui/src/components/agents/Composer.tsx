@@ -324,14 +324,18 @@ export function Composer({
     }
   }, [text, projectId, agent, conversationId])
 
+  // Who the draft belongs to now. The new conversation screen keeps one instance while its unsent
+  // message is retargeted (and while its remembered agent resolves), so the flush below must
+  // write under the agent on screen when it closes, not the one it opened with.
+  const draftIdentity = useRef({ projectId, agent, conversationId })
+  draftIdentity.current = { projectId, agent, conversationId }
   useEffect(() => {
     // Flush-on-unmount, so navigating away before the debounce fires still persists the
-    // draft. Deps are intentionally the mount identity only — this instance is remounted
-    // (see the key contract above) whenever project/agent/conversation actually changes.
+    // draft. Deps are intentionally the mount identity only; the identity is read at unmount.
     return () => {
-      setComposerDraft(projectId, agent, conversationId, textRef.current)
+      const identity = draftIdentity.current
+      setComposerDraft(identity.projectId, identity.agent, identity.conversationId, textRef.current)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Whatever the side panel sends into the composer (design D8). A new `requestId` adds to what is
