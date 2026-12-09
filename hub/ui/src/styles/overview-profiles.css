@@ -1,0 +1,102 @@
+/* Profile status on the Overview (mock 2026-12-09, `ui-polish-pr-checks-…`). Tokens only. The
+   rows follow the Profiles tab (`profiles.css`): one grid down the list, a 44px row, hover on
+   --row-hover (P1, P4); status is a word with a mark of its own shape (P21); the spend is tabular
+   and right-aligned (P3); amber rides on icons and edges, never on body text (P22). */
+
+/* ---- identity: the profile's colour as a short edge, then its name (P27: colour is secondary) */
+.aw-ovp-who { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.aw-ovp-edge { width: 3px; height: 16px; flex: none; border-radius: 2px; }
+.aw-ovp-name { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550; color: var(--text); }
+
+/* ---- status: the word carries it */
+.aw-ovp-status { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12.5px; font-weight: 500; color: var(--text); white-space: nowrap; }
+.aw-ovp-status-mark { width: 7px; height: 7px; flex: none; border-radius: 999px; background: var(--text-3); }
+.aw-ovp-status-icon { flex: none; }
+.aw-ovp-status[data-state="running"] .aw-ovp-status-mark { background: var(--green); animation: aw-pulse 2s steps(6) infinite; }
+.aw-ovp-status[data-state="idle"] { color: var(--text-2); font-weight: 400; }
+.aw-ovp-status[data-state="idle"] .aw-ovp-status-mark { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.aw-ovp-status[data-state="no-runner"] { color: var(--text-2); font-weight: 400; }
+.aw-ovp-status[data-state="no-runner"] .aw-ovp-status-mark { background: transparent; box-shadow: inset 0 0 0 1.5px var(--amber); border-radius: 1px; }
+.aw-ovp-status[data-state="waiting"] .aw-ovp-status-icon,
+.aw-ovp-status[data-state="stalled"] .aw-ovp-status-icon { color: var(--amber); }
+
+/* The posture buttons are scoped under their list: the Overview's `.aw-od button` reset (0,1,1) would
+   otherwise strip their font, border and padding (found on the live Overview, not on the mock). */
+/* ---- the Profiles list */
+.aw-ovp-list { list-style: none; margin: 0; padding: 0; }
+.aw-ovp-item { position: relative; border-bottom: 1px solid var(--border-region); }
+.aw-ovp-extra { padding: 0 10px 10px; position: relative; }
+.aw-ovp-item:last-child { border-bottom: 0; }
+.aw-ovp-row {
+  display: grid; align-items: center; column-gap: 14px;
+  grid-template-columns: minmax(96px, 150px) 92px minmax(0, 1fr) 64px 24px;
+  min-height: 44px; padding: 6px 10px; border-radius: var(--radius-md);
+  transition: background-color var(--dur-fast) ease;
+}
+.aw-ovp-item:hover .aw-ovp-row { background: var(--row-hover); }
+.aw-ovp-item:has(.aw-ovp-cover:focus-visible) .aw-ovp-row { box-shadow: inset 0 0 0 2px var(--ring); }
+/* The whole row opens the conversation; the name and settings sit above that cover. */
+.aw-ovp-cover { position: absolute; inset: 0; z-index: 0; border-radius: var(--radius-md); }
+.aw-ovp-cover:focus-visible { outline: none; }
+.aw-ovp-row { position: relative; pointer-events: none; }
+.aw-ovp-row .aw-ovp-name, .aw-ovp-settings { pointer-events: auto; }
+.aw-ovp-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-2); }
+.aw-ovp-spend { justify-self: end; font-size: 12.5px; color: var(--text); white-space: nowrap; }
+.aw-ovp-spend[data-unknown="true"] { color: var(--text-2); font-style: italic; }
+.aw-ovp-settings { opacity: .55; }
+.aw-ovp-item:hover .aw-ovp-settings, .aw-ovp-settings:focus-visible { opacity: 1; }
+
+/* ---- the Profile status panel */
+.aw-ovp-posture-list { list-style: none; margin: 0; padding: 0; }
+.aw-ovp-posture { border-bottom: 1px solid var(--border-region); padding: 2px 0; }
+.aw-ovp-posture:last-child { border-bottom: 0; }
+.aw-ovp-posture-row {
+  display: grid; align-items: center; column-gap: 14px;
+  grid-template-columns: minmax(96px, 150px) 92px minmax(0, 1fr) auto;
+  min-height: 40px; padding: 4px 10px; border-radius: var(--radius-md);
+}
+.aw-ovp-grants { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.aw-ovp-posture-list .aw-ovp-grant {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
+  border-radius: 999px; font-size: 11.5px; font-weight: 500;
+  border: 1px solid var(--border); color: var(--text-2); background: transparent;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+.aw-ovp-posture-list .aw-ovp-grant > svg { color: var(--text-3); }
+.aw-ovp-posture-list .aw-ovp-grant[data-on="true"] { color: var(--text); border-color: color-mix(in srgb, var(--green) 50%, transparent); background: color-mix(in srgb, var(--green) 10%, transparent); }
+.aw-ovp-posture-list .aw-ovp-grant[data-on="true"] > svg { color: var(--green); }
+.aw-ovp-posture-list .aw-ovp-grant:hover:not(:disabled) { border-color: var(--border-hi); }
+.aw-ovp-posture-list .aw-ovp-grant:focus-visible, .aw-ovp-posture-list .aw-ovp-disclosure:focus-visible, .aw-ovp-posture-list .aw-ovp-flag:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.aw-ovp-posture-list .aw-ovp-grant:disabled { opacity: .6; }
+.aw-ovp-posture-list .aw-ovp-disclosure { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 4px 0 8px; border-radius: var(--radius-sm); font-size: 12px; color: var(--text-2); }
+.aw-ovp-posture-list .aw-ovp-disclosure:hover { color: var(--text); background: var(--row-hover); }
+.aw-ovp-chevron { transition: transform var(--dur-fast) ease; }
+.aw-ovp-posture-list .aw-ovp-disclosure[aria-expanded="true"] .aw-ovp-chevron { transform: rotate(180deg); }
+
+.aw-ovp-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 10px 8px 21px; }
+.aw-ovp-posture-list .aw-ovp-flag {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 8px;
+  border-radius: var(--radius-sm); font-size: 11.5px; font-weight: 500; color: var(--text);
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+}
+.aw-ovp-posture-list .aw-ovp-flag > svg:first-child { color: var(--amber); }
+.aw-ovp-posture-list .aw-ovp-flag > svg:last-child:not(:first-child) { color: var(--text-3); }
+button.aw-ovp-flag:hover { background: color-mix(in srgb, var(--amber) 22%, transparent); }
+.aw-ovp-reason { font-size: 12px; color: var(--text-2); }
+.aw-ovp-details { padding: 0 10px 10px 21px; font-size: 12px; }
+.aw-ovp-alert { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 12px; color: var(--text); }
+.aw-ovp-alert > svg { color: var(--red); }
+
+/* Narrow (a 360px side or a phone): what it is doing moves under the name; grants wrap below. */
+@container (max-width: 520px) {
+  .aw-ovp-row { grid-template-columns: minmax(0, 1fr) auto 56px 24px; row-gap: 2px; }
+  .aw-ovp-doing { grid-column: 1 / -1; grid-row: 2; padding-left: 11px; }
+  .aw-ovp-posture-row { grid-template-columns: minmax(0, 1fr) auto auto; row-gap: 6px; }
+  .aw-ovp-grants { grid-column: 1 / -1; grid-row: 2; padding-left: 11px; }
+}
+.aw-ovp-list, .aw-ovp-posture-list { container-type: inline-size; }
+
+@media (prefers-reduced-motion: reduce) {
+  .aw-ovp-status[data-state="running"] .aw-ovp-status-mark { animation: none; }
+  .aw-ovp-row, .aw-ovp-grant, .aw-ovp-chevron { transition: none; }
+}

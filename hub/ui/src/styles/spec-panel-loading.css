@@ -1,0 +1,26 @@
+/* The spec side panel while its document loads (mock 2026-12-09, FR-5). Tokens only. P16: a
+   delayed skeleton with the document's own shape (header, tabs, summary, requirement rows), the
+   brand's thread over it, one announcement. The panel is opaque (`.aw-sp`'s --bg), so nothing
+   from the page behind shows through. */
+
+.aw-spl { background: var(--bg); }
+.aw-spl-bar { display: flex; justify-content: flex-end; flex: none; padding: 8px 10px 0; }
+.aw-spl-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+
+.aw-spl-skeleton { display: flex; flex-direction: column; gap: 18px; padding: 6px 14px 24px; }
+.aw-spl-line { display: block; flex: none; border-radius: var(--radius-sm); background: var(--surface-3); }
+.aw-spl-head { display: flex; flex-direction: column; gap: 8px; }
+.aw-spl-chips { display: flex; gap: 6px; margin-top: 4px; }
+.aw-spl-tabs { padding-block: 2px; border-block: 1px solid var(--border-region); padding: 8px 0; }
+.aw-spl-section { display: flex; flex-direction: column; gap: 8px; }
+.aw-spl-req { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 10px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--border-region); }
+.aw-spl-req-text { display: flex; flex-direction: column; gap: 6px; }
+
+/* The thread sits between the header and the body, where the document's text will start. */
+.aw-spl-thread.aw-loading-thread--panel { min-height: 0; }
+.aw-spl-skeleton:first-child { padding-bottom: 0; }
+
+/* Calm shimmer-free skeleton: a slow fade, off under reduced motion (P17). */
+.aw-spl-skeleton .aw-spl-line { animation: aw-spl-breathe 1.6s ease-in-out infinite; }
+@keyframes aw-spl-breathe { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .aw-spl-skeleton .aw-spl-line { animation: none; } }

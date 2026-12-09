@@ -1,0 +1,77 @@
+/* A pull request and its CI checks as Hub rows (mock 2026-12-09, `ui-polish-pr-checks-…`). Tokens
+   only. P1 quiet chrome around dense rows, P4 the app's 32px row tier, P21 status = word + icon
+   shape + colour, P22 status text on --text / --text-2 (the colour rides on the icon only). */
+
+.aw-pr, .aw-ci { container-type: inline-size; min-width: 0; font-size: 12.5px; color: var(--text); }
+.aw-pr { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.aw-pr > .aw-ci { border-top: 1px solid var(--border-region); }
+
+.aw-pr-head, .aw-ci-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  min-height: 34px; padding: 4px 10px;
+}
+.aw-pr-icon { flex: none; color: var(--text-3); }
+.aw-pr-title { font-weight: 550; }
+.aw-pr-link {
+  display: inline-flex; align-items: center; gap: 4px; font-weight: 550; color: var(--text);
+  border-radius: var(--radius-sm); text-decoration: none;
+}
+.aw-pr-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.aw-pr-link > svg { color: var(--text-3); }
+.aw-pr-link:hover > svg { color: var(--text); }
+.aw-pr-link:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.aw-pr-state {
+  padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
+  border: 1px solid var(--border); color: var(--text-2);
+}
+.aw-pr-state[data-state="merged"] { border-color: color-mix(in srgb, var(--green) 45%, transparent); }
+.aw-pr-state[data-state="closed"] { border-style: dashed; }
+
+/* The time asked and Check now sit at the row's end, as header actions do elsewhere (P2). */
+.aw-ci-meta { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.aw-ci-sha { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; color: var(--text-2); }
+.aw-ci-count { font-size: 12px; color: var(--text-2); }
+
+/* A status: its word in the text colour, its icon (a different shape per state) in the state's colour. */
+.aw-ci-state { display: inline-flex; align-items: center; gap: 6px; flex: none; font-weight: 500; white-space: nowrap; }
+.aw-ci-state-icon { flex: none; color: var(--text-3); }
+.aw-ci-state[data-mark="passed"] .aw-ci-state-icon { color: var(--green); }
+.aw-ci-state[data-mark="failed"] .aw-ci-state-icon { color: var(--red); }
+.aw-ci-state[data-mark="pending"] .aw-ci-state-icon { color: var(--amber); }
+.aw-ci-head > .aw-ci-state { font-weight: 600; }
+
+/* One grid for every row so the columns line up: status, name, main's result, the way out. */
+.aw-ci-list { list-style: none; margin: 0; padding: 2px 4px 4px; }
+.aw-ci-row {
+  display: grid; align-items: center; column-gap: 12px;
+  grid-template-columns: 84px minmax(0, 1fr) auto 52px;
+  min-height: 32px; padding: 4px 6px; border-radius: var(--radius-sm);
+  color: var(--text); text-decoration: none;
+  transition: background-color var(--dur-fast) ease;
+}
+.aw-ci-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.aw-ci-main { font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+/* A failing check that passes on main is this pull request's doing: the one result to act on. */
+.aw-ci-main[data-main="passed"] { color: var(--text); font-weight: 550; }
+.aw-ci-out { justify-self: end; color: var(--text-3); }
+.aw-ci-nolink { justify-self: end; font-size: 11px; color: var(--text-2); font-style: italic; }
+
+a.aw-ci-row:hover { background: var(--row-hover); }
+a.aw-ci-row:hover .aw-ci-name { text-decoration: underline; text-underline-offset: 2px; }
+a.aw-ci-row:hover .aw-ci-out { color: var(--text); }
+a.aw-ci-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ring); }
+.aw-ci-row[data-link="none"] { cursor: default; }
+
+.aw-ci-error { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 6px 10px; font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+.aw-ci-error > svg { flex: none; margin-top: 1px; color: var(--red); }
+
+/* Standalone (a task's landing), the checks carry their own edge. */
+.aw-ci:not(.aw-pr > .aw-ci) { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+
+/* Narrow (the side panel's 360px): main's result moves under the name. */
+@container (max-width: 420px) {
+  .aw-ci-row { grid-template-columns: 76px minmax(0, 1fr) auto; }
+  .aw-ci-main { grid-column: 2; grid-row: 2; }
+  .aw-ci-out, .aw-ci-nolink { grid-column: 3; grid-row: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .aw-ci-row { transition: none; } }

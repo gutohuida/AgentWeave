@@ -47,6 +47,8 @@ export type MockRoute =
   /** First run and the Overview read cleanly: six small polish items, each today next to proposed
    *  (operator, 2026-11-22). */
   | { kind: 'first-run-polish' }
+  /** PR checks and Overview profile status, today beside proposed (2026-12-09). */
+  | { kind: 'ui-polish' }
   /** Every task surface shows the Hub's stage and its latest check (spec
    *  task-stages-in-the-build-view-and-dependency-map). */
   | { kind: 'task-stages' }

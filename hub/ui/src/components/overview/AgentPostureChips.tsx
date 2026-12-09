@@ -4,9 +4,9 @@ import { permissionModeValues, useModelCatalog } from '@/api/modelCatalog'
 import { useQueueStatus } from '@/api/queue'
 import { useRunners } from '@/api/runners'
 import { PERMISSION_WAIT_FALLBACK_SECONDS, QUESTION_WAIT_FALLBACK_SECONDS } from '@/lib/agentWaits'
+import { GRANTS } from './postureGrants'
 import { HOP_HELD_REASON } from './CollaborationSummary'
 
-type Grant = 'can_accept_evidence' | 'can_read_checkpoints' | 'can_recall'
 
 /** Chip colours inline, as the other chips on this page set theirs: the global button treatment
  *  (`index.css`, `button:not([data-slot])`) outranks any one class, and would erase a class's border
@@ -25,11 +25,6 @@ const CHIP_STYLE = {
   },
 } as const
 
-const GRANTS: { grant: Grant; label: string; title: string }[] = [
-  { grant: 'can_accept_evidence', label: 'evidence', title: 'May accept or reject evidence; approval merges nothing until evidence is accepted' },
-  { grant: 'can_read_checkpoints', label: 'checkpoints', title: "May read other profiles' checkpoints" },
-  { grant: 'can_recall', label: 'recall', title: 'May read the recorded output behind those checkpoints' },
-]
 
 /**
  * One agent's posture on its Overview card (`the-settings-that-gate-collaboration-are-on-the-project-page`).
@@ -120,7 +115,7 @@ export function AgentPostureChips({ agent, onNavigate }: { agent: AgentSummary; 
   )
 }
 
-function AgentDetails({ agent, onNavigate }: { agent: AgentSummary; onNavigate: (page: string) => void }) {
+export function AgentDetails({ agent, onNavigate }: { agent: AgentSummary; onNavigate: (page: string) => void }) {
   const { data: catalog, error: catalogError } = useModelCatalog()
   const { data: runners, isLoading: runnersLoading, error: runnersError } = useRunners()
   const labelFor = (mode: string) => permissionModeValues(catalog).find((option) => option.id === mode)?.label ?? mode
