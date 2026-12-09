@@ -33,6 +33,7 @@ const SpecThreadUi = React.lazy(() => import('./SpecThreadUi'))
 const PreMortem = React.lazy(() => import('./PreMortem'))
 const SettingsProposals = React.lazy(() => import('./SettingsProposals'))
 const FirstRunPolish = React.lazy(() => import('./FirstRunPolish'))
+const UiPolish = React.lazy(() => import('./UiPolish'))
 const TaskStages = React.lazy(() => import('./TaskStages'))
 const BuildView = React.lazy(() => import('./BuildView'))
 const BuildSummaries = React.lazy(() => import('./BuildSummaries'))
@@ -63,6 +64,8 @@ export function screenFor(route: MockRoute): ScreenComponent {
       return SpecProcess
     case 'first-run-polish':
       return FirstRunPolish
+    case 'ui-polish':
+      return UiPolish
     case 'task-stages':
       return TaskStages
     case 'overview-next':
@@ -128,6 +131,7 @@ export const SCREENS: Array<{ id: string; label: string; route: MockRoute }> = [
   { id: 'settings-proposals', label: 'Settings proposals · card, Overview list and badge', route: { kind: 'settings-proposals' } },
   { id: 'spec-process-panel', label: 'Spec · Pre-mortem answered, at the end of the side panel’s Document tab', route: { kind: 'spec-process', view: 'panel' } },
   { id: 'spec-process-page', label: 'Spec · Pre-mortem at the document’s end, and possible backing facts', route: { kind: 'spec-process', view: 'page' } },
+  { id: 'ui-polish', label: 'PR checks and Overview profile status, polished', route: { kind: 'ui-polish' } },
   { id: 'first-run-polish', label: 'First run and the Overview read cleanly', route: { kind: 'first-run-polish' } },
   { id: 'task-stages', label: 'Tasks · Every stage and check, on the board, build view and map', route: { kind: 'task-stages' } },
   { id: 'roadmap', label: 'Spec · A roadmap’s own page', route: { kind: 'roadmap' } },

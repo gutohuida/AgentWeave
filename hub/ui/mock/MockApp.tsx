@@ -50,6 +50,7 @@ function parseHash(): MockRoute {
   if (kind === 'settings-proposals') return { kind: 'settings-proposals' }
   if (kind === 'spec-process') return { kind: 'spec-process', view: a === 'page' ? 'page' : 'panel' }
   if (kind === 'first-run-polish') return { kind: 'first-run-polish' }
+  if (kind === 'ui-polish') return { kind: 'ui-polish' }
   if (kind === 'task-stages') return { kind: 'task-stages' }
   if (kind === 'thread') return { kind: 'thread' }
   if (kind === 'traces') return { kind: 'traces' }
@@ -97,6 +98,8 @@ function toHash(route: MockRoute): string {
       return `spec-process/${route.view}`
     case 'first-run-polish':
       return 'first-run-polish'
+    case 'ui-polish':
+      return 'ui-polish'
     case 'task-stages':
       return 'task-stages'
     case 'overview-next':
