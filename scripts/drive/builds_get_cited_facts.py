@@ -602,3 +602,5 @@ if __name__ == "__main__":
 # `database is locked` in test_landing_holds_accepted, which passes on its own.
 # CI hub-test shard 4 failed twice on `database is locked` in tests/test_a_checks_send_back_returns_accepted_evidence.py
 # (test_landing_holds_accepted, then test_fix_is_checked_after_landing); neither touches this script.
+# CI at e828499: every job passed except test (macos-latest, 3.11), which never started ("The job was not
+# acquired by Runner of type hosted"); hub-test passed this time.
