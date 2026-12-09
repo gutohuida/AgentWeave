@@ -22,7 +22,9 @@ Checks, one `check <key>: reached=.. failed_at_assertion=.. -- <detail>` line ea
                    requirement's identifier.
   review-section   The reviewer's briefing carries the same fact.
   push-rows        The push log (`context_pushes`) holds a build row and a review row for the fact.
-  reviewer-read    Printed only, never failing: whether the reviewer called vault_read on the fact.
+
+Printed only, never a check line: `info reviewer-read: ...`, whether the reviewer called vault_read
+on the fact (it depends on the model, so nothing asserts it).
 
 The Hub. :8020 by default, never :8000 (the operator's) or :8010 (the trial Hub). When the port does
 not answer, a fresh Hub is started from this checkout's hub/ on its own database under
@@ -84,7 +86,7 @@ STAGES = {"seed": 60, "build-briefing": 90, "hand-in": 60, "review-briefing": 18
 READ_WAIT = 10 * 60  # how long the reviewer's run may take before reviewer-read is called "unknown"
 EVERY = 5
 TERMINAL = ("completed", "failed", "cancelled", "canceled", "error", "timed_out", "stopped")
-CHECK_KEYS = ("build-section", "review-section", "push-rows", "reviewer-read")
+CHECK_KEYS = ("build-section", "review-section", "push-rows")
 
 HUB = ""
 KEY = ""
@@ -344,7 +346,8 @@ def judge(text, state):
     lacks = [name for name, ok in (
         ("the fact's id", fact in body), ("its claim", CLAIM in body),
         ("its source id", source in body),
-        ("its lines", "2" in body[body.find(source):] if source in body else False),
+        ("its lines", any(t in body[body.find(source):] for t in ("lines 2", "2-2", "line 2"))
+         if source in body else False),
         (f"the requirement {identifier} before the fact", 0 <= body.find(identifier) <= at_fact),
     ) if not ok]
     return (not lacks), (f"section of {len(body)} characters names the fact, its claim, source and "
@@ -529,12 +532,11 @@ def step_reviewer_read(state):
     except sqlite3.Error as exc:
         print(f"  reviewer-read: the use log cannot be read here ({exc})", flush=True)
     read = [r for r in reads if r.get("run_id") in ids]
-    checks["reviewer-read"] = {
-        "reached": True, "failed_at_assertion": False,
-        "detail": (f"the reviewer's run {read[0]['run_id']} read {fact}" if read else
-                   f"no read of {fact} is recorded for the reviewer's runs {ids} "
-                   f"(statuses {[r['status'] for r in runs]}); printed only")}
-    print(f"INFO reviewer-read: {checks['reviewer-read']['detail']}", flush=True)
+    state["reviewer_read"] = (
+        f"the reviewer's run {read[0]['run_id']} read {fact}" if read else
+        f"no read of {fact} is recorded for the reviewer's runs {ids} "
+        f"(statuses {[r['status'] for r in runs]})")
+    print(f"INFO reviewer-read: {state['reviewer_read']}", flush=True)
 
 
 STEPS = (("seed", step_seed), ("build-briefing", step_build_briefing), ("hand-in", step_hand_in),
@@ -583,6 +585,9 @@ def main():
                                "detail": "not reached: an earlier step stopped the drive"})
         print(f"check {key}: reached={'yes' if row['reached'] else 'no'} "
               f"failed_at_assertion={'yes' if row['failed_at_assertion'] else 'no'} -- {row['detail']}")
+    # Not a check: whether the reviewer reads the fact depends on the model, so it asserts nothing
+    # and its line is not a `check` line the drive baseline would read.
+    print(f"info reviewer-read: {state.get('reviewer_read', 'not reached')} (printed only, never fails)")
     sys.exit(1 if bad else 0)
 
 
