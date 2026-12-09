@@ -369,33 +369,22 @@ http://localhost:5199/mock.html#spec-process/page?at=section-pre-mortem        #
 http://localhost:5199/mock.html#spec-process/page?at=FR-1                      # possible backing facts under FR-1 and FR-2
 ```
 
-## OpenCode as a fourth runner (mock, 2026-12-03)
+## The agents' index on the Vault page (mock, 2026-12-07)
 
-Spec `spec/changes/opencode-is-a-fourth-runner`. The components are the real ones:
-
-- `src/components/agents/pool/PoolEditor.tsx`: OpenCode is a fourth provider. Each entry's second line names where its model comes from (`poolModel.entryDetail`, from the catalog model's new optional `detail`).
-- `src/components/agents/pool/OpenCodeAccess.tsx`: `OpenCodeAccess`, the project's OpenCode sign-ins on its General settings page (its free models, a provider signed in with OpenCode, one set up here by the name of the variable holding its key, chosen by searching OpenCode's whole provider list with the provider's usual variable suggested); and `OpenCodeNotices`, the install and signed-out warnings, which a profile's Running page shows under its pool.
-- `src/components/settings/OpenCodeRepoConfigRow.tsx`: the project Permissions page's switch for a repository's own OpenCode setup, Ignored or Honoured (`opencode_repo_config`, ignored by default).
-
-Decided by the operator on 2026-12-03: sign-ins are listed once, in project settings, with only the warnings on a profile's page; the switch reads Ignored / Honoured; the provider list is OpenCode's whole catalogue (`mock/opencodeProviders.ts`, 326 providers, generated from the models.dev cache OpenCode keeps). OpenCode shows its own published mark (`siOpencode` from `simple-icons`, in `Icon.tsx`'s `PROVIDER_MARKS`), not initials. Approved by the operator on 2026-12-03 as it renders.
-- `src/components/accounting/spend.ts`: OpenCode leads with tokens, hovering its split, as Codex does.
-
-Every payload is hand-written (`// mock state`) from the spec's Contract and the free models the 2026-12-03 probe listed.
+Spec `spec/changes/every-turn-carries-a-small-vault-index` (FR-20, FR-13, FR-15 to FR-19). The
+component is `src/components/vault/VaultIndexView.tsx`, with its words and the turn's rendering in
+`vaultIndexModel.ts`; `VaultLibrary` lists it in the rail as "Agents' index" only when its container
+passes `index`. The proposed `GET /vault/index` body is the `VaultIndex` type in `src/api/vault.ts`.
+Every state is hand-written in `mock/vaultIndexMock.ts` (`// mock state`): real candidate lessons from
+this repository's vault with invented scores, and the Contract's routes simulated on the mock's own
+state (pin, unpin, size, and their refusals). With only the stub fixtures, those lessons stand in for
+the recorded map so the page is not the empty vault.
 
 ```
-http://localhost:5199/mock.html#opencode-runner                    # ready | ?state=missing | old | signed-out
+http://localhost:5199/mock.html#tab/vault?view=index                    # Medium, 2 pins, 5 ranked, 3 did not fit
+http://localhost:5199/mock.html#tab/vault?view=index&state=day-one      # day-one | typical | full | lowering | kept-out | loading | error
+http://localhost:5199/mock.html#tab/vault?view=index&pin=src-0bd5349a587c   # the pin dialog open on a lesson
 ```
-## Settings proposals (spec agents-propose-settings-changes-the-operator-edits-and-applies)
-
-`#settings-proposals` shows the card (`src/components/settings-proposals/SettingsProposalCard.tsx`)
-in its five states (fresh; edited with a row removed; Apply refused with nothing saved; applied;
-changed since proposed) plus discarded, then one proposal in a conversation (under the message of
-the turn that proposed it, through `AgentTimeline`'s `turnNotes`) and in Overview's
-`SettingsProposalList`. The conversation, Overview and the top bar's Overview badge share one store
-(`mock/settingsProposalsMock.ts`), so acting in one shows in the others. Fixtures are written in
-the D4 `Proposal` shape (`src/api/settingsProposals.ts`), marked `// mock state`.
-`py -3.11 testbed/ui-judge/settings-proposals/drive.py <port>` shoots every card in dark and light
-and drives edit, remove, refused Apply, Apply, the cross-view sync and the badge.
 
 Awaiting the operator's look.
 
@@ -414,6 +403,14 @@ Profile status panel; `src/styles/overview-profiles.css`). `Icon` gained `cancel
 http://localhost:5199/mock.html#ui-polish
 py -3.11 ../../testbed/ui-judge/mock/ui-polish/shoot_panels.py <out>   # panels, hover, greyscale, contrast
 ```
+
+Scene 3 (FR-5) is the spec side panel while its document loads, at the panel's 360px minimum.
+On the left is the shipped `SpecPanelContainer`: its document read never answers, while the facts
+banner's reads are seeded, which reproduces the operator's screenshot. On the right is
+`src/components/spec/page/SpecPanelLoading.tsx` (`src/styles/spec-panel-loading.css`): the close
+control, then the thread, then a skeleton shaped like the document (`.aw-delayed`, `aria-hidden`).
+The only announcement is the thread's `role="status"`. Applying it replaces the `loading` branch in
+`SpecPanelContainer`.
 
 Proposed and not in today's data: a profile whose last turn failed is a state of its own
 (`error`, "Failed"); today it reads as idle. Awaiting the operator's look.
