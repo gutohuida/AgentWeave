@@ -1,5 +1,7 @@
 import type { Runner } from '@/api/runners'
 import { providerForRunner, resolveCatalogModel, type ModelCatalogResponse } from '@/api/modelCatalog'
+import type { AgentPoolEntry } from '@/api/agentPool'
+import { CHAT_PROVIDER_KEY, CHAT_RUNNER_KEY, chatChoice } from '@/components/agents/pool/poolModel'
 
 /** The catalog a provider runner's models come from: the Claude API ids, which the `claude`
  * catalog declares (`hub/hub/runner_provider.py::provider_model_ids`). */
@@ -55,4 +57,48 @@ export function overridesForRunner(
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { model, ...rest } = overrides
   return rest
+}
+
+/** The remembered new-thread *overrides* the agent about to receive the first message accepts
+ * (`new-thread-remembered-agent-gone`): the new conversation screen keeps one set of choices per
+ * project, not one per agent, so switching agent can carry a choice another runner does not offer,
+ * and that choice is left out of the request rather than sent to be refused. What is left out:
+ * - a pool runner (`runner_id`) the agent's pool does not hold;
+ * - on an agent with no pool, a `model` its runner's catalog does not declare (a model named with
+ *   its `provider` is a catalog choice and stays), and any model a provider runner sets itself;
+ * - a control value the CLI it will run on does not declare: a control it has no such control for,
+ *   or an enum value outside the control's values.
+ * Before the catalog answers nothing but the provider-runner rule is applied; the Hub decides. */
+export function overridesTheAgentAccepts(
+  overrides: Record<string, string>,
+  {
+    catalog,
+    runner,
+    pool,
+    runners,
+  }: {
+    catalog: ModelCatalogResponse | undefined
+    runner: Pick<Runner, 'cli' | 'provider_config'> | null | undefined
+    pool: AgentPoolEntry[] | undefined
+    runners?: Array<{ id: string; cli: string; model?: string | null }>
+  },
+): Record<string, string> {
+  const usePool = Boolean(pool && pool.length > 0)
+  const kept: Record<string, string> = { ...overrides }
+  if (usePool && kept[CHAT_RUNNER_KEY] && !pool!.some((entry) => entry.runner_id === kept[CHAT_RUNNER_KEY])) {
+    delete kept[CHAT_RUNNER_KEY]
+  }
+  const choice = usePool ? chatChoice(catalog, pool!, kept, runners) : undefined
+  const provider = catalog?.providers.find((p) => p.provider === providerForRunner(choice?.cli ?? runner?.cli))
+  if (!usePool && kept.model && !kept[CHAT_PROVIDER_KEY] && catalog && provider && !resolveCatalogModel(provider, kept.model)) {
+    delete kept.model
+  }
+  if (provider) {
+    for (const [key, value] of Object.entries(kept)) {
+      if (key === 'model' || key === CHAT_RUNNER_KEY || key === CHAT_PROVIDER_KEY) continue
+      const control = provider.controls.find((c) => c.id === key)
+      if (!control || (control.kind === 'enum' && !control.values.some((v) => v.id === value))) delete kept[key]
+    }
+  }
+  return overridesForRunner(kept, runner)
 }
