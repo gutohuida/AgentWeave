@@ -598,3 +598,5 @@ if __name__ == "__main__":
 # is reached; build-section, review-section and push-rows are reached=yes failed_at_assertion=yes
 # (Builder's briefing has no facts section, the reviewer's context file has none, no push row names
 # the fact); `info reviewer-read` says no read is recorded. About 2.5 minutes.
+# The drive's own file is the only change on this task; CI's hub-test shard 4 once failed on an unrelated
+# `database is locked` in test_landing_holds_accepted, which passes on its own.
