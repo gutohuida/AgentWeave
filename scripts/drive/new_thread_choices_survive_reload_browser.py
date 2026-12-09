@@ -37,7 +37,9 @@ subprocess.run(["git", "add", "."], cwd=root, check=True)
 subprocess.run(["git", "commit", "-q", "-m", "seed"], cwd=root, check=True)
 code, project = api("POST", "/projects/open", {"path": str(root), "name": f"choices-{int(time.time())}"})
 if code not in (200, 201):
-    print(f"check choices_made: reached=no failed_at_assertion=no -- cannot seed project: {code} {project}")
+    print(f"setup failed: cannot seed project: {code} {project}")
+    for k in ("agent_kept", "model_kept", "effort_kept", "permission_kept"):
+        print(f"check {k}: reached=no failed_at_assertion=no -- not reached: setup failed")
     sys.exit(1)
 PROJ = project["id"]
 AGENT = "chooser"
@@ -58,15 +60,19 @@ def read(page, label):
     return p.get_attribute("aria-label") if p.count() else None
 
 
-def choose_other(page, label):
-    """Open the pill, pick the first option that is not the active one; return the new aria-label."""
+def choose_other(page, label, prefer=None):
+    """Open the pill, pick an option that is not the active one (a `prefer` match first, so the
+    model is a cheap one); return the new aria-label."""
     p = pill(page, label)
     if not p.count():
         return None
     before = p.get_attribute("aria-label")
     p.click(); page.wait_for_timeout(400)
     opts = page.locator("[role='listbox'] [role='option']")
-    for i in range(opts.count()):
+    order = list(range(opts.count()))
+    if prefer:
+        order.sort(key=lambda i: prefer.lower() not in (opts.nth(i).inner_text() or "").lower())
+    for i in order:
         o = opts.nth(i)
         if o.get_attribute("aria-selected") != "true" and o.get_attribute("data-active") != "true":
             o.click(); page.wait_for_timeout(500)
@@ -90,7 +96,7 @@ with sync_playwright() as pw:
         open_new_thread()
         page.get_by_test_id(f"new-conversation-agent-{AGENT}").click(); page.wait_for_timeout(1000)
         for key, label in (("model", "Model"), ("effort", "Effort"), ("permission", "Permissions")):
-            chosen[key] = choose_other(page, label)
+            chosen[key] = choose_other(page, label, "haiku" if key == "model" else None)
         missing = [k for k, v in chosen.items() if not v]
         print(f"setup: chosen={chosen} missing={missing}")
         if missing:
@@ -98,6 +104,15 @@ with sync_playwright() as pw:
         page.get_by_test_id("composer-input").fill("acceptance drive: choices survive reload")
         page.get_by_role("button", name="Send message").click(); page.wait_for_timeout(4000)
         print("setup: send pressed")
+        # The drive tests the screen, not a turn: stop the run the start launched, and say so.
+        stopped = None
+        for _ in range(40):
+            code, body = api("POST", f"/projects/{PROJ}/agent/{AGENT}/stop")
+            if code == 200:
+                stopped = body
+                break
+            page.wait_for_timeout(500)
+        print(f"setup: run stopped={stopped is not None} {stopped if stopped else ''}")
         setup_ok = True
     except Exception as e:  # a control the drive cannot find means the real checks are not reached
         print(f"setup failed: {type(e).__name__}: {str(e)[:160]}")
