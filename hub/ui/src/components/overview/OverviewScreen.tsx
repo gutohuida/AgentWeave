@@ -1,5 +1,7 @@
 import * as React from "react";
-import { useAgents } from "@/api/agents";
+import { useAgentLaunchability, useAgents, useUpdateAgentGrant } from "@/api/agents";
+import { useQueueStatuses } from "@/api/queue";
+import { profileHref } from "@/lib/navigation";
 import { readableApiError } from "@/api/client";
 import {
   useClearStableFixTasks,
@@ -22,7 +24,6 @@ import {
 } from "@/api/quarantine";
 import { Icon } from "@/components/common/Icon";
 import { QueryErrorNotice } from "@/components/common/QueryErrorNotice";
-import { agentColorVars } from "@/lib/agentColors";
 import {
   buildDestination,
   goTo,
@@ -35,7 +36,10 @@ import {
   useOverviewTabsStore,
   type OverviewTabId,
 } from "@/store/overviewTabsStore";
-import { AgentPostureChips } from "./AgentPostureChips";
+import { AgentDetails } from "./AgentPostureChips";
+import { GRANTS } from "./postureGrants";
+import { HOP_HELD_REASON } from "./CollaborationSummary";
+import { ProfilePostureList, type PostureFlag, type ProfilePostureItem } from "./ProfileStatus";
 import { KnownFailingList } from "./KnownFailingList";
 import { OverviewClassicScreen } from "./OverviewClassicScreen";
 import { OverviewBriefing, type BriefingNote } from "./OverviewBriefing";
@@ -531,7 +535,42 @@ function ChecksPanel({ onOpenTask }: { onOpenTask: (taskId: string) => void }) {
 }
 
 function ProfilesPanel({ onNavigate }: { onNavigate: (page: string) => void }) {
+  const projectId = useConfigStore((state) => state.selectedProjectId);
   const { data: agents = [], error, refetch } = useAgents();
+  const grant = useUpdateAgentGrant();
+  const { data: launchability, error: launchError } = useAgentLaunchability();
+  const queues = useQueueStatuses(agents.map((a) => a.name));
+  const queueError = agents.length > 0 && queues.length < agents.length;
+  const items: ProfilePostureItem[] = agents.map((a) => {
+    const launch = launchability?.agents[a.name];
+    const cannotRun = !!a.runner_id && launch?.runnable === false;
+    const held = queues.find((q) => q.agent === a.name)?.waiting_reason === HOP_HELD_REASON;
+    const fix = (page: string) => () => onNavigate(page);
+    const settings = `agent-settings:${a.name}:running`;
+    const flags: PostureFlag[] = [];
+    if (!a.charter_id) flags.push({ label: "no charter", onOpen: fix(`agent-settings:${a.name}:agent`) });
+    if (!a.runner_id) flags.push({ label: "no runner", onOpen: fix(settings) });
+    if (cannotRun) flags.push({ label: "can't run", title: launch?.reason ?? undefined, onOpen: fix(settings) });
+    // A failed read is flagged: without it the row reads as a profile with nothing wrong.
+    if (!!a.runner_id && launchError)
+      flags.push({ label: "launch not checked", title: "Whether this profile's runner can launch could not be read" });
+    if (queueError)
+      flags.push({ label: "queue not read", title: "This profile's queue could not be read, so a hold would not show" });
+    if (held)
+      flags.push({ label: "held by hop budget", title: "Open the hop budget in Project settings", onOpen: fix("collaboration") });
+    return {
+      name: a.name,
+      colorIndex: a.color_index,
+      state: a.status === "running" ? "running" : a.status === "stalled" ? "stalled" : !a.runner_id ? "no-runner" : "idle",
+      grants: GRANTS.map((g) => ({ key: g.grant, label: g.label, title: g.title, on: !!a[g.grant] })),
+      flags,
+      reason: cannotRun ? launch?.reason : null,
+      details: <AgentDetails agent={a} onNavigate={onNavigate} />,
+      profile: projectId
+        ? { href: profileHref(projectId, a.name), onOpen: () => onNavigate(`agent-settings:${a.name}:agent`) }
+        : undefined,
+    };
+  });
   return (
     <div
       id="overview-more-profiles"
@@ -540,21 +579,14 @@ function ProfilesPanel({ onNavigate }: { onNavigate: (page: string) => void }) {
     >
       <h2>Profile status</h2>
       <QueryErrorNotice failures={[["the profiles", error, refetch]]} />
-      <ul className="aw-ov-profile-list">
-        {agents.map((a) => (
-          <li key={a.name} className="aw-ov-profile">
-            <span className="aw-ov-profile-name">
-              <span
-                className="aw-od-agent-dot"
-                style={{ background: agentColorVars(a.color_index).accent }}
-                aria-hidden
-              />
-              {a.name}
-            </span>
-            <AgentPostureChips agent={a} onNavigate={onNavigate} />
-          </li>
-        ))}
-      </ul>
+      <ProfilePostureList
+        items={items}
+        onToggleGrant={(agent, key, enabled) =>
+          grant.mutate({ agent, grant: key as (typeof GRANTS)[number]["grant"], enabled })
+        }
+        pending={grant.isPending && grant.variables ? `${grant.variables.agent}:${grant.variables.grant}` : null}
+        error={grant.error ? "Could not change the grant." : null}
+      />
     </div>
   );
 }

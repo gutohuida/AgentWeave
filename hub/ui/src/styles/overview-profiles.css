@@ -19,11 +19,11 @@
 .aw-ovp-status[data-state="no-runner"] .aw-ovp-status-mark { background: transparent; box-shadow: inset 0 0 0 1.5px var(--amber); border-radius: 1px; }
 .aw-ovp-status[data-state="waiting"] .aw-ovp-status-icon,
 .aw-ovp-status[data-state="stalled"] .aw-ovp-status-icon { color: var(--amber); }
-.aw-ovp-status[data-state="error"] .aw-ovp-status-icon { color: var(--red); }
 
 /* ---- the Profiles list */
 .aw-ovp-list { list-style: none; margin: 0; padding: 0; }
 .aw-ovp-item { position: relative; border-bottom: 1px solid var(--border-region); }
+.aw-ovp-extra { padding: 0 10px 10px; position: relative; }
 .aw-ovp-item:last-child { border-bottom: 0; }
 .aw-ovp-row {
   display: grid; align-items: center; column-gap: 14px;

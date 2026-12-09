@@ -144,8 +144,7 @@ function todayStrip(): AgentStripItem[] {
   return PROFILES.map((p) => ({
     name: p.agent.name,
     colorIndex: p.agent.color_index,
-    // Today has no failed state: a profile whose last turn failed reads as idle.
-    state: p.state === 'error' ? 'idle' : p.state,
+    state: p.state,
     doing: p.doing,
     usd: p.usd,
     profile: profileLink(p.agent.name),
@@ -170,7 +169,7 @@ function ProfilesListPanel() {
     <Panel
       id="ui-polish-profiles-list"
       title="2a. The Overview’s Profiles list"
-      lede="One grid down the list, as on the Profiles tab: name, then the status as a word with a mark of its own shape (a working dot, a hand for needs you, a pause, an alert, a ring for idle, an empty square for no runner), what it is doing cut to one line with the whole line on hover, and the spend right-aligned. A failed last turn is a state of its own (proposed: today it reads as idle). An unpriced spend says so."
+      lede="One grid down the list, as on the Profiles tab: name, then the status as a word with a mark of its own shape (a working dot, a hand for needs you, a pause, an alert, a ring for idle, an empty square for no runner), what it is doing cut to one line with the whole line on hover, and the spend right-aligned. An unpriced spend says so."
     >
       <Pair
         stack
