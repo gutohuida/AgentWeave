@@ -593,3 +593,8 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# Observed on 267b2fa (before the build), 2026-12-09, :8020: 15 passed, 3 failed, exit 1. Every stage
+# is reached; build-section, review-section and push-rows are reached=yes failed_at_assertion=yes
+# (Builder's briefing has no facts section, the reviewer's context file has none, no push row names
+# the fact); `info reviewer-read` says no read is recorded. About 2.5 minutes.
