@@ -776,11 +776,19 @@ async def read_vault_entry(
     (`the-vault-names-who-read-an-entry`) and logged with its run, for the use funnel
     (`agents-can-search-and-navigate-the-vault` FR-10); a later page, and a 404, do not.
     """
-    from ... import vault_access
+    from ... import context_pack, vault_access
     from . import vault as vault_routes
 
     entry = await vault_routes.read_one(session, actor.project_id, entry_id, offset)
     if offset == 0:
+        # A cited fact this run was pushed counts as read by it (`builders-and-reviewers-get-the-
+        # facts-their-requirements-cite`, FR-8): its own transaction, never failing the read.
+        try:
+            async with async_session_factory() as own:
+                await context_pack.note_read(own, actor.project_id, actor.run_id, entry_id)
+                await own.commit()
+        except Exception:
+            logger.warning("could not log a pushed fact read of %s", entry_id, exc_info=True)
         try:
             async with async_session_factory() as own:
                 count = await vault_access.record_fetch(

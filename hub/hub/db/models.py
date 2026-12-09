@@ -1318,7 +1318,9 @@ class TaskCollision(Base):
 
 
 class ContextPush(Base):
-    """A lesson pushed to or skipped for a briefing, or why it had none.
+    """A lesson or cited fact pushed to a briefing, a lesson skipped for one, or why it had none.
+
+    A cited fact's row has `item_kind` `fact` (migration 0213); a lesson's leaves it null.
 
     Append-only, never updated (`each-task-s-briefing-carries-the-few-items-that-matter`, D2, D7,
     migration 0209). Keyed by the queue entry the briefing was composed into (`entry_id`), because the entry exists
@@ -1360,13 +1362,25 @@ class ContextPush(Base):
     # `no_trigger_signals`, `nothing_matched`, `all_ineligible`, `builder_selection_failed`, or
     # `selection_failed: <error>`.
     reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # `fact` on a row of the cited-facts section (`builders-and-reviewers-get-the-facts-their-
+    # requirements-cite`, FR-7, migration 0213); NULL on a lesson's row, as every older row is.
+    item_kind: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    # The cited fact's vault id; null on a lesson's row and on a fact `failed` row.
+    fact_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # JSON list of the identifiers (`FR-n`) of the served requirements citing the fact.
+    requirement_ids: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    # Whether the fact's claim was shown in full (False: listed by id and requirement only).
+    shown_in_full: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    # The kind of the vault's first warning on the fact (`disputed`, `superseded`, `reported`,
+    # `missing`), or null for a fact that stands.
+    warning_kind: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
 
     __table_args__ = (Index("ix_context_pushes_project_created", "project_id", "created_at"),)
 
 
 class ContextPushUse(Base):
-    """A run naming a lesson it was pushed.
+    """A run naming a lesson or fact it was pushed, or reading a fact it was pushed.
 
     Append-only: one row per push per run per place it wrote the id
     (`each-task-s-briefing-carries-the-few-items-that-matter`, D3, migration 0209).
@@ -1381,9 +1395,10 @@ class ContextPushUse(Base):
     # `context_pushes.id`.
     push_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     run_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    # `named`.
+    # `named`, or `read` when the run a fact was pushed to called vault_read on it (FR-8 of
+    # `builders-and-reviewers-get-the-facts-their-requirements-cite`).
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
-    # `task_notes`, `evidence`, `checkpoint_notes` or `verdict`.
+    # `task_notes`, `evidence`, `checkpoint_notes` or `verdict`; `vault_read` on a `read` row.
     where: Mapped[str] = mapped_column(String(32), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
 
