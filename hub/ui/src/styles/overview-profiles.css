@@ -20,6 +20,8 @@
 .aw-ovp-status[data-state="waiting"] .aw-ovp-status-icon,
 .aw-ovp-status[data-state="stalled"] .aw-ovp-status-icon { color: var(--amber); }
 
+/* The posture buttons are scoped under their list: the Overview's `.aw-od button` reset (0,1,1) would
+   otherwise strip their font, border and padding (found on the live Overview, not on the mock). */
 /* ---- the Profiles list */
 .aw-ovp-list { list-style: none; margin: 0; padding: 0; }
 .aw-ovp-item { position: relative; border-bottom: 1px solid var(--border-region); }
@@ -54,31 +56,31 @@
   min-height: 40px; padding: 4px 10px; border-radius: var(--radius-md);
 }
 .aw-ovp-grants { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.aw-ovp-grant {
+.aw-ovp-posture-list .aw-ovp-grant {
   display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
   border-radius: 999px; font-size: 11.5px; font-weight: 500;
   border: 1px solid var(--border); color: var(--text-2); background: transparent;
   transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
-.aw-ovp-grant > svg { color: var(--text-3); }
-.aw-ovp-grant[data-on="true"] { color: var(--text); border-color: color-mix(in srgb, var(--green) 50%, transparent); background: color-mix(in srgb, var(--green) 10%, transparent); }
-.aw-ovp-grant[data-on="true"] > svg { color: var(--green); }
-.aw-ovp-grant:hover:not(:disabled) { border-color: var(--border-hi); }
-.aw-ovp-grant:focus-visible, .aw-ovp-disclosure:focus-visible, .aw-ovp-flag:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
-.aw-ovp-grant:disabled { opacity: .6; }
-.aw-ovp-disclosure { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 4px 0 8px; border-radius: var(--radius-sm); font-size: 12px; color: var(--text-2); }
-.aw-ovp-disclosure:hover { color: var(--text); background: var(--row-hover); }
+.aw-ovp-posture-list .aw-ovp-grant > svg { color: var(--text-3); }
+.aw-ovp-posture-list .aw-ovp-grant[data-on="true"] { color: var(--text); border-color: color-mix(in srgb, var(--green) 50%, transparent); background: color-mix(in srgb, var(--green) 10%, transparent); }
+.aw-ovp-posture-list .aw-ovp-grant[data-on="true"] > svg { color: var(--green); }
+.aw-ovp-posture-list .aw-ovp-grant:hover:not(:disabled) { border-color: var(--border-hi); }
+.aw-ovp-posture-list .aw-ovp-grant:focus-visible, .aw-ovp-posture-list .aw-ovp-disclosure:focus-visible, .aw-ovp-posture-list .aw-ovp-flag:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.aw-ovp-posture-list .aw-ovp-grant:disabled { opacity: .6; }
+.aw-ovp-posture-list .aw-ovp-disclosure { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 4px 0 8px; border-radius: var(--radius-sm); font-size: 12px; color: var(--text-2); }
+.aw-ovp-posture-list .aw-ovp-disclosure:hover { color: var(--text); background: var(--row-hover); }
 .aw-ovp-chevron { transition: transform var(--dur-fast) ease; }
-.aw-ovp-disclosure[aria-expanded="true"] .aw-ovp-chevron { transform: rotate(180deg); }
+.aw-ovp-posture-list .aw-ovp-disclosure[aria-expanded="true"] .aw-ovp-chevron { transform: rotate(180deg); }
 
 .aw-ovp-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 10px 8px 21px; }
-.aw-ovp-flag {
+.aw-ovp-posture-list .aw-ovp-flag {
   display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 8px;
   border-radius: var(--radius-sm); font-size: 11.5px; font-weight: 500; color: var(--text);
   background: color-mix(in srgb, var(--amber) 14%, transparent);
 }
-.aw-ovp-flag > svg:first-child { color: var(--amber); }
-.aw-ovp-flag > svg:last-child:not(:first-child) { color: var(--text-3); }
+.aw-ovp-posture-list .aw-ovp-flag > svg:first-child { color: var(--amber); }
+.aw-ovp-posture-list .aw-ovp-flag > svg:last-child:not(:first-child) { color: var(--text-3); }
 button.aw-ovp-flag:hover { background: color-mix(in srgb, var(--amber) 22%, transparent); }
 .aw-ovp-reason { font-size: 12px; color: var(--text-2); }
 .aw-ovp-details { padding: 0 10px 10px 21px; font-size: 12px; }

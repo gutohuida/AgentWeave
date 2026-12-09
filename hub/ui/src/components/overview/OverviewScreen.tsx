@@ -561,7 +561,7 @@ function ProfilesPanel({ onNavigate }: { onNavigate: (page: string) => void }) {
     return {
       name: a.name,
       colorIndex: a.color_index,
-      state: a.status === "running" ? "running" : a.status === "stalled" ? "stalled" : !a.runner_id ? "no-runner" : "idle",
+      state: a.status === "running" ? "running" : a.status === "stalled" ? "stalled" : !a.runner_id && (!a.runner || a.runner === "native") ? "no-runner" : "idle",
       grants: GRANTS.map((g) => ({ key: g.grant, label: g.label, title: g.title, on: !!a[g.grant] })),
       flags,
       reason: cannotRun ? launch?.reason : null,
