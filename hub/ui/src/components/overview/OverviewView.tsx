@@ -8,7 +8,7 @@ import { SpendFigure } from '@/components/accounting/SpendFigure'
 import { presentSpend, type Spend } from '@/components/accounting/spend'
 import '@/styles/overview.css'
 import { OpenInBuild } from './OpenInBuild'
-import { ProfileLink } from '@/components/agents/ProfileLink'
+import { ProfileStatusList } from './ProfileStatus'
 import { LoadingThread } from '@/components/common/LoadingThread'
 
 /** The Overview: what needs the operator, what is running, what just finished.
@@ -410,64 +410,7 @@ export function OverviewView({
               )}
             </div>
           ) : null}
-          <ul className="aw-ov-list">
-            {agents.map((a) => {
-              const color = agentColorVars(a.colorIndex)
-              return (
-                <li key={a.name} data-testid={`agent-card-${a.name}`} className="aw-ov-agent-item" style={{ '--agent-accent': color.accent } as React.CSSProperties}>
-                  {/* The row opens the conversation from anywhere on it; the name (a link to the
-                      profile's page) and the settings control sit above it (FR-15). */}
-                  <div data-slot="agent-row" className="aw-ov-row aw-ov-agent-row" data-state={a.state}>
-                    <button
-                      data-slot="agent-row-open"
-                      type="button"
-                      className="aw-ov-agent-cover"
-                      onClick={a.onOpen}
-                      aria-label={a.statusLabel ? `Open ${a.name}, ${a.statusLabel}` : `Open ${a.name}`}
-                    />
-                    <span className={['aw-agent-dot', a.state === 'running' ? 'aw-pulse' : ''].join(' ')} aria-hidden="true" />
-                    <span className="aw-ov-row-text">
-                      <span className="aw-ov-row-title">
-                        {a.profile ? (
-                          <ProfileLink name={a.name} href={a.profile.href} onOpen={a.profile.onOpen} className="aw-ov-agent-name aw-profile-link-quiet">
-                            {a.name}
-                          </ProfileLink>
-                        ) : (
-                          a.name
-                        )}
-                      </span>
-                      <span className="aw-ov-row-detail" data-state={a.state}>
-                        {a.doing}
-                      </span>
-                    </span>
-                    <span className="aw-ov-row-end tabular" title="Spent so far">
-                      {presentSpend(a.spend) ? <SpendFigure spend={a.spend} focusable={false} /> : a.usd != null ? formatMoney(a.usd) : '—'}
-                      {a.profile ? (
-                        <button
-                          type="button"
-                          data-slot="icon-button"
-                          className="aw-icon-button aw-ov-profile-settings"
-                          aria-label={`${a.name} settings`}
-                          title={`${a.name} settings`}
-                          onClick={a.profile.onOpen}
-                        >
-                          <Icon name="settings" size={14} />
-                        </button>
-                      ) : null}
-                    </span>
-                  </div>
-                  {a.quiet ? (
-                    <div className="aw-quiet-notice" data-testid={`agent-quiet-${a.name}`} role="status">
-                      <Icon name="schedule" size={13} />
-                      <b>Quiet:</b>
-                      <span>{a.quiet.text}</span>
-                    </div>
-                  ) : null}
-                  {a.extra ? <div className="aw-ov-agent-extra">{a.extra}</div> : null}
-                </li>
-              )
-            })}
-          </ul>
+          {agents.length ? <ProfileStatusList items={agents} /> : null}
         </section>
       </div>
     </div>

@@ -102,8 +102,8 @@ export const PROFILES: PolishProfile[] = [
   },
   {
     agent: agent('Codex', 4, { status: 'idle' }),
-    state: 'error',
-    doing: 'Its last turn failed 12 minutes ago: the runner exited with code 1',
+    state: 'idle',
+    doing: 'Last active 12 minutes ago',
     usd: null,
     queueReason: null,
     cannotRun: 'codex is not on PATH for the Hub process',

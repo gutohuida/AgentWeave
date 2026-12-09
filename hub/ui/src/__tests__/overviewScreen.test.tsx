@@ -582,7 +582,7 @@ describe('a query the Hub did not answer', () => {
       }
       render(<OverviewScreen onNavigate={vi.fn()} />)
       const row = screen.getByTestId('agent-card-builder')
-      expect(row).toHaveTextContent('—')
+      expect(row).toHaveTextContent('unpriced')
       expect(row).not.toHaveTextContent('$')
     })
   })

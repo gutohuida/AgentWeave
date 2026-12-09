@@ -66,37 +66,38 @@ vi.mock('@/components/overview/AgentPostureChips', () => ({
   AgentPostureChips: ({ agent }: { agent: AgentSummary }) => <div data-testid={`posture-${agent.name}`} />,
 }))
 
-const rowFor = (name: string) => screen.getByTestId(`agent-card-${name}`).querySelector('[data-slot="agent-row"]') as HTMLElement
+const rowFor = (name: string) => screen.getByTestId(`agent-card-${name}`).querySelector('.aw-ovp-row') as HTMLElement
+const statusOf = (name: string) => rowFor(name).querySelector('.aw-ovp-status') as HTMLElement
 
-const overviewCss = readFileSync('src/styles/overview.css', 'utf8')
-
-/** The colour `.aw-ov-row-detail[data-state="<state>"]` declares in the stylesheet. */
-function stateColour(state: string): string | null {
-  const match = new RegExp(`\\.aw-ov-row-detail\\[data-state="${state}"\\]\\s*\\{[^}]*color:\\s*([^;]+);`).exec(overviewCss)
-  return match ? match[1].trim() : null
-}
+const profilesCss = readFileSync('src/styles/overview-profiles.css', 'utf8')
 
 describe('Gap 6 — the Overview agent list', () => {
-  it('colors a stalled agent the same amber as waiting, not the same gray as idle', () => {
+  it('says each state in a word, with a mark of its own, and offers no Failed state', () => {
     render(<OverviewScreen onNavigate={vi.fn()} />)
     expect(rowFor('claude-stalled').dataset.state).toBe('stalled')
     expect(rowFor('claude-idle').dataset.state).toBe('idle')
     expect(rowFor('claude-running').dataset.state).toBe('running')
-    expect(stateColour('stalled')).toBe('var(--amber)')
-    expect(stateColour('stalled')).toBe(stateColour('waiting'))
-    expect(stateColour('idle')).not.toBe('var(--amber)')
+    expect(statusOf('claude-stalled')).toHaveTextContent('Stalled')
+    expect(statusOf('claude-idle')).toHaveTextContent('Idle')
+    expect(statusOf('claude-running')).toHaveTextContent('Working')
+    // Stalled carries an icon, so it reads apart from idle in greyscale (P21).
+    expect(statusOf('claude-stalled').querySelector('svg')).not.toBeNull()
+    expect(statusOf('claude-idle').querySelector('svg')).toBeNull()
+    expect(screen.queryByText('Failed')).toBeNull()
+    expect(profilesCss).toMatch(/\[data-state="stalled"\] \.aw-ovp-status-icon[^}]*var\(--amber\)/)
   })
 
-  it('only pulses the dot for a running agent, not a stalled one', () => {
+  it('only pulses the mark for a running agent, not a stalled one', () => {
     render(<OverviewScreen onNavigate={vi.fn()} />)
-    expect(rowFor('claude-running').querySelector('.aw-agent-dot')!.classList.contains('aw-pulse')).toBe(true)
-    expect(rowFor('claude-stalled').querySelector('.aw-agent-dot')!.classList.contains('aw-pulse')).toBe(false)
+    expect(statusOf('claude-running').querySelector('.aw-ovp-status-mark')).not.toBeNull()
+    expect(statusOf('claude-stalled').querySelector('.aw-ovp-status-mark')).toBeNull()
+    expect(profilesCss).toMatch(/data-state="running"\] \.aw-ovp-status-mark[^}]*animation/)
   })
 
   it('gives each agent row a status-bearing accessible name', () => {
     render(<OverviewScreen onNavigate={vi.fn()} />)
     expect(document.querySelector('button[aria-label="Open claude-stalled, Stalled"]')).not.toBeNull()
-    expect(document.querySelector('button[aria-label="Open claude-running, Running"]')).not.toBeNull()
+    expect(document.querySelector('button[aria-label="Open claude-running, Working"]')).not.toBeNull()
   })
 
   // the-settings-that-gate-collaboration-are-on-the-project-page FR-1, FR-4.
