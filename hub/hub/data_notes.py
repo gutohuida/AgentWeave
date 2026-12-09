@@ -107,13 +107,15 @@ SEND_BACKS_BY_REASON_SECTION = "Worked query: send-backs per model by reason"
 PUSHED_LESSONS_TRAP = "Pushed lessons: pushed, read and named"
 #: Every turn's vault index (`every-turn-carries-a-small-vault-index`, FR-9).
 VAULT_INDEX_TRAP = "The vault index each run was shown"
+#: The cited facts a briefing listed (`builders-and-reviewers-get-the-facts-their-requirements-cite`).
+CITED_FACTS_TRAP = "Pushed cited facts: item_kind fact, and read"
 PUSHED_LESSONS_SECTION = "Worked query: pushed lessons, read and named"
 PUSHED_LESSONS_QUERY = """with pushes as (  -- each lesson pushed, with the run that received it
   select p.id as push_id, p.lesson_id, p.role,
          coalesce(e.delivered_in_run_id, p.run_id) as run_id
   from context_pushes p
   left join inbound_queue_entries e on e.id = p.entry_id
-  where p.outcome = 'pushed'
+  where p.outcome = 'pushed' and p.lesson_id is not null
     and p.created_at >= '2026-12-01' and p.created_at < '2027-01-01'),  -- the period
 runs_pushed as (  -- one row per lesson per run it reached
   select distinct lesson_id, role, run_id from pushes where run_id is not null)
@@ -288,6 +290,14 @@ not rows. The worked query, and the detail: "{PUSHED_LESSONS_SECTION}" in the da
 or `held_out`), and run-level rows with no `entry_id`: `none` (`reason` `vault_empty` when the
 turn carried no section) and `failed`. Count lessons with
 `entry_id is not null`; shown then read joins `vault_reads` on `run_id` and `entry_id`.""",
+    ),
+    (
+        CITED_FACTS_TRAP,
+        """A `context_pushes` row with `item_kind = 'fact'` is a cited fact, not a lesson: `fact_id`,
+`requirement_ids` (JSON), `shown_in_full`, `warning_kind` (null: the fact stands); a `failed` one
+has no `fact_id`. Lesson rows have `item_kind` null, so filter on it before counting lessons. A
+pushed fact's read is a `context_push_uses` row with `kind = 'read'` (`where = 'vault_read'`),
+recorded only for the run it was pushed to; `named` rows count it as for lessons.""",
     ),
 )
 

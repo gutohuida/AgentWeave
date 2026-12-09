@@ -330,7 +330,7 @@ def test_the_compact_reference_leaves_out_where_a_table_came_from(monkeypatch) -
     compact = {t["name"]: t["meaning"] for t in mcp_server.dashboard_query_reference()["tables"]}
     assert compact["vault_fetches"] == "How many times agents have read one vault entry."
     assert compact["context_pushes"] == (
-        "A lesson pushed to or skipped for a briefing, or why it had none."
+        "A lesson or cited fact pushed to a briefing, a lesson skipped for one, or why it had none."
     )
     assert not [m for m in compact.values() if "migration 0" in m]
     named = mcp_server.dashboard_query_reference(tables=["vault_fetches"])["tables"][0]
