@@ -12,14 +12,17 @@ on:
   pull_request:
     branches: [ master ]
 
-# A newer master push cancels the older master run: interactive sessions push code and its
-# bookkeeping back to back, and five full runs at once queued for runners. Every other ref gets a
-# group of its own sha, so nothing is cancelled there -- and that is required, not caution: a
-# shared group cancels a *pending* run even with cancel-in-progress off, and the loop's driver
-# (`run-iteration.ps1`) reads `cancelled` on an `autonomous/**` sha as red.
+# A newer push cancels the older run on master and on a pull request: interactive sessions push
+# code and its bookkeeping back to back, and a build's PR is pushed again after each send-back
+# (PR #45: six pushes in 75 minutes, every run queuing its own macOS jobs, which GitHub then failed
+# to staff and cancelled -- red on master, and a send-back on the PR). The Hub reads a PR's CI on
+# its head commit only and treats an older commit as superseded, so cancelling that run loses
+# nothing. Every other ref gets a group of its own sha, so nothing is cancelled there -- and that is
+# required, not caution: a shared group cancels a *pending* run even with cancel-in-progress off,
+# and the loop's driver (`run-iteration.ps1`) reads `cancelled` on an `autonomous/**` sha as red.
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/master' && 'tip' || github.sha }}
-  cancel-in-progress: ${{ github.ref == 'refs/heads/master' }}
+  group: ci-${{ github.ref }}-${{ (github.ref == 'refs/heads/master' || github.event_name == 'pull_request') && 'tip' || github.sha }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/master' || github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -30,6 +33,12 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         # 3.11 is the floor: `agentweave-ai` depends on `agentweave-hub`, which requires it.
         python-version: ["3.11", "3.12"]
+        # One macOS job, at the floor: GitHub's macOS runners are scarce, and a job that never gets
+        # one is cancelled after 15 minutes, which turns master red and sends a PR's build back. A
+        # failure that only one Python version shows is caught on Ubuntu and Windows.
+        exclude:
+          - os: macos-latest
+            python-version: "3.12"
 
     steps:
     - uses: actions/checkout@v4

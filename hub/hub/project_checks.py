@@ -269,24 +269,25 @@ def skipped(check: Dict[str, Any], changed: Optional[List[str]]) -> Optional[Dic
 
 
 def _git(root: Path, *args: str, timeout: int = GIT_TIMEOUT_SECONDS) -> subprocess.CompletedProcess:
-    from .worktrees import COMMIT_IDENTITY
+    from .worktrees import COMMIT_IDENTITY, worktree_admin
 
-    return traces.run(
-        [
-            "git",
-            "-c",
-            f"user.name={COMMIT_IDENTITY[0]}",
-            "-c",
-            f"user.email={COMMIT_IDENTITY[1]}",
-            *args,
-        ],
-        cwd=str(root),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-        **no_console_kwargs(),
-    )
+    with worktree_admin(root, args):
+        return traces.run(
+            [
+                "git",
+                "-c",
+                f"user.name={COMMIT_IDENTITY[0]}",
+                "-c",
+                f"user.email={COMMIT_IDENTITY[1]}",
+                *args,
+            ],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            **no_console_kwargs(),
+        )
 
 
 def main_tip(root: Path, main_branch: str) -> Optional[str]:

@@ -908,14 +908,26 @@ def create_app() -> FastAPI:
         # else the driver raises is still a server error.
         if "database is locked" not in str(exc.orig if exc.orig is not None else exc):
             raise exc
+        # Logged with the statement and the stack: SQLite also answers `locked` at once, without
+        # waiting, to a connection that tries to write while it is still reading an older
+        # snapshot, and on CI that came back in under 2s (2026-12-06, 2026-12-08). Without the
+        # statement nobody can tell which of the two happened, or where.
+        logger.warning(
+            "%s %s answered 503, database locked, on: %s",
+            request.method,
+            request.url.path,
+            " ".join(str(exc.statement or "").split())[:500],
+            exc_info=exc,
+        )
         return UTF8JSONResponse(
             status_code=503,
             headers={"Retry-After": "5"},
             content={
                 "detail": (
-                    "The database is busy: another process held it locked for longer than the "
-                    f"Hub waits ({int(SQLITE_BUSY_TIMEOUT_SECONDS)}s). This request did not "
-                    "finish; retry it shortly."
+                    "The database is busy: another connection held it locked and this request "
+                    f"could not wait it out (the Hub waits up to "
+                    f"{int(SQLITE_BUSY_TIMEOUT_SECONDS)}s). This request did not finish; retry "
+                    "it shortly."
                 )
             },
         )

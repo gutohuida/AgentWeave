@@ -40,11 +40,12 @@ import shutil
 import stat
 import subprocess
 import tarfile
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from . import traces
 from .repo_hygiene import seed_repo_excludes
@@ -132,6 +133,32 @@ class ReviewCommitUnavailableError(RuntimeError):
     """
 
 
+#: The `git worktree` subcommands that add or delete entries under `.git/worktrees/`. Git does not
+#: guard that directory against itself: a `prune` or a `remove` running beside an `add` deletes the
+#: entry the add is still writing, or the empty directory it is about to write into, and two adds at
+#: once fail the same way -- `failed to read .git/worktrees/<name>/commondir`, `could not create
+#: directory of '.git/worktrees/<name>'` (a check run on CI, 2026-12-06). The Hub runs these from
+#: agents' turns, check runs, landings and probes at once, so each holds its repository's lock.
+_WORKTREE_ADMIN = frozenset({"add", "move", "prune", "remove", "repair"})
+_worktree_admin_locks: Dict[str, threading.Lock] = {}
+_worktree_admin_locks_guard = threading.Lock()
+
+
+@contextlib.contextmanager
+def worktree_admin(cwd: "Path | str", args: Sequence[str]) -> Iterator[None]:
+    """Hold *cwd*'s repository lock while *args* is a `git worktree` subcommand that changes
+    `.git/worktrees/`; any other git command runs without it. Every `git worktree` call the Hub
+    makes runs from the repository root, so the root's path is the key."""
+    if len(args) < 2 or args[0] != "worktree" or args[1] not in _WORKTREE_ADMIN:
+        yield
+        return
+    key = os.path.normcase(os.path.abspath(str(cwd)))
+    with _worktree_admin_locks_guard:
+        lock = _worktree_admin_locks.setdefault(key, threading.Lock())
+    with lock:
+        yield
+
+
 def _run_git(
     cwd: Path,
     *args: str,
@@ -139,18 +166,19 @@ def _run_git(
     ok_codes: Sequence[int] = (0,),
     timeout: Optional[float] = None,
 ) -> subprocess.CompletedProcess:
-    result = traces.run(
-        ["git", "-c", "core.quotepath=off", *args],
-        ok_codes=ok_codes,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        # Read at the call, not bound as the default, so the suite's raised limit reaches it.
-        timeout=_GIT_TIMEOUT_SECONDS if timeout is None else max(timeout, _GIT_TIMEOUT_SECONDS),
-        **no_console_kwargs(),
-    )
+    with worktree_admin(cwd, args):
+        result = traces.run(
+            ["git", "-c", "core.quotepath=off", *args],
+            ok_codes=ok_codes,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            # Read at the call, not bound as the default, so the suite's raised limit reaches it.
+            timeout=_GIT_TIMEOUT_SECONDS if timeout is None else max(timeout, _GIT_TIMEOUT_SECONDS),
+            **no_console_kwargs(),
+        )
     if check and result.returncode != 0:
         raise GitCommandError(list(args), result.returncode, result.stderr)
     return result
