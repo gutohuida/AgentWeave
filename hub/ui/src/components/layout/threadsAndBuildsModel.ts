@@ -14,7 +14,14 @@ export interface SidebarBuild {
   state: 'running' | 'stopped' | 'finished'
   tasks_total: number
   tasks_done: number
+  /** Approved tasks whose work has not landed yet; counted with the done ones. */
+  tasks_landing: number
   needs_operator: BuildNeed | null
+}
+
+/** Approved tasks, landed or waiting to land. */
+function approvedCount(build: SidebarBuild): number {
+  return build.tasks_done + build.tasks_landing
 }
 
 /** Where one of the list's two sources stands. A failed route is never shown as an empty list. */
@@ -32,12 +39,12 @@ export const NEED_WORD: Record<BuildNeed['kind'], string> = {
 
 /** The one-word status a build row shows on its right. */
 export function buildStatusWord(build: SidebarBuild): string {
-  return build.needs_operator ? NEED_WORD[build.needs_operator.kind] : `${build.tasks_done}/${build.tasks_total}`
+  return build.needs_operator ? NEED_WORD[build.needs_operator.kind] : `${approvedCount(build)}/${build.tasks_total}`
 }
 
 /** The build row's accessible name: stable words, no ticking time, so drives can find it. */
 export function buildAccessibleName(build: SidebarBuild): string {
-  const progress = `${build.tasks_done} of ${build.tasks_total} tasks done`
+  const progress = `${approvedCount(build)} of ${build.tasks_total} tasks done`
   const state = build.needs_operator ? `${NEED_WORD[build.needs_operator.kind].toLowerCase()}, needs you` : 'running'
   return `Build: ${build.document_title}, ${progress}, ${state}`
 }
