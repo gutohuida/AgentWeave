@@ -12,9 +12,7 @@ import {
   type ProfileStatusItem,
 } from '@/components/overview/ProfileStatus'
 import { CiChecks, PullRequestChecks } from '@/components/spec/CiChecks'
-import { SpecPanelContainer } from '@/components/spec/page/SpecPanelContainer'
 import { SpecPanelLoading } from '@/components/spec/page/SpecPanelLoading'
-import { CiState, PullRequestLine } from '@/components/spec/PullRequestLine'
 import { agentColorVars } from '@/lib/agentColors'
 import { toast } from '@/lib/toast'
 import { MOCK_NOW, PROJECT_ID } from '../fixtures'
@@ -45,30 +43,6 @@ for (const p of PROFILES) {
 }
 
 const noop = () => undefined
-
-// mock state: what the operator's screenshot shows answered before the document itself. The spec
-// list, the documents read, the document's tasks, drift and the vault check answer; the document
-// read (`['project', id, 'spec', path]`) never does, so the shipped container stays loading.
-const LOADING_SPEC = 'spec/changes/fix-the-wrong-branch-check/spec.json'
-queryClient.setQueryData(['project', PROJECT_ID, 'specs'], {
-  specs: [],
-  home: null,
-  manifest: null,
-  missing: [],
-  diagnostics: [
-    { code: 'index_stale', message: 'The index lists a document that moved.' },
-    { code: 'index_stale', message: 'The index lists a document that moved.' },
-    { code: 'title_mismatch', message: 'A title differs from the index.' },
-  ],
-})
-queryClient.setQueryData(['project', PROJECT_ID, 'specDocuments'], {
-  documents: [
-    { id: 'spdoc-fwbrk00000001', path: LOADING_SPEC, title: 'Fix the wrong-branch check', acronym: 'FWBRK', kind: 'change-spec', phase: 'exploring', content_digest: null, updated_at: MOCK_NOW.toISOString() },
-  ],
-})
-queryClient.setQueryData(['project', PROJECT_ID, 'tasks', { spec_document_id: 'spdoc-fwbrk00000001' }], [])
-queryClient.setQueryData(['project', PROJECT_ID, 'specDrift', LOADING_SPEC], { drift: [], unwatched: [] })
-queryClient.setQueryData(['project', PROJECT_ID, 'vault', 'warnings', LOADING_SPEC], { warnings: [], checked: false })
 const said = (what: string) => () => toast({ title: what })
 
 // -- furniture, as FirstRunPolish draws it ------------------------------------------------------
@@ -83,15 +57,17 @@ function Panel({ id, title, lede, children }: { id: string; title: string; lede?
   )
 }
 
-function Pair({ state, today, proposed, stack = false }: { state?: string; today: React.ReactNode; proposed: React.ReactNode; stack?: boolean }) {
+function Pair({ state, today, proposed, stack = false }: { state?: string; today?: React.ReactNode; proposed: React.ReactNode; stack?: boolean }) {
   return (
     <div>
       {state ? <p className="mock-frp-cap" style={{ color: 'var(--text-2)' }}>{state}</p> : null}
       <div className="mock-frp-pair" data-stack={stack ? 'true' : undefined}>
-        <div className="mock-frp-box">
-          <p className="mock-frp-cap">Today</p>
-          {today}
-        </div>
+        {today ? (
+          <div className="mock-frp-box">
+            <p className="mock-frp-cap">Today</p>
+            {today}
+          </div>
+        ) : null}
         <div className="mock-frp-box">
           <p className="mock-frp-cap" data-kind="proposed">Proposed</p>
           {proposed}
@@ -117,20 +93,10 @@ function ChecksPanel() {
     >
       <Pair
         state="Seven checks: two failed, two pending (one without a link), three passed"
-        today={
-          <div className="aw-spec-messages"><div className="aw-spec-message">
-            <PullRequestLine pullRequest={PULL_REQUEST} buildId="build-mock" />
-          </div></div>
-        }
         proposed={<div className="aw-spec-messages"><PullRequestChecks pullRequest={PULL_REQUEST} onCheckNow={checkNow} checking={checking} now={MOCK_NOW} /></div>}
       />
       <Pair
         state="All passed"
-        today={
-          <div className="aw-spec-messages"><div className="aw-spec-message">
-            <PullRequestLine pullRequest={{ ...PULL_REQUEST, state: 'merged', ci: CI_PASSED }} buildId="build-mock" />
-          </div></div>
-        }
         proposed={<div className="aw-spec-messages"><PullRequestChecks pullRequest={{ ...PULL_REQUEST, state: 'merged', ci: CI_PASSED }} onCheckNow={checkNow} now={MOCK_NOW} /></div>}
       />
     </Panel>
@@ -142,16 +108,10 @@ function LandingPanel() {
     <Panel
       id="ui-polish-landing"
       title="1b. The same checks on a task’s landing (task drawer, 360px)"
-      lede="CiState is shared with TaskLanding; the proposed CiChecks takes its place there with the same rows. Narrow, what main does moves under the check’s name."
+      lede="TaskLanding draws its checks with CiChecks, the same rows. Narrow, what main does moves under the check’s name."
     >
       <Pair
         state="Mixed states"
-        today={
-          <div style={{ width: 360 }} className="space-y-1 text-[11px]">
-            <p style={{ color: 'var(--amber)' }}>Waiting for the pull request’s checks.</p>
-            <CiState ci={CI_MIXED} testId="task-ci-mock" />
-          </div>
-        }
         proposed={
           <div style={{ width: 360 }} className="space-y-1">
             <p style={{ color: 'var(--text-2)', fontSize: 12, margin: '0 0 6px' }}>Waiting for the pull request’s checks.</p>
@@ -161,11 +121,6 @@ function LandingPanel() {
       />
       <Pair
         state="GitHub refused the last ask"
-        today={
-          <div style={{ width: 360 }} className="space-y-1 text-[11px]">
-            <CiState ci={CI_ASK_FAILED} testId="task-ci-mock-err" />
-          </div>
-        }
         proposed={
           <div style={{ width: 360 }}>
             <CiChecks ci={CI_ASK_FAILED} testId="task-ci-mock-err" now={MOCK_NOW} />
@@ -190,8 +145,7 @@ function todayStrip(): AgentStripItem[] {
   return PROFILES.map((p) => ({
     name: p.agent.name,
     colorIndex: p.agent.color_index,
-    // Today has no failed state: a profile whose last turn failed reads as idle.
-    state: p.state === 'error' ? 'idle' : p.state,
+    state: p.state,
     doing: p.doing,
     usd: p.usd,
     profile: profileLink(p.agent.name),
@@ -216,7 +170,7 @@ function ProfilesListPanel() {
     <Panel
       id="ui-polish-profiles-list"
       title="2a. The Overview’s Profiles list"
-      lede="One grid down the list, as on the Profiles tab: name, then the status as a word with a mark of its own shape (a working dot, a hand for needs you, a pause, an alert, a ring for idle, an empty square for no runner), what it is doing cut to one line with the whole line on hover, and the spend right-aligned. A failed last turn is a state of its own (proposed: today it reads as idle). An unpriced spend says so."
+      lede="One grid down the list, as on the Profiles tab: name, then the status as a word with a mark of its own shape (a working dot, a hand for needs you, a pause, an alert, a ring for idle, an empty square for no runner), what it is doing cut to one line with the whole line on hover, and the spend right-aligned. An unpriced spend says so."
     >
       <Pair
         stack
@@ -334,34 +288,20 @@ function ProfilePanelPanel() {
 
 // -- 3. The spec side panel while its document loads ---------------------------------------------
 
-/** The side panel at its real width: 360px (its minimum) and 440px (where it opens). */
-function PanelFrame({ width, children }: { width: number; children: React.ReactNode }) {
-  return (
-    <div className="mock-frp-frame mock-ui-polish-panel" style={{ width, height: 560 }}>
-      {children}
-    </div>
-  )
-}
-
+/** The side panel at its real minimum width, 360px. Applied: `SpecPanelContainer` returns this while loading. */
 function SpecLoadingPanel() {
   return (
     <Panel
       id="ui-polish-spec-loading"
       title="3. The spec side panel while its document loads"
-      lede="Today the panel draws the loading thread and, under it, the document's facts banner from reads that answer first. Proposed: the close control, the thread, and a skeleton shaped like the document (header, tabs, summary, requirement rows), shown after the app's short delay and announced once. Nothing from the document, its facts or the page behind until it is ready."
+      lede="Before, the panel drew the loading thread and, under it, the document's facts banner (task ids, drift, vault and index issues) from reads that answer first. Now: the close control, the thread, and a skeleton shaped like the document (header, tabs, summary, requirement rows), shown after the app's short delay and announced once. Nothing from the document, its facts or the page behind until it is ready."
     >
       <Pair
         state="Loading, at the panel's 360px minimum"
-        today={
-          <PanelFrame width={360}>
-            {/* The shipped container: its document read never answers here (no Hub), its banner's reads do. */}
-            <SpecPanelContainer path={LOADING_SPEC} onOpenDocument={noop} onClose={noop} />
-          </PanelFrame>
-        }
         proposed={
-          <PanelFrame width={360}>
+          <div className="mock-frp-frame mock-ui-polish-panel" style={{ width: 360, height: 560 }}>
             <SpecPanelLoading onClose={noop} />
-          </PanelFrame>
+          </div>
         }
       />
     </Panel>
