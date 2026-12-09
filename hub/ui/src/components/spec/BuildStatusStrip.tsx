@@ -132,9 +132,7 @@ export function BuildStatusStrip({ build }: { build: SpecBuild }) {
       ) : null}
     </div>
     {build.landing === 'pull_request' ? (
-      <div className="aw-spec-message">
-        <PullRequestLine pullRequest={build.pull_request} buildId={build.id} />
-      </div>
+      <PullRequestLine pullRequest={build.pull_request} buildId={build.id} />
     ) : null}
     <MainSyncNotice />
     </>

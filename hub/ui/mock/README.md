@@ -396,3 +396,24 @@ the turn that proposed it, through `AgentTimeline`'s `turnNotes`) and in Overvie
 the D4 `Proposal` shape (`src/api/settingsProposals.ts`), marked `// mock state`.
 `py -3.11 testbed/ui-judge/settings-proposals/drive.py <port>` shoots every card in dark and light
 and drives edit, remove, refused Apply, Apply, the cross-view sync and the badge.
+
+Awaiting the operator's look.
+
+## PR checks and Overview profile status, polished (mock, 2026-12-09)
+
+Spec `spec/changes/ui-polish-pr-checks-profile-status-spec-panel-loading-new-thread-defaults-build-count`,
+items 1 and 2. Today's component beside the proposed one, both fed the same hand-written state in
+`mock/uiPolishMock.ts` (`// mock state`). The proposed components are presentational and unwired:
+`src/components/spec/CiChecks.tsx` (`CiChecks`, which takes `CiState`'s place on a task's landing
+with its test ids, and `PullRequestChecks`, which takes the place of `PullRequestLine` in its grey
+box on the build card; `src/styles/ci-checks.css`) and `src/components/overview/ProfileStatus.tsx`
+(`ProfileStatusList` for `OverviewView`'s Profiles list, `ProfilePostureList` for `OverviewScreen`'s
+Profile status panel; `src/styles/overview-profiles.css`). `Icon` gained `cancel` and `open_in_new`.
+
+```
+http://localhost:5199/mock.html#ui-polish
+py -3.11 ../../testbed/ui-judge/mock/ui-polish/shoot_panels.py <out>   # panels, hover, greyscale, contrast
+```
+
+Proposed and not in today's data: a profile whose last turn failed is a state of its own
+(`error`, "Failed"); today it reads as idle. Awaiting the operator's look.
