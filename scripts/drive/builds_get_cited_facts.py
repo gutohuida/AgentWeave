@@ -604,3 +604,5 @@ if __name__ == "__main__":
 # (test_landing_holds_accepted, then test_fix_is_checked_after_landing); neither touches this script.
 # CI at e828499: every job passed except test (macos-latest, 3.11), which never started ("The job was not
 # acquired by Runner of type hosted"); hub-test passed this time.
+# CI at 018ffbe: hub-test shard 4 failed test_fix_is_checked_after_landing on `database is locked` (third
+# time in this file on this PR); it passes locally on the build branch (3 of 3), so it is load-dependent.
