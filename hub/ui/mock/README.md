@@ -415,5 +415,13 @@ http://localhost:5199/mock.html#ui-polish
 py -3.11 ../../testbed/ui-judge/mock/ui-polish/shoot_panels.py <out>   # panels, hover, greyscale, contrast
 ```
 
+Scene 3 (FR-5) is the spec side panel while its document loads, at the panel's 360px minimum.
+On the left is what the panel drew before: the loading thread under the document's facts banner,
+whose reads are seeded, which reproduces the operator's screenshot. On the right is
+`src/components/spec/page/SpecPanelLoading.tsx` (`src/styles/spec-panel-loading.css`): the close
+control, then the thread, then a skeleton shaped like the document (`.aw-delayed`, `aria-hidden`).
+The only announcement is the thread's `role="status"`. It is applied: `SpecPanelContainer` returns
+it for the `loading` branch.
+
 Proposed and not in today's data: a profile whose last turn failed is a state of its own
 (`error`, "Failed"); today it reads as idle. Awaiting the operator's look.

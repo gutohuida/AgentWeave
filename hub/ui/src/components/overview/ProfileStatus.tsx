@@ -1,4 +1,6 @@
 import * as React from 'react'
+import { SpendFigure } from '@/components/accounting/SpendFigure'
+import { presentSpend, type Spend } from '@/components/accounting/spend'
 import { ProfileLink } from '@/components/agents/ProfileLink'
 import { Icon } from '@/components/common/Icon'
 import { agentColorVars } from '@/lib/agentColors'
@@ -12,9 +14,9 @@ import '@/styles/overview-profiles.css'
  * reads to these props, so applying them is wiring. They speak the Profiles tab's status
  * vocabulary (`aw-pf-status`), so a profile reads the same on every screen. */
 
-/** The Overview's agent states (`AgentStripItem['state']`), plus `error`: proposed, a profile
- *  whose last turn failed, which today reads as idle. */
-export type ProfileState = 'running' | 'waiting' | 'stalled' | 'error' | 'idle' | 'no-runner'
+/** The Overview's agent states (`AgentStripItem['state']`). The mock's proposed `error` ("Failed")
+ *  state is not built: no read says a profile's last turn failed, so it would never show. */
+export type ProfileState = 'running' | 'waiting' | 'stalled' | 'idle' | 'no-runner'
 
 /** Each state's word and its mark. The marks differ in shape as well as colour, so a greyscale
  *  screenshot still tells them apart (P21, fct-d5d85d2ce98c): a filled dot, a hand, a pause, an
@@ -23,7 +25,6 @@ const STATUS: Record<ProfileState, { word: string; icon?: string }> = {
   running: { word: 'Working' },
   waiting: { word: 'Needs you', icon: 'hand' },
   stalled: { word: 'Stalled', icon: 'pause' },
-  error: { word: 'Failed', icon: 'error' },
   idle: { word: 'Idle' },
   'no-runner': { word: 'No runner' },
 }
@@ -70,6 +71,12 @@ export interface ProfileStatusItem {
   doing: string
   /** Null when none of its turns was priced: shown as "unpriced", never $0.00 (P18). */
   usd: number | null
+  /** Its spend by harness, shown in place of `usd` where served. */
+  spend?: Spend | null
+  /** Set while a running turn has been quiet for an hour: how long, in words. */
+  quiet?: { text: string }
+  /** Controls of the profile's own, under the row and never inside its button. */
+  extra?: React.ReactNode
   profile?: { href: string; onOpen: () => void }
   onOpen: () => void
 }
@@ -99,8 +106,14 @@ export function ProfileStatusList({ items }: { items: readonly ProfileStatusItem
               <span className="aw-ovp-doing" title={item.doing}>
                 {item.doing}
               </span>
-              <span className="aw-ovp-spend tabular" data-unknown={item.usd == null ? 'true' : undefined} title="Spent so far">
-                {item.usd != null ? formatMoney(item.usd) : 'unpriced'}
+              <span className="aw-ovp-spend tabular" data-unknown={item.usd == null && !presentSpend(item.spend) ? 'true' : undefined} title="Spent so far">
+                {presentSpend(item.spend) ? (
+                  <SpendFigure spend={item.spend} focusable={false} />
+                ) : item.usd != null ? (
+                  formatMoney(item.usd)
+                ) : (
+                  'unpriced'
+                )}
               </span>
               {item.profile ? (
                 <button
@@ -117,6 +130,14 @@ export function ProfileStatusList({ items }: { items: readonly ProfileStatusItem
                 <span />
               )}
             </div>
+            {item.quiet ? (
+              <div className="aw-quiet-notice" data-testid={`agent-quiet-${item.name}`} role="status">
+                <Icon name="schedule" size={13} />
+                <b>Quiet:</b>
+                <span>{item.quiet.text}</span>
+              </div>
+            ) : null}
+            {item.extra ? <div className="aw-ovp-extra">{item.extra}</div> : null}
           </li>
         )
       })}

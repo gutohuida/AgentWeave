@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { postureAtRest, useAgents } from '@/api/agents'
 import { useRunners } from '@/api/runners'
-import { overridesForRunner, runnerSetsModel } from '@/lib/runnerProvider'
+import { overridesTheAgentAccepts, runnerSetsModel } from '@/lib/runnerProvider'
+import { useModelCatalog } from '@/api/modelCatalog'
 import { useWorkspacePaths } from '@/api/workspace'
 import { useSpecDocuments, useSpecEvents } from '@/api/spec'
 import { Icon } from '@/components/common/Icon'
@@ -15,6 +16,7 @@ import {
 } from '@/components/conversation/NewConversationIntro'
 import { agentColorVars } from '@/lib/agentColors'
 import { setComposerDraft } from '@/lib/composerDrafts'
+import { getNewThreadChoices, setNewThreadChoices } from '@/lib/newThreadChoices'
 import { useProjectHasNoWork } from '@/api/firstRun'
 import { useConfigStore } from '@/store/configStore'
 import { useSSE } from '@/hooks/useSSE'
@@ -44,7 +46,8 @@ interface NewConversationSurfaceProps {
   projectName?: string
   /** Who the first message goes to. Pre-selected when the operator started from an agent's row
    *  menu, null when they started from the recency view — but a *default*, never a binding: the
-   *  roster below stays live either way. */
+   *  roster below stays live either way. Null opens on the agent this project's new thread last
+   *  had (`lib/newThreadChoices.ts`), when it is still in the roster. */
   agent: string | null
   /** Retarget the unsent message. Starting from an agent's row is a shortcut, not a commitment;
    *  arriving with an agent pre-selected and finding the other rows dead is worse than arriving
@@ -77,22 +80,41 @@ export function NewConversationSurface({
   onBackToProject,
 }: NewConversationSurfaceProps) {
   const { apiKey } = useConfigStore()
-  const { data: roster = [] } = useAgents()
+  const { data: rosterData } = useAgents()
+  const roster = rosterData ?? []
   const { data: runners = [], refetch: refetchRunners } = useRunners()
+  const { data: catalog, isError: catalogFailed } = useModelCatalog()
   const { data: workspacePaths = [] } = useWorkspacePaths()
   // The project's documents: the composer's `@` menu lists them as specs, most recently updated
   // first. This surface is mounted outside ConversationView, so it subscribes to `spec_updated`
   // itself; without it an edited document never moved up the menu here.
   const { data: specDocumentList, isError: specDocumentsFailed } = useSpecDocuments()
   useSpecEvents()
-  const [pendingOverrides, setPendingOverrides] = useState<Record<string, string>>({})
+  /* What this project's new thread last had: one set of choices, not one per agent (operator,
+   * 2026-12-09). Read once; written back as it changes, so leaving before sending and coming back
+   * shows it all again (FR-11), and the next thread starts from it (FR-12), across reopening the
+   * app (FR-13). An explicit agent wins over the remembered one and becomes it. */
+  const [remembered] = useState(() => getNewThreadChoices(projectId))
+  const [pendingOverrides, setPendingOverrides] = useState<Record<string, string>>(remembered.overrides)
+  const [rememberedAgent, setRememberedAgent] = useState(remembered.agent)
+  // An agent named by the destination becomes the remembered one, so pressing New thread from here
+  // keeps it rather than reverting to what was remembered when the screen opened.
+  useEffect(() => {
+    if (agent) setRememberedAgent(agent)
+  }, [agent])
   const [error, setError] = useState<string | null>(null)
   /** Bumped when a starter writes the draft, so the composer remounts and reads it. Not keyed by
    *  agent: retargeting is a change of recipient, and a half-written message survives it. */
   const [composerKey, setComposerKey] = useState(0)
   const hasNoWork = useProjectHasNoWork()
 
-  const agentRow = roster.find((candidate) => candidate.name === agent)
+  const rememberedRow = roster.find(
+    (candidate) => candidate.name === rememberedAgent && candidate.lifecycle !== 'archived',
+  )
+  // A remembered agent no longer in the roster, or archived, is not chosen: the screen asks
+  // "Who should work on this?" as it does with nothing remembered (FR-8).
+  const shownAgent = agent ?? rememberedRow?.name ?? null
+  const agentRow = roster.find((candidate) => candidate.name === shownAgent)
   const runnerRow = runners.find((runner) => runner.id === agentRow?.runner_id)
   const posture = postureAtRest(agentRow)
 
@@ -100,7 +122,30 @@ export function NewConversationSurface({
    * genuinely precedes the document: there is no conversation to attach one to and no title to
    * name it from. The document is created from that first message, so the armed state lasts
    * exactly as long as it takes to write one. */
-  const [exploring, setExploring] = useState(false)
+  const [exploring, setExploring] = useState(remembered.explore)
+
+  // The recorded agent is the explicit one, else whatever was remembered — unvalidated, so a
+  // roster still loading never erases it.
+  const recordedAgent = agent ?? rememberedAgent
+  useEffect(() => {
+    setNewThreadChoices(projectId, { agent: recordedAgent, overrides: pendingOverrides, explore: exploring })
+  }, [projectId, recordedAgent, pendingOverrides, exploring])
+
+  /* A choice the shown agent's runner does not accept is neither shown nor sent; it stays
+   * remembered, for an agent that does accept it. Without the catalog the composer shows no model
+   * or control pills, so no remembered choice is sent unseen: the run takes its defaults. */
+  const acceptedOverrides = catalogFailed ? {} : overridesTheAgentAccepts(pendingOverrides, {
+    catalog,
+    runner: runnerRow,
+    pool: agentRow?.pool,
+    runners,
+  })
+  const changeOverrides = (next: Record<string, string>) => {
+    const unaccepted = Object.fromEntries(
+      Object.entries(pendingOverrides).filter(([key]) => !(key in acceptedOverrides)),
+    )
+    setPendingOverrides({ ...unaccepted, ...next })
+  }
 
   /* The Hub answers the first message only once it has tried to start the turn, and preparing the
    * agent's checkout can take a while. The conversation exists, and appears in the rail, from the
@@ -112,6 +157,10 @@ export function NewConversationSurface({
     const send = sending.current
     if (!send || send.started) return
     send.started = true
+    // Started: the agent and overrides carry to the next new thread, Explore does not (FR-12).
+    // Written now, not by the effect, since this screen is about to close.
+    setNewThreadChoices(projectId, { agent: send.agent, overrides: pendingOverrides, explore: false })
+    setExploring(false)
     // Two arguments when there is no document, not a third that happens to be undefined.
     if (send.document) onStarted(send.agent, conversationId, send.document)
     else onStarted(send.agent, conversationId)
@@ -135,9 +184,10 @@ export function NewConversationSurface({
   })
 
   const handleSubmit = async (message: string): Promise<void> => {
-    if (!agent) return
+    if (!shownAgent) return
+    const agent = shownAgent
     setError(null)
-    const sentOverrides = overridesForRunner(pendingOverrides, runnerRow)
+    const sentOverrides = acceptedOverrides
     const send = { agent, document: null as string | null, started: false }
     sending.current = send
 
@@ -217,7 +267,7 @@ export function NewConversationSurface({
       </p>
       <div className="flex flex-wrap justify-center gap-1.5">
         {roster.map((candidate) => {
-          const selected = candidate.name === agent
+          const selected = candidate.name === shownAgent
           return (
             <button
               key={candidate.name}
@@ -273,8 +323,8 @@ export function NewConversationSurface({
             starters={hasNoWork ? EMPTY_PROJECT_STARTERS : STARTERS}
             headlineTestId="new-conversation-headline"
             onPick={(message, starter) => {
-              if (!agent) return
-              setComposerDraft(projectId, agent, null, message)
+              if (!shownAgent) return
+              setComposerDraft(projectId, shownAgent, null, message)
               setComposerKey((key) => key + 1)
               // Turned off again before sending, the message goes as an ordinary one.
               if (starter.explore) setExploring(true)
@@ -287,7 +337,7 @@ export function NewConversationSurface({
             </span>
             {/* Unbound, the line is the question that has to be answered first, not decoration. */}
             <h2 className="aw-newconv-title" data-testid="new-conversation-headline">
-              {agent ? `New thread with ${agent}` : 'Who should work on this?'}
+              {shownAgent ? `New thread with ${shownAgent}` : 'Who should work on this?'}
             </h2>
           </div>
         )}
@@ -298,14 +348,16 @@ export function NewConversationSurface({
         selected={[]}
         onToggleOption={() => undefined}
         composer={{
-          key: composerKey,
-          agent: agent ?? 'a profile',
+          // Read again once the roster answers when no agent was named: the remembered agent is
+          // only shown then, and its draft is the one to show (the composer reads it at mount).
+          key: agent === null && rosterData === undefined ? `${composerKey}-roster` : composerKey,
+          agent: shownAgent ?? 'a profile',
           projectId,
           conversationId: null,
           isRunning: false,
           onSubmit: handleSubmit,
-          placeholder: agent ? undefined : 'Choose a profile, then write your first message…',
-          disabledReason: agent ? undefined : 'Choose a profile to start',
+          placeholder: shownAgent ? undefined : 'Choose a profile, then write your first message…',
+          disabledReason: shownAgent ? undefined : 'Choose a profile to start',
           workspacePaths,
           specDocuments: specDocumentList?.documents,
           specDocumentsStatus: specDocumentList ? undefined : specDocumentsFailed ? 'error' : 'loading',
@@ -315,8 +367,8 @@ export function NewConversationSurface({
           effectiveModel: runnerRow?.model ?? null,
           modelIsRunners: runnerSetsModel(runnerRow),
           effectiveControls: posture,
-          pendingOverrides,
-          onPendingOverridesChange: setPendingOverrides,
+          pendingOverrides: acceptedOverrides,
+          onPendingOverridesChange: changeOverrides,
           // A new chat starts on the default and may choose any entry (FR-9).
           pool: agentRow?.pool,
           runners,

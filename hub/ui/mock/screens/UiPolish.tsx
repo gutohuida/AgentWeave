@@ -12,6 +12,7 @@ import {
   type ProfileStatusItem,
 } from '@/components/overview/ProfileStatus'
 import { CiChecks, PullRequestChecks } from '@/components/spec/CiChecks'
+import { SpecPanelLoading } from '@/components/spec/page/SpecPanelLoading'
 import { agentColorVars } from '@/lib/agentColors'
 import { toast } from '@/lib/toast'
 import { MOCK_NOW, PROJECT_ID } from '../fixtures'
@@ -144,8 +145,7 @@ function todayStrip(): AgentStripItem[] {
   return PROFILES.map((p) => ({
     name: p.agent.name,
     colorIndex: p.agent.color_index,
-    // Today has no failed state: a profile whose last turn failed reads as idle.
-    state: p.state === 'error' ? 'idle' : p.state,
+    state: p.state,
     doing: p.doing,
     usd: p.usd,
     profile: profileLink(p.agent.name),
@@ -170,7 +170,7 @@ function ProfilesListPanel() {
     <Panel
       id="ui-polish-profiles-list"
       title="2a. The Overview’s Profiles list"
-      lede="One grid down the list, as on the Profiles tab: name, then the status as a word with a mark of its own shape (a working dot, a hand for needs you, a pause, an alert, a ring for idle, an empty square for no runner), what it is doing cut to one line with the whole line on hover, and the spend right-aligned. A failed last turn is a state of its own (proposed: today it reads as idle). An unpriced spend says so."
+      lede="One grid down the list, as on the Profiles tab: name, then the status as a word with a mark of its own shape (a working dot, a hand for needs you, a pause, an alert, a ring for idle, an empty square for no runner), what it is doing cut to one line with the whole line on hover, and the spend right-aligned. An unpriced spend says so."
     >
       <Pair
         stack
@@ -286,6 +286,28 @@ function ProfilePanelPanel() {
   )
 }
 
+// -- 3. The spec side panel while its document loads ---------------------------------------------
+
+/** The side panel at its real minimum width, 360px. Applied: `SpecPanelContainer` returns this while loading. */
+function SpecLoadingPanel() {
+  return (
+    <Panel
+      id="ui-polish-spec-loading"
+      title="3. The spec side panel while its document loads"
+      lede="Before, the panel drew the loading thread and, under it, the document's facts banner (task ids, drift, vault and index issues) from reads that answer first. Now: the close control, the thread, and a skeleton shaped like the document (header, tabs, summary, requirement rows), shown after the app's short delay and announced once. Nothing from the document, its facts or the page behind until it is ready."
+    >
+      <Pair
+        state="Loading, at the panel's 360px minimum"
+        proposed={
+          <div className="mock-frp-frame mock-ui-polish-panel" style={{ width: 360, height: 560 }}>
+            <SpecPanelLoading onClose={noop} />
+          </div>
+        }
+      />
+    </Panel>
+  )
+}
+
 export default function UiPolish(props: ScreenProps) {
   void props
   return (
@@ -295,6 +317,7 @@ export default function UiPolish(props: ScreenProps) {
         <LandingPanel />
         <ProfilesListPanel />
         <ProfilePanelPanel />
+        <SpecLoadingPanel />
       </div>
     </QueryClientProvider>
   )
