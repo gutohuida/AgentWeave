@@ -19,6 +19,7 @@ const b = (id: string, needs: SidebarBuild['needs_operator'], state: SidebarBuil
   state,
   tasks_total: 6,
   tasks_done: 4,
+  tasks_landing: 0,
   needs_operator: needs,
 })
 
@@ -53,5 +54,25 @@ describe('threads and builds model', () => {
   it('holds rows in place under the pointer: kept rows stay, gone rows drop, new rows join last', () => {
     const next = [{ id: 'n' }, { id: 'c' }, { id: 'a' }]
     expect(holdOrder(['a', 'b', 'c'], next).map((x) => x.id)).toEqual(['a', 'c', 'n'])
+  })
+})
+
+describe('a build with approved tasks waiting to land (FR-9)', () => {
+  const waiting = (needs: SidebarBuild['needs_operator']): SidebarBuild => ({
+    ...b('w', needs),
+    tasks_total: 3,
+    tasks_done: 0,
+    tasks_landing: 3,
+  })
+
+  it('ac-sidebar-count: counts landed plus waiting to land', () => {
+    expect(buildStatusWord(waiting(null))).toBe('3/3')
+    expect(buildAccessibleName(waiting(null))).toContain('3 of 3 tasks done')
+  })
+
+  it('ac-sidebar-needs-operator: a stalled build shows Stalled, not the count', () => {
+    const stalled = waiting({ kind: 'stalled', text: 'Stalled' })
+    expect(buildStatusWord(stalled)).toBe('Stalled')
+    expect(buildAccessibleName(stalled)).not.toContain('3/3')
   })
 })

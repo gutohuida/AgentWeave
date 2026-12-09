@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { LoadingThread } from '@/components/common/LoadingThread'
+import { SpecPanelLoading } from './SpecPanelLoading'
 import { SpecPlainDocument } from './SpecPlainDocument'
 import { Icon } from '@/components/common/Icon'
 import { SpecDocumentFacts } from './SpecDocumentFacts'
@@ -45,9 +45,11 @@ function PanelFor(props: React.ComponentProps<typeof SpecPanelContainer>) {
   const result = useSpecSurface(props.path, host)
   const list = useSpecListData()
   const progress = useBuildProgress()
+  // Loading draws only the close control, the thread and a document-shaped skeleton: no facts.
+  if (result.status === 'loading') return <SpecPanelLoading onClose={props.onClose} />
   if (result.status !== 'ready') {
-    // Nothing to draw yet (loading) or ever (a document without structure): still the panel, still
-    // closable, and still saying what is wrong with the corpus around it.
+    // Nothing to draw ever (a document without structure): still the panel, still closable, and
+    // still saying what is wrong with the corpus around it.
     return (
       <div className="aw-sp aw-sp-panel h-full min-h-0" data-layout="panel" data-testid="spec-document-panel">
         <div className="aw-sp-main">
@@ -59,11 +61,7 @@ function PanelFor(props: React.ComponentProps<typeof SpecPanelContainer>) {
               </button>
             </div>
           ) : null}
-          {result.status === 'loading' ? (
-            <LoadingThread label="Loading specification document" minHeight={240} />
-          ) : (
-            <SpecPlainDocument plain={result.plain} message={result.message} />
-          )}
+          <SpecPlainDocument plain={result.plain} message={result.message} />
           <div className="aw-sp-banner">
             <SpecDocumentFacts path={props.path} specList={list.specList} onOpenTasks={props.onOpenTasks} onOpenRequirement={() => undefined} onOpenDocument={props.onOpenDocument} />
           </div>

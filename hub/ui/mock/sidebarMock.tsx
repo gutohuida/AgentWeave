@@ -128,13 +128,14 @@ const ARCHIVED: AgentConversation[] = [
 // mock state: what `GET /builds` with D2's `needs_operator` would list for the sidebar: running,
 // or needing the operator and not dismissed. A finished build with nothing open is not here.
 export const BUILDS: SidebarBuild[] = [
-  { id: 'build-pf01', document_title: 'Profiles, threads and builds everywhere', state: 'running', tasks_total: 9, tasks_done: 3, needs_operator: null },
+  { id: 'build-pf01', document_title: 'Profiles, threads and builds everywhere', state: 'running', tasks_total: 9, tasks_done: 1, tasks_landing: 2, needs_operator: null },
   {
     id: 'build-rt02',
     document_title: 'Pull the thread: project history page',
     state: 'running',
     tasks_total: 5,
     tasks_done: 2,
+    tasks_landing: 0,
     needs_operator: { kind: 'stalled', text: 'RTPH-4 stalled: its landing conflicts with master in hub/ui/src/App.tsx.' },
   },
   {
@@ -143,6 +144,7 @@ export const BUILDS: SidebarBuild[] = [
     state: 'stopped',
     tasks_total: 6,
     tasks_done: 4,
+    tasks_landing: 0,
     needs_operator: { kind: 'stopped', text: 'Stopped by you with 2 tasks not approved.' },
   },
   {
@@ -151,6 +153,7 @@ export const BUILDS: SidebarBuild[] = [
     state: 'finished',
     tasks_total: 4,
     tasks_done: 3,
+    tasks_landing: 0,
     needs_operator: { kind: 'question', text: 'DeveloperOpus asks: which GitLab token scope should the landing use?' },
   },
 ]
