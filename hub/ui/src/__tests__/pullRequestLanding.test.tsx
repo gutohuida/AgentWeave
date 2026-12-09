@@ -88,7 +88,7 @@ describe('the pull request line', () => {
       />,
     )
     expect(screen.getByTestId('build-pull-request-link').getAttribute('href')).toBe('https://github.com/o/r/pull/7')
-    expect(screen.getByTestId('build-pull-request-state').textContent).toBe('draft')
+    expect(screen.getByTestId('build-pull-request-state').textContent).toBe('Draft')
     expect(screen.getByTestId('build-pull-request-asked').textContent).toMatch(/asked GitHub/)
     expect(screen.queryByTestId('build-pull-request-error')).toBeNull()
     await userEvent.click(screen.getByTestId('build-pull-request-check'))
@@ -127,9 +127,9 @@ describe('CI on the build card (the-pr-s-ci-is-the-full-check, FR-9)', () => {
 
   it('lists each counted check as pending with its link, and the last ask', () => {
     wrap(<PullRequestLine buildId="build-1" pullRequest={pr} />)
-    expect(screen.getByTestId('build-ci-state').textContent).toBe('pending')
+    expect(screen.getByTestId('build-ci-state').textContent).toBe('Checks running')
     const items = screen.getAllByTestId('build-ci-check')
-    expect(items.map((li) => li.textContent)).toEqual(['unit · pending', 'lint · pending'])
+    expect(items.map((li) => li.textContent)).toEqual(['Pendingunit', 'Pendinglint'])
     expect(items[0].querySelector('a')?.getAttribute('href')).toBe('https://github.com/o/r/runs/1')
     expect(screen.getByTestId('build-ci-asked').textContent).toMatch(/asked GitHub/)
   })
@@ -149,8 +149,8 @@ describe('CI on the build card (the-pr-s-ci-is-the-full-check, FR-9)', () => {
         }}
       />,
     )
-    expect(screen.getByTestId('build-ci-state').textContent).toBe('failing on main too')
-    expect(screen.getByTestId('build-ci-check').textContent).toContain('also failing on main')
+    expect(screen.getByTestId('build-ci-state').textContent).toBe('Failing on main too')
+    expect(screen.getByTestId('build-ci-check').textContent).toContain('Fails on main too')
     expect(screen.getByTestId('build-ci-error').textContent).toContain('HTTP 502')
   })
 
@@ -237,8 +237,8 @@ describe('the build view of a pull-request build', () => {
   it('asks GitHub in the background on open and shows the PR with check now', async () => {
     view({ ...header, landing: 'pull_request', pull_request: pullRequest })
     await waitFor(() => expect(posts).toContain('/api/v1/projects/proj-test/project/builds/build-1/pull-request/check?wait=false'))
-    expect(screen.getByTestId('build-pull-request-state').textContent).toBe('draft')
-    expect(screen.getByTestId('build-pull-request-link').textContent).toBe('#24')
+    expect(screen.getByTestId('build-pull-request-state').textContent).toBe('Draft')
+    expect(screen.getByTestId('build-pull-request-link').textContent).toBe('Pull request #24')
     await userEvent.click(screen.getByTestId('build-pull-request-check'))
     await waitFor(() => expect(posts).toContain('/api/v1/projects/proj-test/project/builds/build-1/pull-request/check?wait=true'))
   })
@@ -254,6 +254,6 @@ describe('the build view of a pull-request build', () => {
     view({ ...header, state: 'finished', landing: 'pull_request', pull_request: { ...pullRequest, state: 'merged' } })
     await screen.findByTestId('build-view')
     expect(posts.filter((path) => path.endsWith('wait=false'))).toEqual([])
-    expect(screen.getByTestId('build-pull-request-state').textContent).toBe('merged')
+    expect(screen.getByTestId('build-pull-request-state').textContent).toBe('Merged')
   })
 })

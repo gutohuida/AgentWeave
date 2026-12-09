@@ -119,9 +119,7 @@ function BuildPullRequestLine({ build }: { build: BuildRead['build'] }) {
   }, [pullRequestBuild, build.id, askHost])
   if (build.landing !== 'pull_request') return null
   return (
-    <div className="aw-spec-message">
-      <PullRequestLine pullRequest={build.pull_request} buildId={build.id} />
-    </div>
+    <PullRequestLine pullRequest={build.pull_request} buildId={build.id} />
   )
 }
 
