@@ -35,7 +35,7 @@ export function SpecPanelLoading({ onClose }: { onClose?: () => void }) {
           </div>
         ) : null}
         <div className="aw-spl-body">
-          <div className="aw-spl-skeleton aw-delayed" aria-hidden="true">
+          <div className="aw-spl-shape aw-delayed" aria-hidden="true">
             <div className="aw-spl-head">
               <span className="aw-spl-line" style={{ width: '34%', height: 10 }} />
               <span className="aw-spl-line" style={{ width: '88%', height: 20 }} />
@@ -52,7 +52,7 @@ export function SpecPanelLoading({ onClose }: { onClose?: () => void }) {
           </div>
           {/* The one announcement: the thread's own role="status". */}
           <LoadingThread label="Loading specification document" minHeight={112} className="aw-spl-thread" />
-          <div className="aw-spl-skeleton aw-delayed" aria-hidden="true">
+          <div className="aw-spl-shape aw-delayed" aria-hidden="true">
             <div className="aw-spl-section">
               <span className="aw-spl-line" style={{ width: '22%', height: 11 }} />
               {SUMMARY.map((width, i) => (

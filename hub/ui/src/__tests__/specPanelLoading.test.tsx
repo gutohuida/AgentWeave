@@ -48,7 +48,7 @@ describe('the spec side panel while its document loads', () => {
       </QueryClientProvider>,
     )
     expect(screen.getByRole('status', { name: /Loading specification document/ })).toBeInTheDocument()
-    expect(container.querySelector('.aw-spl-skeleton')).toBeTruthy()
+    expect(container.querySelector('.aw-spl-shape')).toBeTruthy()
     expect(container.querySelectorAll('.aw-spl-req').length).toBeGreaterThan(0)
     expect(screen.queryByText(/Task ids/i)).toBeNull()
     expect(screen.queryByText(/drift/i)).toBeNull()
