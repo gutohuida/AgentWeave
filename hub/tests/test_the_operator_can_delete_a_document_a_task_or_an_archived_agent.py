@@ -21,6 +21,7 @@ from hub.db.models import (
     Conversation,
     EventLog,
     EvidenceFootprint,
+    EvidenceProbe,
     InboundQueueEntry,
     Loop,
     RequirementEvidence,
@@ -92,7 +93,7 @@ async def _entry(session, entry_id):
 
 
 async def _seed_history(task_id: str, requirement_id: str, *, run_status="completed"):
-    """Evidence with a footprint, a run, a bound conversation, a queued and a delivered entry."""
+    """Evidence with a footprint and a probe, a run, a bound conversation, a queued and a delivered entry."""
     async with async_session_factory() as session:
         session.add(
             Run(
@@ -135,6 +136,15 @@ async def _seed_history(task_id: str, requirement_id: str, *, run_status="comple
         session.add(
             EvidenceFootprint(
                 id="fp-del", project_id="proj-test", evidence_id="ev-del", kind="commit"
+            )
+        )
+        session.add(
+            EvidenceProbe(
+                id="probe-del",
+                project_id="proj-test",
+                task_id=task_id,
+                evidence_id="ev-del",
+                state="probed",
             )
         )
         for entry_id, state in (("q-queued", "queued"), ("q-done", "delivered")):
@@ -335,6 +345,7 @@ async def test_deleting_a_task_takes_its_links_and_clears_history(app, auth_head
             assert left == [], f"{table}.{column} still names the deleted task"
         assert (await session.get(RequirementEvidence, "ev-del")) is None
         assert (await session.get(EvidenceFootprint, "fp-del")) is None
+        assert (await session.get(EvidenceProbe, "probe-del")) is None
         assert (await _entry(session, "q-queued")) is None
         delivered = await _entry(session, "q-done")
         assert delivered is not None and delivered.task_id is None

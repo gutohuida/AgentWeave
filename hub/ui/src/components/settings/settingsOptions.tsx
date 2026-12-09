@@ -17,6 +17,7 @@ export const PROJECT_DEFAULTS: Pick<
   | 'checkpoint_mode'
   | 'checkpoint_auto_continue'
   | 'checks_give_way'
+  | 'test_paths'
   | 'quarantine_threshold'
   | 'quarantine_exit_passes'
   | 'pr_landing'
@@ -35,6 +36,9 @@ export const PROJECT_DEFAULTS: Pick<
   checkpoint_mode: 'offered',
   checkpoint_auto_continue: false,
   checks_give_way: false,
+  // The Hub's `DEFAULT_TEST_PATHS` (`project_test_paths.py`), which the route reads back where the
+  // project keeps none.
+  test_paths: ['tests/**', '**/test_*', '**/*_test.*', '**/*.test.*', '**/*.spec.*'],
   quarantine_threshold: 0.05,
   quarantine_exit_passes: 20,
   pr_landing: false,

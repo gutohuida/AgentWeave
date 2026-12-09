@@ -736,6 +736,37 @@ export interface EvidencePiece {
    *  for this piece): its review state is about words the requirement no longer says, so it does
    *  not count as the requirement's evidence (F691). Null or absent when the Hub could not tell. */
   for_current_wording?: boolean | null
+  /** The tests the piece names, each marked fails-first or guard, as recorded
+   *  (`evidence-is-shown-to-fail-without-the-change-and-test-edits-are-visible`, FR-1). Empty where
+   *  it names none; absent from a Hub before migration 0212. */
+  tests?: EvidenceTest[]
+  /** What the fails-on-base probe found of those tests on the old code (FR-5, FR-6): its results
+   *  come flagged first. Absent from a Hub before migration 0212. */
+  probe?: EvidenceProbe | null
+}
+
+export type EvidenceTestExpect = 'fails_first' | 'guard'
+
+export interface EvidenceTest {
+  id: string
+  expect: EvidenceTestExpect
+}
+
+export interface EvidenceProbeResult {
+  id: string
+  expect: EvidenceTestExpect
+  outcome: 'failed' | 'errored' | 'passed' | 'not_run'
+  /** True where the outcome is not the one the mark expects. */
+  flagged: boolean
+}
+
+export interface EvidenceProbe {
+  state: 'running' | 'probed' | 'not_probed'
+  reason: 'no_tests' | 'no_rerun_check' | 'id_not_passable' | 'did_not_finish' | null
+  detail: string | null
+  check: string | null
+  base_commit: string | null
+  results: EvidenceProbeResult[]
 }
 
 /** A decision's answer: the piece, plus what it did to an approved task (F730 item 8) and, for an

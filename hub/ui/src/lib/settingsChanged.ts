@@ -10,6 +10,13 @@ import { DEFAULT_NOTIFY_PREFS, type NotifyPrefs } from '@/lib/notify/prefs'
  *  The predicates are the ones the rows use for their own reset, so a row and its section agree;
  *  a section none of whose rows has a default (Instructions, Charters, Worktrees...) is never kept. */
 
+/** Whether a project's test-file patterns differ from the defaults: null or absent reads as them. */
+export function testPathsChanged(stored: string[] | null | undefined): boolean {
+  const defaults = PROJECT_DEFAULTS.test_paths ?? []
+  if (!stored || stored.length === 0) return false
+  return stored.length !== defaults.length || stored.some((pattern, i) => pattern !== defaults[i])
+}
+
 export const WINDOWS_NOTIFY_DEFAULTS: Record<NotifyKind, boolean> = { ask: true, fail: true, done: false, reply: false }
 
 export function appChangedSections(prefs: NotifyPrefs, windows: Partial<Record<NotifyKind, boolean>> | undefined): Set<AppSettingsSection> {
@@ -32,6 +39,7 @@ export function projectChangedSections(settings: ProjectSettings | undefined, tr
     if (Boolean(settings.default_permission_mode) || Boolean(reach && (reach.roots.length || reach.hosts.length))) out.add('permissions')
     if (
       (settings.checks_give_way ?? false) !== d.checks_give_way ||
+      testPathsChanged(settings.test_paths) ||
       (settings.quarantine_threshold ?? d.quarantine_threshold) !== d.quarantine_threshold ||
       (settings.quarantine_exit_passes ?? d.quarantine_exit_passes) !== d.quarantine_exit_passes ||
       Boolean(settings.generated_files)

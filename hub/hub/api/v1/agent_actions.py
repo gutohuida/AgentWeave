@@ -52,7 +52,7 @@ from ...schemas.common import RequestModel
 from ...schemas.jobs import JobCreate, JobResponse, JobUpdate, check_stop_at
 from ...schemas.messages import _MESSAGE_TYPES, MessageCreate, MessageResponse
 from ...schemas.questions import QuestionCreate, QuestionOption, QuestionResponse
-from ...schemas.spec import SpecDocumentCreate
+from ...schemas.spec import NamedTest, SpecDocumentCreate
 from ...schemas.tasks import (
     _PRIORITIES,
     TaskCreate,
@@ -1945,6 +1945,10 @@ class EvidenceRecord(RequestModel):
     command: Optional[str] = Field(default=None, max_length=2000)
     output: Optional[str] = Field(default=None, max_length=200000)
     covers: Optional[str] = Field(default=None, max_length=16)
+    # The tests the piece names, each marked `fails_first` (the default) or `guard` (`evidence-is-
+    # shown-to-fail-without-the-change-and-test-edits-are-visible`, FR-1). At most 50, judged by
+    # `requirement_evidence.check_tests`; the list's own cap only bounds the body.
+    tests: Optional[List[NamedTest]] = Field(default=None, max_length=500)
 
 
 class EvidenceDecision(RequestModel):
@@ -2062,6 +2066,7 @@ async def record_evidence(
             command=body.command,
             output=body.output,
             covers=body.covers,
+            tests=body.tests,
         )
     except requirement_evidence.EvidenceRefusedError as exc:
         raise HTTPException(
