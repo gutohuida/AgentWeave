@@ -191,13 +191,17 @@ async def _sent_back_by_a_landing(app, auth_headers, builder, tmp_path, tmp_path
     task = await _task(app, auth_headers, THREE)
     sha_a, pieces = await _record_at(app, builder, tmp_path, task, THREE, BAD, create=True)
     await _configure([_check(tmp_path_factory, needs="moved.py")])
-    walked = await drive_to(
-        app, auth_headers, task, "assigned", "in_progress", "completed", "under_review", "approved"
-    )
+    walked = await drive_to(app, auth_headers, task, "assigned", "in_progress", "completed")
+    assert walked.status_code == 200, walked.text
+    # The completion's run, and what its decision starts (`_after_decided`), ends before the review
+    # moves the task, as it would before a reviewer's turn: left racing the approval, CI answered
+    # the approval's evidence write 503, database locked (BRGFT-4, on four builds' PRs).
+    await project_checks.drain()
+    walked = await drive_to(app, auth_headers, task, "under_review", "approved")
     assert walked.status_code == 200, walked.text
     assert set((await _states(pieces)).values()) == {"accepted"}
 
-    # The completion's run may have started, and may pass; it must end before main moves. Main then
+    # The completion's run has ended, as it must before main moves. Main then
     # gains what the batch's check fails on A with, as the surface ceiling failed on fd8aa77. A new
     # tree, so that the batch runs its check: a pass of the tree it would merge is reused, and it
     # lands (`project_checks.passes_on_tree`), so a check changed behind an unchanged tree tests
