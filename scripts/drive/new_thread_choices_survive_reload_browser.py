@@ -81,7 +81,9 @@ with sync_playwright() as pw:
     page.goto(HUB, wait_until="domcontentloaded"); page.wait_for_timeout(3000)
 
     def open_new_thread():
-        page.get_by_role("button", name="New thread").first.click(); page.wait_for_timeout(1500)
+        btn = page.locator("[aria-label='New thread']")
+        (btn if btn.count() else page.get_by_text("Start a thread", exact=True)).first.click()
+        page.wait_for_timeout(1500)
 
     chosen = {}
     try:
