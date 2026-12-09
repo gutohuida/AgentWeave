@@ -377,7 +377,7 @@ function BuildRow({
         data-needs={need?.kind ?? 'none'}
         aria-current={active ? 'page' : undefined}
         aria-label={buildAccessibleName(build)}
-        title={need ? `${build.document_title}\n${need.text}` : `${build.document_title}\n${build.tasks_done} of ${build.tasks_total} tasks done`}
+        title={need ? `${build.document_title}\n${need.text}` : `${build.document_title}\n${build.tasks_done + build.tasks_landing} of ${build.tasks_total} tasks done`}
         onClick={onOpen}
       >
         <Icon name={need ? 'hand' : 'hammer'} size={12} className="aw-rail-build-icon" aria-hidden="true" />
