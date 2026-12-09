@@ -600,3 +600,5 @@ if __name__ == "__main__":
 # the fact); `info reviewer-read` says no read is recorded. About 2.5 minutes.
 # The drive's own file is the only change on this task; CI's hub-test shard 4 once failed on an unrelated
 # `database is locked` in test_landing_holds_accepted, which passes on its own.
+# CI hub-test shard 4 failed twice on `database is locked` in tests/test_a_checks_send_back_returns_accepted_evidence.py
+# (test_landing_holds_accepted, then test_fix_is_checked_after_landing); neither touches this script.
