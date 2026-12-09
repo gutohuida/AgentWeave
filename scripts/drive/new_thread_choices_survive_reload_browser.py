@@ -92,15 +92,18 @@ with sync_playwright() as pw:
         for key, label in (("model", "Model"), ("effort", "Effort"), ("permission", "Permissions")):
             chosen[key] = choose_other(page, label)
         missing = [k for k, v in chosen.items() if not v]
-        record("choices_made", not missing, False, f"chosen={chosen} missing={missing}")
+        print(f"setup: chosen={chosen} missing={missing}")
+        if missing:
+            raise RuntimeError(f"controls not found: {missing}")
         page.get_by_test_id("composer-input").fill("acceptance drive: choices survive reload")
         page.get_by_role("button", name="Send message").click(); page.wait_for_timeout(4000)
-        record("thread_started", True, False, "send pressed")
-    except Exception as e:  # a control the drive cannot find is not a reached check
-        record("choices_made", False, False, f"drive could not drive the screen: {type(e).__name__}: {str(e)[:160]}")
+        print("setup: send pressed")
+        setup_ok = True
+    except Exception as e:  # a control the drive cannot find means the real checks are not reached
+        print(f"setup failed: {type(e).__name__}: {str(e)[:160]}")
+        setup_ok = False
 
-    reached = "choices_made" in checks and checks["choices_made"][0] == "yes"
-    if reached:
+    if setup_ok:
         page.reload(wait_until="domcontentloaded"); page.wait_for_timeout(3500)
         open_new_thread()
         seen = {k: read(page, l) for k, l in (("model", "Model"), ("effort", "Effort"), ("permission", "Permissions"))}
@@ -108,13 +111,15 @@ with sync_playwright() as pw:
         agent_text = headline.inner_text() if headline.count() else ""
         stop = page.get_by_test_id("composer-stop-exploring")
         explore_off = stop.count() == 0
-        record("agent_kept", True, AGENT not in agent_text, f"headline={agent_text!r} want={AGENT}")
+        # Explore-off is part of each kept assertion: the criterion wants all of it at once.
+        record("agent_kept", True, AGENT not in agent_text or not explore_off,
+               f"headline={agent_text!r} want={AGENT} explore_off={explore_off}")
         for k in ("model", "effort", "permission"):
-            record(f"{k}_kept", True, seen[k] != chosen[k], f"seen={seen[k]!r} want={chosen[k]!r}")
-        record("explore_off", True, not explore_off, f"stop-exploring present={not explore_off}")
+            record(f"{k}_kept", True, seen[k] != chosen[k] or not explore_off,
+                   f"seen={seen[k]!r} want={chosen[k]!r} explore_off={explore_off}")
     else:
-        for k in ("agent_kept", "model_kept", "effort_kept", "permission_kept", "explore_off"):
-            record(k, False, False, "not reached: choices could not be made")
+        for k in ("agent_kept", "model_kept", "effort_kept", "permission_kept"):
+            record(k, False, False, "not reached: setup failed")
     b.close()
 
 for k, (r, f, d) in checks.items():
