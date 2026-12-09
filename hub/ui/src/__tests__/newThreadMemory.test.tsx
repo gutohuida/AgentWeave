@@ -72,9 +72,11 @@ const roster = [
   { name: 'Architect', status: 'idle', message_count: 0, active_task_count: 0, color_index: 2, runner: 'claude', runner_id: 'runner-claude' },
   { name: 'Developer', status: 'idle', message_count: 0, active_task_count: 0, color_index: 3, runner: 'codex', runner_id: 'runner-codex' },
 ]
+// Rows a single test adds, such as an archived profile; cleared before each test.
+let extraAgents: Array<(typeof roster)[number] & { lifecycle?: 'open' | 'archived' }> = []
 vi.mock('@/api/agents', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agents')>()),
-  useAgents: () => ({ data: roster, isLoading: false }),
+  useAgents: () => ({ data: [...roster, ...extraAgents], isLoading: false }),
 }))
 vi.mock('@/api/runners', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/runners')>()),
@@ -167,6 +169,7 @@ describe('the new conversation screen remembers its agent and choices', () => {
     cleanup()
     localStorage.clear()
     triggers.length = 0
+    extraAgents = []
     window.history.pushState(null, '', '?project=proj-test&conversation=__new__')
     useConfigStore.setState({
       apiKey: 'aw_live_TESTKEY', hubUrl: 'http://hub.test', selectedProjectId: 'proj-test',
@@ -246,6 +249,19 @@ describe('the new conversation screen remembers its agent and choices', () => {
     for (const name of ['Architect', 'Developer']) {
       expect(screen.getByTestId(`new-conversation-agent-${name}`)).toHaveAttribute('aria-pressed', 'false')
     }
+    expect(screen.getByTestId('composer-disabled-reason')).toHaveTextContent('Choose a profile to start')
+  })
+
+  it('ac-remembered-agent-gone (archived): a remembered agent since archived is not chosen either', async () => {
+    extraAgents = [{
+      name: 'Reviewer', status: 'idle', message_count: 0, active_task_count: 0, color_index: 4,
+      runner: 'claude', runner_id: 'runner-claude', lifecycle: 'archived',
+    }]
+    setNewThreadChoices('proj-test', { agent: 'Reviewer', overrides: {}, explore: false })
+    renderApp()
+
+    await waitFor(() => expect(headline()).toHaveTextContent('Who should work on this?'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByTestId('composer-disabled-reason')).toHaveTextContent('Choose a profile to start')
   })
 
