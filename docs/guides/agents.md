@@ -24,13 +24,14 @@ API, a profile is still addressed by its name in parameters such as `to_agent`, 
 
 ## Runners
 
-A runner is how a run is executed. AgentWeave supports three agent CLIs:
+A runner is how a run is executed. AgentWeave supports four agent CLIs:
 
 | CLI | Notes |
 |---|---|
 | **Claude Code** (`claude`) | Runs with a pinned, project-local configuration. Your user-level plugins, hooks and skills do not load into agent runs. |
 | **Codex** (`codex`) | Runs over Codex's app-server protocol. |
 | **GitHub Copilot CLI** (`copilot`) | Version 1.0.81 or later. It also offers Gemini, Grok and other models through Copilot. It can send runs to an Anthropic-compatible endpoint with your own key ([below](#bring-your-own-key-copilot)). |
+| **OpenCode** (`opencode`) | Runs in a Hub-owned OpenCode, over the models of the providers it is signed in to, free models included ([below](#opencode)). |
 
 Every new project gets one default runner per CLI. AgentWeave uses the sign-in each CLI already
 has. It does not store provider keys for Claude Code or Codex, and it never reads them. Check which
@@ -64,6 +65,24 @@ A Copilot runner can send its runs to an Anthropic-compatible provider: a base U
 **name** of an environment variable in the Hub's environment that holds the key. The Hub stores
 only the variable's name, never the key, and scrubs the value from everything it records. The
 runner is launchable only while that variable is set.
+
+### OpenCode
+
+An OpenCode runner is created and edited like any other under **Project settings → Runners**. Its
+model list is drawn from the providers OpenCode is signed in to, free models included. The Hub
+warns when OpenCode is missing, too old or signed out.
+
+OpenCode's own sign-ins are detected and used. To set up a provider key without leaving the app, use
+**Project settings → Project → OpenCode sign-ins**. Permission postures apply to OpenCode runs, and
+its spend shows in tokens with an approximate dollar figure
+([Traceability](traceability.md#usage-honestly)).
+
+Runs use a Hub-owned OpenCode. The project setting **The repository's own OpenCode setup**
+(**Project settings → Permissions**) decides whether the OpenCode configuration committed to the
+repository (its `opencode.json` and `.opencode` folder: plugins, agents, commands, rules) applies:
+**Ignored** (the default) or **Honoured**. AgentWeave's permissions, tools and compaction win either
+way, and the repository's `AGENTS.md` instructions are still read. When honoured, and a run changes
+those files, the next turn waits for you to allow it.
 
 ## A new project's builder and checker
 
@@ -227,8 +246,10 @@ Before every run, the Hub assembles its context from its own records, in this or
    `aw-tool` command.
 5. **Its charter.**
 
-When the project has a [knowledge vault](knowledge-vault.md), every run is also told how many
-entries it holds and how to read them.
+When the project has a [knowledge vault](knowledge-vault.md), every run also carries its small
+**Knowledge vault** index (pinned and top promoted lessons) and is told how to search the rest.
+A task's run is also told of other running tasks that touch the same files ([Tasks and
+review](tasks-and-review.md#parallel-tasks)).
 
 ## Profiles creating profiles
 

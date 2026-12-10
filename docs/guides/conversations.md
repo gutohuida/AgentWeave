@@ -85,7 +85,8 @@ The sidebar can be resized or collapsed, and it remembers both.
 ## Starting a thread
 
 Choose **New thread** (**+** in the **Threads** header) and pick the profile to talk to. Nothing is
-created until you send the first message. The new-thread screen offers starters: *Pick up the next
+created until you send the first message; an unsent draft is kept for next time, and a new thread
+carries the last agent and model forward. The new-thread screen offers starters: *Pick up the next
 task*, *Catch up on today*, *Review the latest work*.
 
 A new thread starts on the profile's **default pool entry**. Before the first message you can
@@ -140,6 +141,13 @@ from what the run wrote. Each run has a **trace** button that opens a waterfall 
 tools, permission waits and questions. See [Traceability](traceability.md).
 
 **Stop** in the conversation bar ends a running run.
+
+## Settings proposals
+
+An agent can propose a change to the project's settings with `propose_settings_change`. The
+proposal appears in the conversation, and on the Overview with a badge. You can edit its values and
+remove settings from it, then **Apply** or **Discard** it; nothing changes until you apply.
+Credentials are never proposed.
 
 ## Questions from agents
 

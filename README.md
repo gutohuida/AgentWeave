@@ -22,7 +22,7 @@ of thin air, and no one could say who made it, or why. So AgentWeave grew into t
 run your AI factory in the open: every artifact cared for, every step visible, every decision
 traceable.
 
-AgentWeave is a **local app** where AI coding agents (Claude Code, Codex and GitHub Copilot) work
+AgentWeave is a **local app** where AI coding agents (Claude Code, Codex, GitHub Copilot and OpenCode) work
 on your projects together, **against specifications you approve**. Each task runs in its own git
 worktree, a different agent reviews it, and approving it merges it. Every requirement, task, run,
 piece of evidence and merge is recorded and connected.
@@ -46,7 +46,7 @@ That is the whole install. `agentweave-ai` brings the Hub (the local server and 
 with it. The first launch creates `~/.agentweave/hub/`, starts the app on `http://localhost:8000`,
 registers the directory you ran it from as a project, and opens it. You need Python 3.11+ and at
 least one agent CLI signed in: [Claude Code](https://docs.anthropic.com/en/docs/claude-code),
-[Codex](https://github.com/openai/codex) or [GitHub Copilot CLI](https://github.com/github/copilot-cli).
+[Codex](https://github.com/openai/codex), [GitHub Copilot CLI](https://github.com/github/copilot-cli) or [OpenCode](https://opencode.ai).
 
 Then follow [Your first project](https://gutohuida.github.io/AgentWeave/getting-started/quickstart/):
 three agents, one specification, one merged change.
@@ -73,7 +73,7 @@ requirement's history, the run's transcript and trace, and the reviewer's reason
 
 - **Specifications you approve**: drafted with an agent in conversation, with phases, coverage, drift and folding into current behaviour.
 - **Isolated, reviewed work**: per-task worktrees, dependencies, evidence, quality checks, and approval as a merge.
-- **Agents with a charter**: Claude Code, Codex and Copilot agents, each with a runner, a model and a charter, and permission postures that decide what an agent may do before it asks you.
+- **Agents with a charter**: Claude Code, Codex, Copilot and OpenCode agents, each with a runner, a model and a charter, and permission postures that decide what an agent may do before it asks you.
 - **You in the loop**: agents ask you questions and wait for the answer. Permission requests come to you as cards.
 - **A side panel for every conversation**: what is running and waiting on you, what the agent changed, its files, a local terminal, and any other agent's conversation streaming live.
 - **Dashboards by asking**: any agent turns a question about your project's data into a saved dashboard, and changes it in place when you ask.

@@ -25,6 +25,7 @@ flowchart LR
       claude["Claude Code"]
       codex["Codex"]
       copilot["Copilot CLI"]
+      opencode["OpenCode"]
     end
     repo[("Your repository<br/>worktrees · spec/ · merges")]
     app --> api
@@ -32,8 +33,8 @@ flowchart LR
     api --- db
     plane --- db
     sched --> exec
-    exec --> claude & codex & copilot
-    claude & codex & copilot -->|MCP or aw-tool| plane
+    exec --> claude & codex & copilot & opencode
+    claude & codex & copilot & opencode -->|MCP or aw-tool| plane
     exec --> repo
     mgr --- db
 ```

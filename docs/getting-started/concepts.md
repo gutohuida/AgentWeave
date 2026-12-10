@@ -21,7 +21,7 @@ work moves through them. Every other page assumes it.
     projects by accident.
 
 **Runner**
-:   How a run is executed: one of the CLIs **Claude Code**, **Codex** or **GitHub Copilot**,
+:   How a run is executed: one of the CLIs **Claude Code**, **Codex**, **GitHub Copilot** or **OpenCode**,
     optionally with a model. Every project starts with one default runner per CLI. The Hub uses the
     sign-in the CLI already has.
 
