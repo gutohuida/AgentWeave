@@ -115,7 +115,8 @@ A project can add its own steps under **Project settings → General → Spec st
 The **Pre-mortem** is a manager job, switched on or off per project under **Project settings →
 Manager**, with its own runner and model. When it runs, a fresh reader takes the drafted
 requirements and criteria and the code, assumes the change shipped and failed, and records how.
-You choose when it fires: **Automatic** (when the document leaves the step that writes its
+It runs in two passes, one on the requirements and one for the build, each grounded in this
+project's past lessons and send-backs. You choose when it fires: **Automatic** (when the document leaves the step that writes its
 acceptance criteria) or **Button only**.
 
 - It fires on its own only for a document with no completed pre-mortem. A firing that failed does
@@ -284,6 +285,10 @@ change" with a reason, so current behaviour never silently falls behind what shi
 For work too large for one change, write a **roadmap**: ordered slices, each with its own change
 document. When you approve a slice, **Draft the next slice** asks the slice's author to draft the
 next one as soon as this one's tasks have closed.
+
+An agent that works on an approved roadmap can edit it (reword, reorder, add or remove slices)
+without a new approval; the edit is recorded in its history, and a slice that is building or built
+cannot be touched.
 
 A roadmap shows each slice's progress. A slice is **Not drafted**, **Drafting**, **Approved**,
 **Building** or **Built**, and the roadmap shows the tasks on main out of the slice's total, what it

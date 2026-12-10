@@ -64,7 +64,7 @@ duration and outcome, its send-backs and its evidence. Any run opens its trace a
 the build runs and after it has finished or stopped. Those runs are not in the sidebar's threads:
 the build is how you reach them.
 
-The view's totals show the build's tasks, cost, runs and send-backs, and how many **Need you**. Each
+The build's progress counts approved tasks. The view's totals show the build's tasks, cost, runs and send-backs, and how many **Need you**. Each
 task opens a timeline of its runs and the send-backs between them, and the **Needs you** filter
 narrows the list to the tasks that want your attention.
 
@@ -78,6 +78,12 @@ finished, or with a task that stalled, that the mender gave up on, or that has a
 The build view's **Needs you** count reads the same rule. See
 [Threads](conversations.md#builds).
 
+### Parallel tasks
+
+A task running beside others is told which of them touch the same files. Handing in is refused if
+the work does not merge cleanly with main, and work that lands is merged into the branches of
+running tasks it overlaps, so conflicts surface early.
+
 ## Evidence
 
 Before an agent asks for review, it records **evidence** against the requirement: what it ran, the
@@ -89,6 +95,11 @@ Evidence starts *awaiting review*. It is decided by you, or by an agent you have
 reject evidence*, never by the agent that recorded it. The reviewer's verdict on the task decides
 it: approving accepts the evidence, sending the task back rejects it. Only you can overturn a
 decision, and you must give a reason.
+
+Test evidence names the tests it ran, each marked **fails first** (it must fail without the change)
+or **guard** (it already held). The Hub runs the fails-first tests on the code from before the
+change and flags a contradiction to the reviewer, who also sees the test lines the branch removed.
+Which files count as tests is set by **Project settings → Checks → Test file patterns**.
 
 The **Evidence** view on the Spec tab lists every piece in the project, filterable by state and
 agent, and each one opens to its proof: command, output, commit and diff.
@@ -207,7 +218,8 @@ The first push opens a draft pull request against your main branch. Each approve
 onto the build branch and pushed once the landing checks pass; every push descends from the one
 before it. The pull request is marked ready when every task is pushed, and returned to draft if one
 is sent back. A send-back for a conflict names the branch to merge. The Hub never merges the pull
-request, approves it or changes its base: you merge it on the host. Once it merges, every task
+request, approves it or changes its base: you merge it on the host. Its checks are drawn as
+status marks. Once it merges, every task
 pushed to it reads landed, and a landed task is never landed again. More settings sit beside it:
 
 - **Pull-request host**: *Auto* picks the host from the remote's address; *GitHub* treats the
@@ -247,6 +259,14 @@ A finished task is reviewed by someone who did not write it:
 - **You.** Open the task. Its **Story** shows the runs, the evidence and the checks. Move it to
   approved, or send it back. **Land it** takes a completed task through review and approval in one
   step.
+
+Every send-back carries a **fault side**: the builder's work, the specification, the checks or
+tools, a conflict with other work, or evidence and records only. The reviewer sets it, the Hub's
+rules set it where they can, and the manager's **send-back classifier** labels the unclear ones
+(and past ones, from its Manager entry). The builder can **contest** it, and you can change it on
+the task's history. Only work-side send-backs count against a model in its record.
+
+When the pre-mortem has findings, the reviewer sees them and names which one a send-back matches.
 
 **A profile cannot approve, reject or send back work it produced**, including work it recorded
 evidence for. A task cannot enter review while it is still assigned to its author.

@@ -10,8 +10,8 @@ AgentWeave is one Python package, and it runs as one local app.
 
 - **Python 3.11 or later.**
 - **At least one agent CLI**, installed and signed in: [Claude Code](https://docs.anthropic.com/en/docs/claude-code),
-  [Codex](https://github.com/openai/codex) or [GitHub Copilot CLI](https://github.com/github/copilot-cli)
-  (version 1.0.81 or later). AgentWeave launches these CLIs and uses the sign-in they already
+  [Codex](https://github.com/openai/codex), [GitHub Copilot CLI](https://github.com/github/copilot-cli)
+  (version 1.0.81 or later) or [OpenCode](https://opencode.ai). AgentWeave launches these CLIs and uses the sign-in they already
   have. It does not ask for your provider keys.
 - **git**, for the per-task worktrees and the merge on approval. A project that is not a git
   repository still works, but its agents share one directory and nothing is merged.

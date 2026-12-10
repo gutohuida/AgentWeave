@@ -96,7 +96,7 @@ that merged.
 
     ---
 
-    Claude Code, Codex and GitHub Copilot agents, each bound to a runner, a model and a charter
+    Claude Code, Codex, GitHub Copilot and OpenCode agents, each bound to a runner, a model and a charter
     that says what it answers for.
 
     [:octicons-arrow-right-24: Agents](guides/agents.md)

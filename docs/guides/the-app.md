@@ -113,16 +113,16 @@ The gear in the top bar opens the project's settings:
 
 | Section | What it holds |
 |---|---|
-| **Project** | The project's name and folder. |
+| **Project** | The project's name and folder, and **OpenCode sign-ins** ([OpenCode](agents.md#opencode)). |
 | **Collaboration** | Hop budget, deliveries per turn, whether agents may start jobs, flows and loops, and **Profiles run in parallel**. |
-| **Permissions** | Default permissions and granted reach. |
-| **Checks** and **Landing** | **Main branch** and **Checks** (the quality gate on approval), and how approved work lands: pull requests, the pull-request host, and keeping main in sync with the remote. See [Tasks and review](tasks-and-review.md#pull-request-landing). |
+| **Permissions** | Default permissions, granted reach, and **The repository's own OpenCode setup** ([OpenCode](agents.md#opencode)). |
+| **Checks** and **Landing** | **Main branch** and **Checks** (the quality gate on approval, with **Test file patterns**: [which files count as tests](tasks-and-review.md#evidence)), and how approved work lands: pull requests, the pull-request host, and keeping main in sync with the remote. See [Tasks and review](tasks-and-review.md#pull-request-landing). |
 | **History** | How long traces, test results, agent output and the event log stay in the live database, whether older rows are archived or deleted, and the archive folder. See [Traceability](traceability.md#history-retention). |
 | **Checkpoints**, **Spec steps** | Checkpointing and custom spec steps. |
 | **Manager** | Background jobs the Hub runs with a model: conversation titles, vault distillation, vault reports, the spec vault check, thread chapters, the build retrospective, the pre-mortem, the Overview note and the mender. Each is off until you turn it on and pick a runner. Its **run log** lists what they did. |
 | **Jobs** | The project's scheduled jobs, loops and flows. See [Jobs, loops and flows](jobs-loops-flows.md). |
 | **Traces** and **Logs** | **Traces** is the project-wide trace view and the trace export settings. **Logs** is the raw event stream, with filtering and pausing. See [Traceability](traceability.md). |
-| **Runners** | The CLIs runs use: Claude Code, Codex, GitHub Copilot. A profile's pool is drawn from them. |
+| **Runners** | The CLIs runs use: Claude Code, Codex, GitHub Copilot, OpenCode. A profile's pool is drawn from them. |
 | **Charters** | What each profile is accountable for. |
 | **Instructions** | Rules every profile in this project reads at the start of a session, before its charter. |
 | **Budgets** | Spend and tokens so far, an optional token limit that pauses autonomous work, the agent budget, and the project's **ledger** (what it did and spent). The Overview's spend tile opens it. |

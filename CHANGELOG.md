@@ -9,6 +9,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ---
+## [2.6.0] - 2026-12-10
+
+OpenCode joins Claude, Codex and Copilot as a fourth runner. The knowledge vault becomes something
+agents use: they search it, every turn carries a small index of the lessons that matter, and each
+task's briefing carries the lessons and facts its work touches. Lessons are learned from send-backs,
+each of which now says whose fault it was. Agents can propose settings changes for you to apply, and
+reviewers see whether a change's tests really fail without it.
+
+### Added
+
+- **OpenCode is a fourth runner.** Create an OpenCode runner in the app and pick its model from the
+  providers it is signed in to, OpenCode's free models included. A provider signed in with
+  OpenCode's own login is found without setup, or you add one under **Project settings → OpenCode
+  sign-ins**. The Hub warns before a turn when OpenCode is missing, too old or signed out. Turns run
+  in a Hub-owned OpenCode with the same timeline, tools, permission postures, context meter and
+  background calls as the other runners; spend leads with tokens and an approximate dollar figure.
+  **The repository's own OpenCode setup** (Ignored by default, or Honoured) decides whether a
+  repository's `opencode.json` and `.opencode/` apply.
+- **Agents search the vault.** `vault_search` returns the five best sources and facts for a query,
+  with filters by kind, type, date and source; `vault_map` pages through the vault 50 entries at a
+  time; `vault_fact_uses` lists the requirements citing a fact. Facts carry aliases, and the
+  manager can add them to existing facts in one pass. Every search is recorded for Dashboards.
+- **Lessons have a trigger, a rule and a life cycle.** A lesson is its own vault entry naming the
+  paths, capability or send-back reason it applies to. Build retrospectives and work- or spec-side
+  send-backs produce candidates; a challenger on its own model checks each one; a lesson that
+  repeats or stands long enough is promoted, and one whose files are gone is retired. The vault's
+  Lessons view lists them by state and lets you retire any.
+- **Every turn carries a small vault index.** A **Knowledge vault** section lists pinned lessons
+  first, then the most-used promoted ones. **Index size** is Small (3), Medium (7, the default) or
+  Large (16). From the vault you pin a lesson, unpin it, or keep it out of the index, and see the
+  index exactly as the next turn will carry it.
+- **Task briefings carry what applies.** A build briefing shows up to three matching lessons under
+  *Shown because*, and the facts its requirements cite with their source passages and any warning.
+  The reviewer is shown the same. Whether runs read and name what they were shown is queryable.
+- **Every send-back says whose fault it was**: work, spec, harness, merge or paperwork. The Hub
+  sets the plain cases, a classifier manager job labels the rest from the check output (and can
+  label past send-backs), the builder may contest, and you can overrule. The model record charges a
+  model only for work-side send-backs, and spec-side ones to the model that wrote the spec.
+- **Agents propose settings changes; you apply them.** A proposal appears in its conversation and
+  on the Overview (with a badge counting open ones), showing each setting's current and proposed
+  value and why. You can edit values or drop settings, then **Apply** (validated as its own screen
+  would) or discard. Agents still cannot change a setting themselves.
+- **Evidence is shown to fail without the change.** Test evidence names its tests, each expected to
+  fail first or to pass as a guard. At hand-in the Hub runs them on the code before the change and
+  flags any outcome that contradicts its mark to the reviewer, who also sees the test lines the
+  change removed and the tests it no longer runs. **Test file patterns** says which files are tests.
+- **Parallel tasks see what their siblings changed.** A builder is told when another running task
+  touches the same files, a hand-in that would not merge cleanly is refused, and landed work is
+  merged into running branches it overlaps, with a note to their builders.
+- **The pre-mortem learns from this project's past.** It runs once on requirements and once on the
+  build's tasks, given the lessons and send-backs that match. Reviewers see its findings, and a
+  send-back says which finding it matches; a saved dashboard shows which came true.
+- **An approved roadmap can be edited without re-approval** by an agent working on it, as long as
+  no Building or Built slice is touched. The roadmap page can now move an Approved slice too.
+
+### Changed
+
+- **Pull-request checks are status marks** with a word, icon and colour, each opening its run, on
+  the build screen, the spec page and the task view.
+- **The new-thread screen keeps what you left** — text, agent and choices — and a new thread starts
+  with the last thread's agent, model, effort and permissions, remembered per project.
+- **A build's progress counts approved tasks**, landed or waiting to land.
+- **The conversation view lands at the start of the agent's answer** instead of following its end.
+- The Overview's profile list and status panel, and the spec side panel's loading state, are
+  redrawn.
+
+### Fixed
+
+- Taking a roadmap's *draft the next slice* offer always opens a new conversation for the slice.
+- A client resetting during connection no longer leaves the Hub running with no listener on Windows
+  (F1226).
+- OpenCode writing its sessions no longer makes every model lookup re-run it, which slowed the whole
+  app (F1227).
+
+---
 ## [2.5.0] - 2026-12-03
 
 The Hub stays fast and bounded as a project's history grows. Pull-request builds land every task

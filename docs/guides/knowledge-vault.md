@@ -83,11 +83,34 @@ fact stands, or refers it to you under **Review → Reports**.
 
 ## Searching
 
+Agents search the vault with `vault_search` before guessing: a few words, up to five hits, facts
+first, each with the lines it cites. Facts carry **aliases**, other words for the same thing, which
+searches match too; **Add aliases** under **Project settings → Manager** gives every fact without
+them one to five. `vault_map` browses a page at a time, and `vault_fact_uses` names the
+requirements that cite a fact.
+
 The Vault search matches the text you type, ignoring case; it does not match meaning. It lists
 **Facts** whose claim contains the text (with the text marked), and **Documents** whose name,
 opening or text contains it. A document whose text matches shows its first three matching lines
 with line numbers, and how many more match. Archived sources, and the text of private sources held
 on another machine, are not searched. Type at least two characters.
+
+## Lessons
+
+A **lesson** is a vault entry with a *trigger* (when it applies) and a *rule* (what to do). The
+**build retrospective** writes new ones as **candidates**; each is then challenged and either
+**promoted** or **rejected**. Open **Lessons** in the Vault to filter by state. A lesson that no
+longer holds is **retired** from its page. Only promoted lessons reach agents.
+
+### What agents are given
+
+Every turn carries a small **Knowledge vault** index: the lessons you pinned, then the top promoted
+lessons. The **Profiles' index** view in the Vault shows it as the next turn carries it. **Pin**
+a lesson to keep it in, or **Keep out** to hold it out of the index (it stays promoted and
+searchable). **Size** sets how many lessons fit: **Small** (3), **Medium** (7) or **Large** (16).
+
+A task's briefing also carries up to three lessons that match it, each with a *Shown because* line,
+and the facts its requirements cite.
 
 ## Checking specifications against the vault
 

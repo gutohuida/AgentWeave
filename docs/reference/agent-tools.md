@@ -67,7 +67,7 @@ carry **outbound intent only**. There is no tool for reading an inbox.
 | `record_evidence(identifier, summary?, kind?, locator?, document?, task_id?, command?, output?, covers?)` | Record what shows a requirement is satisfied: the command, its output, and whether it covers the requirement fully or partly. |
 | `list_evidence(identifier?, document?, review_state?)` | Read the project's evidence. |
 | `decide_evidence(evidence_id, decision, reason?)` | Accept or reject someone else's evidence. Needs the *accept or reject evidence* grant, and never works on the profile's own evidence. |
-| `amend_spec_document(path, op, reason, how_to_check, …)` | Tester turns only: add a task, or add or change a scenario, from what testing found. Amendments wait for your review. |
+| `amend_spec_document(path, op, reason, how_to_check, …)` | Tester turns only: add a task, or add or change a scenario, from what testing found. Amendments wait for your review, except op `edit_roadmap`: on an approved roadmap you work on, it edits the slices and text at once, without re-approval, recorded with the reason. |
 | `report_cannot_satisfy(path, criterion, reason)` | Say a criterion cannot be met as written, and why. |
 | `record_reconcile(path, summary, gaps?)` | Record what comparing an approved change with its code found. Advisory. |
 | `acknowledge_spec_gap(path, code, where, reason)` | Leave one gap of a document the profile wrote open on purpose, with a reason. It shows as acknowledged and counts as handled for readiness, until the gap is fixed. Not for refusals, unreviewed amendments or vault warnings. |
@@ -88,7 +88,9 @@ carry **outbound intent only**. There is no tool for reading an inbox.
 
 | Tool | Purpose |
 |---|---|
-| `vault_map()` | List the vault's entries. |
+| `vault_search(query, kind?, type?, since?, source?, state?)` | Search the vault: up to five hits, facts first, each with the lines it cites. `state` answers lessons in that state instead of promoted ones. |
+| `vault_map(cursor?, kind?, type?, since?, source?)` | Browse the vault's entries a page at a time (50); pass `next_cursor` back as `cursor`. |
+| `vault_fact_uses(fact_id)` | The requirements that cite one fact. |
 | `vault_read(entry_id, offset?)` | Read one entry, up to 50,000 characters per page. |
 | `vault_report(entry_id, message)` | Report an entry that looks wrong. |
 | `vault_add(paths, distil, visibility?, type?, dated?)` | Add files to the vault by path. |

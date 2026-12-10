@@ -108,9 +108,9 @@ in whole days, and what happens to older rows: **archive** or **delete**.
 - Spend leads with each harness's own unit: **dollars** for Claude, **AI credits** for Copilot,
   **total tokens** (cached input included) for Codex. Hover a Codex figure for its fresh input,
   cached input, output and reasoning tokens.
-- A Copilot or Codex figure carries a dollar estimate after it, marked approximate, for example
+- A Copilot, Codex or OpenCode figure carries a dollar estimate after it, marked approximate, for example
   *340 AI credits (≈ $3.40)*. Copilot is priced at $0.01 a credit; Codex at its model's input,
-  cached-input and output prices. The estimate is fixed when the turn is recorded. A Codex turn
+  cached-input and output prices. OpenCode shows tokens, with its dollar figure marked approximate. The estimate is fixed when the turn is recorded. A Codex turn
   with no token breakdown, or on a model with no price, has no estimate and counts as unpriced.
 - A Claude figure is a bill when the turn ran on an API key or paid extra usage, and is marked
   approximate when it ran on a subscription's included allowance or the Hub cannot tell.

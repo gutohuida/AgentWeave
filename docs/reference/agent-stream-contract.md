@@ -4,7 +4,7 @@ description: How runner output becomes ordered stream events, and how context us
 
 # Agent stream and context contracts
 
-The Hub normalizes every runner's output as it parses it. Claude Code, Codex and GitHub Copilot
+The Hub normalizes every runner's output as it parses it. Claude Code, Codex, GitHub Copilot and OpenCode
 therefore expose the same stream-event contract and the same context-usage contract, even though
 their native formats differ.
 
