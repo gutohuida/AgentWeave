@@ -41,13 +41,16 @@ class Estimate:
 
 #: Bumped (to the date of the edit) with every change to `CODEX_PRICES`; part of each Codex
 #: turn's `price_ref`, so a stored estimate names the table it was priced by.
-PRICE_TABLE_VERSION = "2026-12-02"
+PRICE_TABLE_VERSION = "2026-12-12"
 
-#: OpenAI's Standard-tier API prices, short context (<= 272K input tokens, which is every Codex
-#: model's whole window), read from https://developers.openai.com/api/docs/pricing on 2026-12-02,
-#: for the Codex models in `model_catalog.py`'s fallback list and the CLI's own models cache.
+#: OpenAI's Standard-tier API prices, short context (<= 272K input tokens), read from
+#: https://developers.openai.com/api/docs/pricing on 2026-12-02 (`gpt-6.3-astra` added 2026-12-12),
+#: for the Codex models in `model_catalog.py`'s fallback list and the CLI's own models cache. Three
+#: of them now have 500K windows (CLI 0.177.3) and a dearer long-context tier above 272K, which this
+#: table does not model: a turn past 272K is estimated at the short-context price.
 #: Keyed by the model id as `turn_usage.model` records it.
 CODEX_PRICES: Dict[str, CodexPrice] = {
+    "gpt-6.3-astra": CodexPrice(8.00, 0.40, 40.00),
     "gpt-6.2-astra": CodexPrice(8.00, 0.40, 40.00),
     "gpt-6.2-sol": CodexPrice(2.00, 0.10, 10.00),
     "gpt-6.1-terra": CodexPrice(1.00, 0.05, 5.00),

@@ -83,7 +83,7 @@ def test_the_fallback_offers_opencodes_free_models_as_provider_slash_model():
     # No cache (conftest points the path at a missing file): the literal probed list.
     models = _models()
     assert models == {m.id: m for m in CATALOG["opencode"].models}
-    assert len(models) == 10
+    assert len(models) == 11
     assert all(model_id.startswith("opencode/") for model_id in models)
     assert {m.detail for m in models.values()} == {"OpenCode's free models"}
     assert [m.id for m in models.values() if m.default] == ["opencode/big-pickle"]

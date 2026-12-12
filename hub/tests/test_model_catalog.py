@@ -188,8 +188,8 @@ class TestCopilotCatalog:
         entry = get_provider("copilot")
         assert entry is not None
         ids = {m.id for m in entry.models}
-        # A sample of `evidence/help-config.txt`'s `model` list (build 1.0.88).
-        assert {"claude-haiku-4.5", "gpt-5.5", "mai-code-1.1-flash", "gemini-3.8-flash"} <= ids
+        # A sample of `tests/fixtures/copilot/help-config-1.0.125.txt`'s `model` list.
+        assert {"claude-haiku-4.5", "gpt-5.6-sol", "mai-code-1.1-flash", "gemini-3.8-flash"} <= ids
 
     def test_copilot_permissions_match_codex_but_default_to_workspace(self):
         copilot = get_provider("copilot").control("permission_mode")
