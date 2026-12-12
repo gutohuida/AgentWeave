@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
@@ -144,11 +145,10 @@ def test_a_system_prompt_too_long_for_the_command_line_goes_before_the_data():
 @pytest.mark.parametrize("cli", ["codex", "copilot"])
 def test_a_cli_with_no_system_channel_reads_the_instructions_first(cli, monkeypatch):
     monkeypatch.setattr(
-        "hub.runner_adapters.copilot.copilot_one_shot_command",
-        lambda *, prompt, model, custom_instructions: ["copilot", "-p", prompt],
+        "hub.copilot_probe.resolve_copilot_executable", lambda override: Path("copilot")
     )
     cmd = build_worker_command(cli=cli, model=None, prompt="data", system="Judge the sky.")
-    assert "Judge the sky.\n\ndata" in cmd
+    assert cmd.stdin == "Judge the sky.\n\ndata"  # on stdin, as every one-shot's (#54)
 
 
 @pytest.mark.asyncio

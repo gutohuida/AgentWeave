@@ -116,7 +116,7 @@ def test_the_claude_command_asks_for_json_and_is_not_an_agent_turn():
         assert forbidden not in cmd
 
 
-def test_the_codex_command_asks_for_jsonl_and_passes_the_prompt_positionally():
+def test_the_codex_command_asks_for_jsonl_and_passes_the_prompt_on_stdin():
     cmd = build_worker_command(
         cli="codex",
         model="gpt-5.6-terra",
@@ -124,7 +124,8 @@ def test_the_codex_command_asks_for_jsonl_and_passes_the_prompt_positionally():
         output_schema_path="C:/tmp/checkpoint-schema.json",
     )
     assert cmd[:4] == ["codex", "exec", "--skip-git-repo-check", "--json"]
-    assert cmd[-1] == "hi"
+    assert cmd[-1] == "-", "`-` tells codex its prompt is on stdin (GitHub #54)"
+    assert cmd.stdin == "hi"
     assert "--ephemeral" in cmd
     assert [cmd[cmd.index("--sandbox") + 1], cmd[cmd.index("--output-schema") + 1]] == [
         "read-only",
@@ -495,7 +496,8 @@ def copilot_exe(monkeypatch):
 def test_the_copilot_worker_command_offers_no_tool(copilot_exe):
     cmd = build_worker_command(cli="copilot", model="auto", prompt="P")
     assert cmd[0] == copilot_exe, "the platform executable, never the npm shim"
-    assert cmd[1:3] == ["-p", "P"]
+    assert "-p" not in cmd and "P" not in cmd, "the prompt is piped, never an argument (#54)"
+    assert cmd.stdin == "P"
     assert "--excluded-tools=builtin:*,mcp:*,custom:*" in cmd
     assert not any(arg.startswith("--available-tools") for arg in cmd)
     assert "--no-custom-instructions" in cmd
