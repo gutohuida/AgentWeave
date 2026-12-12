@@ -48,7 +48,7 @@ from .base import (
     StreamTransport,
     probe_binary,
 )
-from .one_shot import WorkerUsage, _int_or_none, with_system
+from .one_shot import OneShotCommand, WorkerUsage, _int_or_none, with_system
 
 
 def parse_codex_envelope(stdout: str) -> Tuple[Optional[str], WorkerUsage, Optional[str]]:
@@ -306,7 +306,9 @@ class CodexAdapter(RunnerAdapter):
         schema: Optional[Dict[str, Any]] = None,
     ) -> List[str]:
         # No system-prompt channel in a one-shot: the instructions go before the data.
-        prompt = with_system(system, prompt)
+        # The prompt goes on stdin, `-` naming it there: an argument is capped by Windows' 32,767-
+        # character command line (GitHub #54, F682 for Claude).
+        stdin = neutralise_file_mentions(with_system(system, prompt))
         if purpose == "worker":
             cmd = [self.binary, "exec", "--skip-git-repo-check", "--json"]
             cmd += ["--ephemeral", "--sandbox", "read-only"]
@@ -314,12 +316,12 @@ class CodexAdapter(RunnerAdapter):
                 cmd += ["--output-schema", output_schema_path]
             if model:
                 cmd += ["--model", model]
-            return cmd + [neutralise_file_mentions(prompt)]
+            return OneShotCommand(cmd + ["-"], stdin=stdin)
         # JSON too, so the title call's usage is read and counted (F240).
         cmd = [self.binary, "exec", "--skip-git-repo-check", "--json", "--sandbox", "read-only"]
         if model:
             cmd += ["--model", model]
-        return cmd + [neutralise_file_mentions(prompt)]
+        return OneShotCommand(cmd + ["-"], stdin=stdin)
 
     def parse_one_shot(self, stdout: str) -> Tuple[Optional[str], WorkerUsage, Optional[str]]:
         return parse_codex_envelope(stdout)
