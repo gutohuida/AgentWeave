@@ -39,13 +39,14 @@ from .base import (
     RunnerAdapter,
     StreamTransport,
 )
-from .one_shot import WorkerUsage, with_system
+from .one_shot import OneShotCommand, WorkerUsage, with_system
 
 #: A Copilot one-shot call, offered **no tool** (`a-copilot-agent-runs-over-acp` D14). Tools
 #: are removed by `--excluded-tools`, which always wins; `--available-tools=` is never used, because
 #: an empty value means *no filter* (`app.js`'s `Y0`) and, with `--allow-all-tools`, would approve
-#: every built-in tool on an untrusted transcript (F420). `--allow-all-tools` is required for `-p`,
-#: and with every tool excluded it grants nothing. Task 1.2's capture confirmed zero tools.
+#: every built-in tool on an untrusted transcript (F420). `--allow-all-tools` is required for a
+#: non-interactive run, and with every tool excluded it grants nothing. Task 1.2's capture confirmed
+#: zero tools.
 COPILOT_ONE_SHOT_FLAGS: Tuple[str, ...] = (
     "--output-format",
     "json",
@@ -59,25 +60,30 @@ COPILOT_ONE_SHOT_FLAGS: Tuple[str, ...] = (
 
 def copilot_one_shot_command(
     *, prompt: str, model: Optional[str], custom_instructions: bool
-) -> List[str]:
-    """`copilot -p` for a one-shot call. `cmd[0]` is the absolute platform executable, never the
-    bare `copilot` that `resolve_executable` would resolve to the npm shim. Raises
-    `CopilotExecutableNotFound` (a `FileNotFoundError`) when there is none; the callers turn that
-    into their own "could not spawn" outcome.
+) -> OneShotCommand:
+    """A non-interactive `copilot` one-shot call, its prompt on stdin. `cmd[0]` is the absolute
+    platform executable, never the bare `copilot` that `resolve_executable` would resolve to the
+    npm shim. Raises `CopilotExecutableNotFound` (a `FileNotFoundError`) when there is none; the
+    callers turn that into their own "could not spawn" outcome.
+
+    The prompt is piped, not passed after `-p`: a checkpoint's transcript runs to 60,000
+    characters and Windows caps a command line at 32,767, so `-p <prompt>` failed `WinError 206`
+    (GitHub #54, as F682 was for Claude). With no `-p`, Copilot 1.0.x runs piped stdin as the
+    prompt non-interactively and answers the same JSONL envelope (checked live with a 41,000-
+    character prompt).
 
     `custom_instructions=False` adds `--no-custom-instructions`: the worker wants none, while the
     titler runs in the project's directory precisely so the project's memory applies.
     """
     from .. import copilot_probe
 
-    cmd = [str(copilot_probe.resolve_copilot_executable(None)), "-p"]
-    cmd.append(neutralise_file_mentions(prompt))
+    cmd = [str(copilot_probe.resolve_copilot_executable(None))]
     cmd += list(COPILOT_ONE_SHOT_FLAGS)
     if not custom_instructions:
         cmd.append("--no-custom-instructions")
     if model and model != "auto":
         cmd += ["--model", model]
-    return cmd
+    return OneShotCommand(cmd, stdin=neutralise_file_mentions(prompt))
 
 
 def copilot_one_shot_env(config: Optional[Mapping[str, Any]] = None) -> Dict[str, str]:

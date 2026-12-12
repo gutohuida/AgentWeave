@@ -54,8 +54,9 @@ def test_codex_command_is_a_one_shot_prompt() -> None:
         "--json",
         "--sandbox",
         "read-only",
-        "P",
+        "-",
     ]
+    assert cmd.stdin == "P"  # on stdin, so no command-line cap applies (GitHub #54)
 
 
 def test_an_unsupported_cli_builds_nothing() -> None:
