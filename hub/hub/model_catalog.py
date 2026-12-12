@@ -61,11 +61,12 @@ Model IDs and context windows below are live-verified, not authored from memory:
   control's values by model, not just by provider — flagged as a follow-up, not done here.
 - OpenCode (`opencode-is-a-fourth-runner`, Contract): read at runtime from OpenCode's own cache of
   the models.dev catalogue, `$XDG_CACHE_HOME/opencode/models.json`, else
-  `~/.cache/opencode/models.json` (the same file on Windows; probed 2026-12-03, v2.4.4). Ids are
+  `~/.cache/opencode/models.json` (the same file on Windows; probed 2026-12-03, v2.4.4; v2.5.1 no
+  longer writes it, 2026-12-12). Ids are
   `<provider>/<model>`, as `opencode models` prints them. Only the providers a project's OpenCode
   can reach are offered (`opencode_sources`): its free `opencode` provider always, its models
-  costing nothing and not deprecated -- exactly the ten `opencode models` listed with no sign-in
-  on 2026-12-03 -- and each model's `detail` says where it comes from. OpenCode's effort levels
+  costing nothing and not deprecated -- exactly the eleven `opencode models` listed with no
+  sign-in on 2026-12-12 (v2.5.1) -- and each model's `detail` says where it comes from. OpenCode's effort levels
   differ per model, so each model declares its own (`ModelDescriptor.efforts`, from its
   `reasoning_options`), within the provider control's values, which `validate_overrides` holds
   an effort to. The literal below is the fallback for a machine with no cache.
@@ -199,42 +200,46 @@ WORKSPACE_PERMISSION_MODE = "workspace"
 # per-run override the composer sends.
 FULL_ACCESS_PERMISSION_MODE = "bypassPermissions"
 
-# The model ids `copilot help config` printed under `model` (build 1.0.98, 2026-10-16; first
-# refreshed from 1.0.94-3 in `the-copilot-catalog-tracks-the-cli`), in its order. The newest help, not the
-# build the Hub spawns: the list is the service's, and every model an older build offers live
-# is in it (fix-D5, wpc3-c). A model that leaves it keeps working where it is stored (wpc3-b).
+# The model ids `copilot help config` printed under `model` (build 1.0.125, 2026-12-12; 1.0.98 on
+# 2026-10-16, first refreshed from 1.0.94-3 in `the-copilot-catalog-tracks-the-cli`), in its order. The
+# newest help, not the build the Hub spawns: the list is the service's, and every model an older build
+# offers live is in it (fix-D5, wpc3-c). A model that leaves it keeps working where it is stored (wpc3-b).
 _COPILOT_MODEL_IDS: Tuple[str, ...] = (
     "claude-sonnet-5.5",
     "claude-sonnet-5",
+    "claude-fable-5.2",
     "claude-fable-5.1",
     "claude-fable-5",
     "claude-opus-5.5",
-    "claude-opus-5",
     "claude-opus-4.8",
     "claude-opus-4.8-fast",
     "claude-sonnet-4.6",
     "claude-haiku-5.5",
     "claude-haiku-4.5",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
     "gpt-6.1-sol",
+    "gpt-6.1-terra",
     "gpt-6-sol",
     "gpt-6-luna",
     "gpt-6-astra",
     "gpt-5.6-sol",
-    "gpt-5.6-terra",
     "gpt-5.6-luna",
-    "gpt-5.5",
-    "gpt-5.4",
-    "gpt-5.4-mini",
     "gpt-5.3-codex",
-    "gpt-5-mini",
+    "mai-code-2",
+    "mai-code-2-flash",
     "mai-code-1.1-flash",
+    "gemini-4-neon",
+    "gemini-4-hydrogen",
+    "gemini-4-carbon",
     "gemini-4-argon",
     "gemini-3.8-flash",
-    "gemini-3.7-flash",
     "grok-4.7",
     "grok-4.6",
-    "grok-4.5",
     "kimi-k3",
+    "claude-mythos-5",
+    "claude-mythos-5.1",
+    "claude-mythos-5.2",
 )
 
 _UPPERCASE_WORDS = {"gpt", "mai"}
@@ -266,8 +271,10 @@ def _opencode_efforts(levels: Tuple[str, ...]) -> Tuple[str, ...]:
     return tuple(e for e in OPENCODE_EFFORTS if e in levels or e == OPENCODE_DEFAULT_EFFORT)
 
 
-# The fallback: the ten models `opencode models` printed with no sign-in (v2.4.4, 2026-12-03), each
-# with the window and effort levels the cache it read declared.
+# The fallback: the eleven models `opencode models` printed with no sign-in (v2.5.1, 2026-12-12), each
+# with the window and effort levels models.dev declared for it that day. v2.5.1 also prints three
+# models models.dev marks deprecated (flint-40b, seaglass-alpha, tinsel-alpha), which the runtime
+# read skips (`opencode_sources`), so they are not offered here either.
 _OPENCODE_FREE_MODELS: Tuple[ModelDescriptor, ...] = tuple(
     ModelDescriptor(
         id=f"{OPENCODE_FREE_PROVIDER}/{model_id}",
@@ -280,15 +287,16 @@ _OPENCODE_FREE_MODELS: Tuple[ModelDescriptor, ...] = tuple(
     for model_id, label, window, levels in (
         ("big-pickle", "Big Pickle", 200_000, ()),
         ("deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash Free", 200_000, ("low", "high", "max")),
-        (
-            "flint-40b-free",
-            "Flint 40B Free",
-            262_144,
-            ("low", "medium", "high", "xhigh", "max"),
-        ),
+        ("flint-v1.1-free", "Flint 1.1 Free", 262_144, ()),
         ("hy4-flash-free", "Hy4 flash Free", 1_048_576, ("none", "high")),
         ("iceman-free", "Iceman Free", 262_144, ()),
         ("mimo-v2.6-flash-free", "MiMo-V2.6-Flash Free", 200_000, ()),
+        (
+            "muse-ember-1.1-free",
+            "Muse Ember 1.1 Free",
+            1_048_576,
+            ("minimal", "low", "medium", "high", "xhigh", "max"),
+        ),
         ("nemotron-3.5-lightning-free", "Nemotron 3.5 Lightning Free", 262_144, ()),
         (
             "nemotron-3.5-super-vl-free",
@@ -296,12 +304,7 @@ _OPENCODE_FREE_MODELS: Tuple[ModelDescriptor, ...] = tuple(
             1_048_576,
             ("none", "minimal", "low", "medium", "high", "xhigh"),
         ),
-        (
-            "seaglass-alpha-free",
-            "Seaglass Alpha Free",
-            1_048_576,
-            ("minimal", "low", "medium", "high", "xhigh", "max"),
-        ),
+        ("subq-savant-1.4-free", "SubQ Savant 1.4 Free", 4_194_304, ("low", "high", "max")),
         (
             "tidepool-alpha-free",
             "Tidepool Alpha Free",
@@ -347,12 +350,17 @@ CATALOG: Dict[str, ProviderDescriptor] = {
                 label="Haiku 4.5",
                 context_window=200_000,
             ),
+            # Verified 2026-12-12 (CLI 2.1.346): `--model fable` and `--model claude-fable-5-2`
+            # both ran as `claude-fable-5-2` with `modelUsage.contextWindow` 1,000,000. CLI
+            # 2.1.301 does not know it (`unrecognized_model`) and still resolves `fable` to 5.1.
             ModelDescriptor(
-                id="claude-fable-5-1",
-                label="Fable 5.1",
+                id="claude-fable-5-2",
+                label="Fable 5.2",
                 aliases=("fable",),
                 context_window=1_000_000,
             ),
+            # The alias moved on with 2.1.346; the full name still resolves.
+            ModelDescriptor(id="claude-fable-5-1", label="Fable 5.1", context_window=1_000_000),
             # The previous generation, kept because the CLI still resolves both (verified
             # 2026-09-23) and runner records name `claude-opus-5`; the aliases moved on with it.
             ModelDescriptor(id="claude-sonnet-5", label="Sonnet 5", context_window=1_000_000),
@@ -403,12 +411,16 @@ CATALOG: Dict[str, ProviderDescriptor] = {
     "codex": ProviderDescriptor(
         provider="codex",
         label="Codex CLI",
-        # The fallback: `codex debug models` of CLI 0.163.0 (2026-10-16, an empty CODEX_HOME), its
+        # The fallback: `codex debug models` of CLI 0.177.3 (2026-12-12, an empty CODEX_HOME), its
         # `visibility: "list"` entries in `priority` order, the first as default (module docstring).
         models=(
             ModelDescriptor(
-                id="gpt-6.1-sol", label="GPT-6.1-Sol", context_window=272_000, default=True
+                id="gpt-6.3-astra", label="GPT-6.3-Astra", context_window=272_000, default=True
             ),
+            ModelDescriptor(id="gpt-6.2-sol", label="GPT-6.2-Sol", context_window=500_000),
+            ModelDescriptor(id="gpt-6.2-astra", label="GPT-6.2-Astra", context_window=272_000),
+            ModelDescriptor(id="gpt-6.1-terra", label="GPT-6.1 Terra", context_window=500_000),
+            ModelDescriptor(id="gpt-6.1-sol", label="GPT-6.1-Sol", context_window=500_000),
             ModelDescriptor(id="gpt-6-astra", label="GPT-6-Astra", context_window=272_000),
             ModelDescriptor(id="gpt-6-sol", label="GPT-6-Sol", context_window=272_000),
             ModelDescriptor(id="gpt-6-luna", label="GPT-6-Luna", context_window=272_000),
@@ -446,8 +458,8 @@ CATALOG: Dict[str, ProviderDescriptor] = {
         ),
     ),
     # `a-copilot-agent-runs-over-acp` design D13. The model list is the one `copilot help config`
-    # prints (build 1.0.98 since 2026-10-16; 1.0.94-3 in `the-copilot-catalog-tracks-the-cli`;
-    # first 1.0.88), captured in `tests/fixtures/copilot/help-config-1.0.98.txt`. It is a literal,
+    # prints (build 1.0.125 since 2026-12-12; 1.0.98 from 2026-10-16; 1.0.94-3 in `the-copilot-catalog-tracks-the-cli`;
+    # first 1.0.88), captured in `tests/fixtures/copilot/help-config-1.0.125.txt`. It is a literal,
     # not a runtime read: Copilot keeps no model file to read, and printing the list costs a
     # spawn, which a read route must not do. Drift is checked by
     # `scripts/check_model_catalog.py --provider copilot`. Every window is `None` because Copilot
