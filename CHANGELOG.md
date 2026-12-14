@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ---
+## [2.6.1] - 2026-12-14
+
+A small release: long Copilot and Codex background calls no longer fail on Windows, and the model
+catalog is refreshed to the newest Claude Code, Codex, Copilot and OpenCode CLIs.
+
+### Changed
+
+- **The model catalog matches the newest CLIs** (Claude Code 2.1.346, Codex 0.177.3, Copilot
+  1.0.125, OpenCode 2.5.1). Claude offers `claude-fable-5-2`, and the `fable` alias now runs it.
+  Codex's list starts with its new default `gpt-6.3-astra` (priced, so its spend is shown in
+  dollars), and `gpt-6.1-sol`'s context window is 500K. Copilot's list is the 35 models Copilot
+  itself names; OpenCode's free models are refreshed. A model you already chose that left a list
+  keeps working.
+
+### Fixed
+
+- **A long Copilot or Codex conversation gets its checkpoint summary again on Windows.** Copilot
+  and Codex background calls (checkpoints, titles and other one-shot calls) put their prompt on the
+  command line, which Windows caps at 32,767 characters; a checkpoint prompt is far longer, so it
+  failed with `WinError 206` and the conversation kept only its Hub-made title. The prompt now goes
+  in on stdin, as Claude's and OpenCode's already did. (#54)
+
+---
 ## [2.6.0] - 2026-12-10
 
 OpenCode joins Claude, Codex and Copilot as a fourth runner. The knowledge vault becomes something
