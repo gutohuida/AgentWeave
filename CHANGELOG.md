@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ---
+## [2.6.2] - 2026-12-22
+
+A small release: Claude Opus 5.6 and Sonnet 5.6 are in the model catalog, and the `opus` and
+`sonnet` aliases run them.
+
+### Changed
+
+- **Claude offers Opus 5.6 and Sonnet 5.6** (`claude-opus-5-6`, `claude-sonnet-5-6`, each with a
+  1M context window), matching Claude Code 2.1.355. The `opus` and `sonnet` aliases now run them,
+  and Sonnet 5.6 is the default Claude model, so the mender runs on it when you have not chosen
+  its model. Opus 5.5 and Sonnet 5.5 stay in the list, and a runner or agent already set to
+  either keeps working. Update Claude Code to 2.1.355 or later; older versions still send the
+  aliases to 5.5. (#58)
+
+---
 ## [2.6.1] - 2026-12-14
 
 A small release: long Copilot and Codex background calls no longer fail on Windows, and the model
