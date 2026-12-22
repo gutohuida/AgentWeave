@@ -43,20 +43,24 @@ class TestCatalogCoverage:
         assert model_context_window("claude", "claude-fable-5") == 1_000_000
         # Live-verified 2026-09-23 via Claude's own result event.
         assert model_context_window("claude", "claude-opus-5-5") == 1_000_000
+        assert model_context_window("claude", "claude-opus-5-6") == 1_000_000
+        assert model_context_window("claude", "claude-sonnet-5-6") == 1_000_000
         assert model_context_window("claude", "claude-fable-5-1") == 1_000_000
         # Live-verified via Claude's own result event.
         assert model_context_window("claude", "claude-sonnet-5") == 1_000_000
         assert model_context_window("claude", "claude-haiku-4-5-20251001") == 200_000
 
-    def test_sonnet_5_5_is_offered_and_owns_the_sonnet_alias_and_the_default(self):
-        """F507/F575. Live-verified 2026-10-10 (CLI 2.1.291): `--model claude-sonnet-5-5` and
-        `--model sonnet` both answered with `modelUsage["claude-sonnet-5-5"]`, window 1,000,000.
-        `claude-sonnet-5` stays declared, as the previous generation runner records name."""
+    def test_sonnet_5_6_is_offered_and_owns_the_sonnet_alias_and_the_default(self):
+        """Live-verified 2026-12-22 (CLI 2.1.355): `--model claude-sonnet-5-6` and `--model sonnet`
+        both answered with `modelUsage["claude-sonnet-5-6"]`, window 1,000,000. Sonnet 5.5
+        (F507/F575) and `claude-sonnet-5` stay declared, as the generations runner records name."""
         claude = get_provider("claude")
+        assert claude.model("claude-sonnet-5-6").label == "Sonnet 5.6"
+        assert claude.model("sonnet").id == "claude-sonnet-5-6"
+        assert [m.id for m in claude.models if m.default] == ["claude-sonnet-5-6"]
+        assert model_context_window("claude", "claude-sonnet-5-6") == 1_000_000
         assert claude.model("claude-sonnet-5-5").label == "Sonnet 5.5"
-        assert claude.model("sonnet").id == "claude-sonnet-5-5"
-        assert [m.id for m in claude.models if m.default] == ["claude-sonnet-5-5"]
-        assert model_context_window("claude", "claude-sonnet-5-5") == 1_000_000
+        assert claude.model("opus").id == "claude-opus-5-6"
         assert claude.model("claude-sonnet-5").id == "claude-sonnet-5"
 
 
