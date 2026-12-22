@@ -319,6 +319,21 @@ CATALOG: Dict[str, ProviderDescriptor] = {
         provider="claude",
         label="Claude Code",
         models=(
+            # Verified 2026-12-22 (CLI 2.1.346): `--model claude-opus-5-6` and
+            # `--model claude-sonnet-5-6` ran as themselves with `modelUsage.contextWindow`
+            # 1,000,000, the CLI warning `unrecognized_model` on stderr while still running them.
+            # That CLI resolves `opus` and `sonnet` to 5.5, so the aliases and the default stay
+            # there until the CLI moves them (as with Haiku 5.5 and Fable 5.2 below).
+            ModelDescriptor(
+                id="claude-opus-5-6",
+                label="Opus 5.6",
+                context_window=1_000_000,
+            ),
+            ModelDescriptor(
+                id="claude-sonnet-5-6",
+                label="Sonnet 5.6",
+                context_window=1_000_000,
+            ),
             ModelDescriptor(
                 id="claude-opus-5-5",
                 label="Opus 5.5",

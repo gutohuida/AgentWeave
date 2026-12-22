@@ -43,6 +43,8 @@ class TestCatalogCoverage:
         assert model_context_window("claude", "claude-fable-5") == 1_000_000
         # Live-verified 2026-09-23 via Claude's own result event.
         assert model_context_window("claude", "claude-opus-5-5") == 1_000_000
+        assert model_context_window("claude", "claude-opus-5-6") == 1_000_000
+        assert model_context_window("claude", "claude-sonnet-5-6") == 1_000_000
         assert model_context_window("claude", "claude-fable-5-1") == 1_000_000
         # Live-verified via Claude's own result event.
         assert model_context_window("claude", "claude-sonnet-5") == 1_000_000
