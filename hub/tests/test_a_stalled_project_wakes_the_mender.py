@@ -227,7 +227,7 @@ async def test_a_stall_wakes_the_mender_once(app, auth_headers, builder, tmp_pat
         ).scalar_one()
         assert stalls.is_mender(mender)
         # The entry names Haiku's runner and no model: the mender runs on the catalog default.
-        assert await runner_of(session, mender) == ("claude", "claude-sonnet-5-5")
+        assert await runner_of(session, mender) == ("claude", "claude-sonnet-5-6")
         entries = (
             (
                 await session.execute(
@@ -301,7 +301,7 @@ async def test_turning_the_mender_on_makes_its_agent(app, auth_headers):
         agent = (
             await session.execute(select(Agent).where(Agent.name == stalls.MENDER))
         ).scalar_one()
-        assert await runner_of(session, agent) == ("claude", "claude-sonnet-5-5")
+        assert await runner_of(session, agent) == ("claude", "claude-sonnet-5-6")
     assert stalls.is_mender(agent)
 
 
@@ -715,7 +715,7 @@ async def test_an_entry_with_no_model_runs_the_mender_on_sonnet(app):
 
     agent = await mender_agent()
     async with async_session_factory() as session:
-        assert await runner_of(session, agent) == ("claude", "claude-sonnet-5-5")
+        assert await runner_of(session, agent) == ("claude", "claude-sonnet-5-6")
     assert len(await _queued_for_the_mender()) == 1
 
 
@@ -740,7 +740,7 @@ async def test_an_existing_mender_on_opus_moves_to_sonnet_at_its_next_wake(app):
     agent = await mender_agent()
     assert agent.id == "ag-old-mender"
     async with async_session_factory() as session:
-        assert await runner_of(session, agent) == ("claude", "claude-sonnet-5-5")
+        assert await runner_of(session, agent) == ("claude", "claude-sonnet-5-6")
 
 
 @pytest.mark.asyncio
@@ -762,8 +762,8 @@ async def test_the_manager_names_the_mender_its_default_model_and_no_other_job(a
 
     by_key = {job["key"]: job for job in listed["jobs"]}
     assert by_key["mender"]["default_model"] == {
-        "id": "claude-sonnet-5-5",
-        "label": "Sonnet 5.5",
+        "id": "claude-sonnet-5-6",
+        "label": "Sonnet 5.6",
     }
     assert all(job.get("default_model") is None for key, job in by_key.items() if key != "mender")
 

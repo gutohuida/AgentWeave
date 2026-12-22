@@ -319,25 +319,27 @@ CATALOG: Dict[str, ProviderDescriptor] = {
         provider="claude",
         label="Claude Code",
         models=(
-            # Verified 2026-12-22 (CLI 2.1.346): `--model claude-opus-5-6` and
-            # `--model claude-sonnet-5-6` ran as themselves with `modelUsage.contextWindow`
-            # 1,000,000, the CLI warning `unrecognized_model` on stderr while still running them.
-            # That CLI resolves `opus` and `sonnet` to 5.5, so the aliases and the default stay
-            # there until the CLI moves them (as with Haiku 5.5 and Fable 5.2 below).
+            # Verified 2026-12-22 (CLI 2.1.355): `--model opus` and `--model claude-opus-5-6` both
+            # ran as `claude-opus-5-6`, and `--model sonnet` and `--model claude-sonnet-5-6` as
+            # `claude-sonnet-5-6`, each with `modelUsage.contextWindow` 1,000,000. CLI 2.1.346 ran
+            # them by full name with an `unrecognized_model` warning and still resolved both
+            # aliases to 5.5.
             ModelDescriptor(
                 id="claude-opus-5-6",
                 label="Opus 5.6",
+                aliases=("opus",),
                 context_window=1_000_000,
             ),
             ModelDescriptor(
                 id="claude-sonnet-5-6",
                 label="Sonnet 5.6",
+                aliases=("sonnet",),
                 context_window=1_000_000,
+                default=True,
             ),
             ModelDescriptor(
                 id="claude-opus-5-5",
                 label="Opus 5.5",
-                aliases=("opus",),
                 context_window=1_000_000,
             ),
             # Verified 2026-10-10 (CLI 2.1.291): `--model sonnet` and `--model claude-sonnet-5-5`
@@ -345,9 +347,7 @@ CATALOG: Dict[str, ProviderDescriptor] = {
             ModelDescriptor(
                 id="claude-sonnet-5-5",
                 label="Sonnet 5.5",
-                aliases=("sonnet",),
                 context_window=1_000_000,
-                default=True,
             ),
             # Verified 2026-10-16 (CLI 2.1.301): `--model haiku` and `--model claude-haiku-5-5`
             # both ran as `claude-haiku-5-5` with `modelUsage.contextWindow` 1,000,000. CLI
